@@ -48,7 +48,15 @@ def select_gtf(wildcards):
 def select_reference_gtf(wildcards):
     if database_mode == "custom" or user_gff:
         return rules.convert_custom_gff_to_gtf.output.gtf
-    return rules.prepare_ensembl_gtf.output
+    return rules.prepare_ensembl_reference.output
+
+def select_reference_fasta(wildcards):
+    user_fasta = config.get("fasta_ref", None) or config.get("fasta_cdna", None)
+    if database_mode == "custom" or user_fasta:
+        return user_fasta
+    elif database_mode == "refseq_only" or config.get("input_type") == "refseq":
+        return rules.prepare_refseq_reference.output
+    return rules.prepare_ensembl_reference.output
 
 def select_sqanti_classification(wildcards):
     return rules.run_sqanti.output.classification

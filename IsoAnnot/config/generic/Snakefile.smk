@@ -447,6 +447,15 @@ rule prepare_gtf_mirwalk:
         gunzip -k {input} &> {log}
         """
 
+def select_reference_fasta(wildcards):
+    user_fasta = config.get("fasta_ref", None) or config.get("fasta_cdna", None)
+    mode = str(config.get("database", "custom")).lower()
+    if mode == "custom" or user_fasta:
+        return user_fasta
+    elif mode == "refseq_only" or config.get("input_type") == "refseq":
+        return rules.prepare_refseq_reference.output
+    return rules.prepare_ensembl_reference.output
+
 # RUN
 
 rule run_refsqanti:
@@ -454,7 +463,7 @@ rule run_refsqanti:
         "../../envs/sqanti3.yaml"
     input:
         gtf=select_reference_gtf,
-        reference=rules.prepare_ensembl_reference.output,
+        reference=select_reference_fasta,
         chr_ref=rules.get_refseq_acc.output  # we use this even in ensembl mode to filter only chromosome sequences (avoid MT)
     output:
         classification=os.path.join(path_output, "data", prefix, "config", "{db}", "sqanti_classification.txt"),
@@ -471,7 +480,7 @@ rule run_gmap_index:
     conda:
         "../../envs/sqanti3.yaml"
     input:
-        ref_genome=rules.prepare_ensembl_reference.output
+        ref_genome=select_reference_fasta
     output:
         directory(os.path.join(path_output, "data", prefix, "config", "ensembl", "gmap_index"))
     params:
@@ -489,7 +498,7 @@ rule run_sqanti:
     input:
         user_cdna=select_cdna_with_warnings if "select_cdna_with_warnings" in globals() else select_user_cdna,
         reference_gtf=select_reference_gtf,
-        genome_fasta=rules.prepare_ensembl_reference.output,
+        genome_fasta=select_reference_fasta,
         genome_fasta_index=select_gmap_index,
         check = rules.check_chromosome_consistency.output
     output:
