@@ -134,4 +134,25 @@ If BioMart is down or network access is restricted, users can bypass BioMart-dep
 ### D. Verification
 * Unit tests in [`IsoAnnot/tests/test_biomart_retry.py`](file:///home/pabloati/Programs/IsoAnnot/IsoAnnot/tests/test_biomart_retry.py) verify successful queries on retry, max attempt limits, and fatal exception messages (**3/3 tests passing**).
 
+---
+
+## 8. Decoupled Input & Custom GFF Database Support (`dev-custom_gtf` Branch)
+
+### A. Rationale & Architecture
+* **Problem**: Overloaded `--database` parameter forced `mytranscripts` runs to query both Ensembl and RefSeq databases, preventing standalone/custom species annotations.
+* **Solution**: Decoupled `--input_type` (`ensembl`, `refseq`, `mytranscripts`) from `--database` (`custom`, `ensembl_only`, `refseq_only`, `both`).
+
+### B. Custom GFF as 1st-Class Database Path
+* `custom` operates along its own isolated database layer path (`{db}` = `custom`) without pre-merging into Ensembl or RefSeq reference GTFs.
+* In `--database custom` mode, providing a custom GFF3/GTF reference file is **mandatory**; if absent, IsoAnnot raises a fatal configuration error.
+* Added `gff3_to_gtf.py` for GFF3 attribute normalization (`ID=`, `Parent=`, `Name=`).
+
+### C. Chromosome Mismatch Guard & CLI Overhaul
+* `ChromosomeMap` compares query vs reference contigs in custom mode and raises `RuntimeError` if 0 contigs match.
+* Overhauled `isoannot.sh` supporting `--input-type`, `--database`, `--gff`, `--gtf`, and `--fasta` parameters.
+
+### D. Verification
+* Test suite in `IsoAnnot/tests/` includes 15 unit tests covering GFF3 conversion, chromosome mapping, CLI parameter parsing, and BioMart retry logic (**15/15 passed**).
+
+
 

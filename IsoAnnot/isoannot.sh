@@ -1,92 +1,145 @@
-#! /usr/bin/env bash
+#!/usr/bin/env bash
 
 POSITIONAL=()
+INPUT_TYPE=""
+DATABASE=""
+GFF=""
+GTF=""
+FASTA=""
+
 while [[ $# -gt 0 ]]
 do
 key="$1"
 
 case $key in
-    --configfile)
-    CONFIGFILE="$2"
-    shift # past argument
-    shift # past value
+    --input-type|--input_type)
+    INPUT_TYPE="$2"
+    shift 2
     ;;
-    --snakefile)
-    SNAKEFILE="$2"
-    shift # past argument
-    shift # past value
-    ;;
-    --database)
+    --database|--database_mode)
     DATABASE="$2"
-    shift # past argument
-    shift # past value
+    shift 2
     ;;
     --species)
     SPECIES="$2"
-    shift # past argument
-    shift # past value
+    shift 2
+    ;;
+    --gff)
+    GFF="$2"
+    shift 2
+    ;;
+    --gtf)
+    GTF="$2"
+    shift 2
+    ;;
+    --fasta)
+    FASTA="$2"
+    shift 2
+    ;;
+    --configfile)
+    CONFIGFILE="$2"
+    shift 2
+    ;;
+    --snakefile)
+    SNAKEFILE="$2"
+    shift 2
     ;;
     --outputdir)
     OUTPUTDIR="$2"
-    shift # past argument
-    shift # past value
+    shift 2
     ;;
     --config)
-    CONFIG="$2"
-    shift # past argument
+    CONFIG="$CONFIG $2"
+    shift 2
     ;;
     --default)
     DEFAULT=YES
-    shift # past argument
+    shift
     ;;
     *)    # unknown option
-    POSITIONAL+=("$1") # save it in an array for later
-    shift # past argument
+    POSITIONAL+=("$1")
+    shift
     ;;
 esac
 done
-set -- "${POSITIONAL[@]}" # restore positional parameters
+set -- "${POSITIONAL[@]}"
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
-SHADOW_DIR="$( paste -d'/' <(echo "$DIR") <(paste -d'_' <( echo ".$SPECIES" ) <( echo "$DATABASE" )) )"
 
-
-if [ -z "$DATABASE" ]
-then
-    echo "You need to provide the database name: refseq, ensembl or mytranscripts"
-    exit 1
+# Legacy backward compatibility inference
+if [ -z "$INPUT_TYPE" ] && [ -n "$DATABASE" ]; then
+    if [ "$DATABASE" == "mytranscripts" ]; then
+        INPUT_TYPE="mytranscripts"
+        DATABASE="both"
+    elif [ "$DATABASE" == "ensembl" ]; then
+        INPUT_TYPE="ensembl"
+        DATABASE="ensembl_only"
+    elif [ "$DATABASE" == "refseq" ]; then
+        INPUT_TYPE="refseq"
+        DATABASE="refseq_only"
+    fi
 fi
 
-if [ -z "$SPECIES" ]
-then
-    echo "You need to provide the species name, ie: hsapiens, mmusculus..."
-    exit 1
-fi
+# Set defaults if still empty
+INPUT_TYPE="${INPUT_TYPE:-mytranscripts}"
+DATABASE="${DATABASE:-custom}"
+SPECIES="${SPECIES:-custom_species}"
 
-if [ -z "$OUTPUTDIR" ]
-then
+if [ -z "$OUTPUTDIR" ]; then
     OUTPUTDIR="$DIR"
 fi
 
-if [ -z "$SNAKEFILE" ]
-then
-    SNAKEFILE="$DIR/config/${DATABASE}/${SPECIES}/Snakefile.smk"
+# Append custom GFF/GTF/FASTA options to Snakemake config string if provided
+EXTRA_CONFIG=""
+if [ -n "$GFF" ]; then
+    EXTRA_CONFIG="$EXTRA_CONFIG gff_cdna=$GFF"
+fi
+if [ -n "$GTF" ]; then
+    EXTRA_CONFIG="$EXTRA_CONFIG gtf_cdna=$GTF"
+fi
+if [ -n "$FASTA" ]; then
+    EXTRA_CONFIG="$EXTRA_CONFIG fasta_ref=$FASTA"
 fi
 
-if [ -z "$CONFIGFILE" ]
-then
-    CONFIGFILE="$DIR/config/${DATABASE}/${SPECIES}/config.yaml"
+# Resolve Snakefile and Configfile paths
+if [ -z "$SNAKEFILE" ]; then
+    if [ -f "$DIR/config/${INPUT_TYPE}/${SPECIES}/Snakefile.smk" ]; then
+        SNAKEFILE="$DIR/config/${INPUT_TYPE}/${SPECIES}/Snakefile.smk"
+    elif [ "$INPUT_TYPE" == "mytranscripts" ]; then
+        SNAKEFILE="$DIR/config/generic/Snakefile_mytranscripts.smk"
+    else
+        SNAKEFILE="$DIR/config/generic/Snakefile.smk"
+    fi
 fi
 
-if [ ! -f $SNAKEFILE ] || [ ! -f $CONFIGFILE ]
-then
-    echo "The snakefile or configfile requested do not exist. Please, make sure that you are using a supported species."
+if [ -z "$CONFIGFILE" ]; then
+    if [ -f "$DIR/config/${INPUT_TYPE}/${SPECIES}/config.yaml" ]; then
+        CONFIGFILE="$DIR/config/${INPUT_TYPE}/${SPECIES}/config.yaml"
+    elif [ -f "$DIR/config/mytranscripts/generic_config.yaml" ]; then
+        CONFIGFILE="$DIR/config/mytranscripts/generic_config.yaml"
+    else
+        CONFIGFILE="$DIR/config/generic/config.yaml"
+    fi
+fi
+
+if [ ! -f "$SNAKEFILE" ] || [ ! -f "$CONFIGFILE" ]; then
+    echo "ERROR: The requested snakefile ($SNAKEFILE) or configfile ($CONFIGFILE) does not exist."
     exit 1
 fi
 
-# TODO ASK the user the directory where they want to store the final annotation. Connect with isoannot.sh script
+echo "=========================================================="
+echo "IsoAnnot Execution Mode Matrix:"
+echo "  - Input Type:    $INPUT_TYPE"
+echo "  - Database Mode: $DATABASE"
+echo "  - Species:       $SPECIES"
+echo "  - Snakefile:     $SNAKEFILE"
+echo "  - Configfile:    $CONFIGFILE"
+echo "=========================================================="
 
-
-exec snakemake -p --use-conda --conda-frontend conda --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE path_output=$OUTPUTDIR $CONFIG --directory $DIR --cores ${SLURM_CPUS_PER_TASK:-8} all --rerun-incomplete --nolock --resources n_downloads=1 #-n
-#exec snakemake -p --use-conda --conda-frontend conda --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE $CONFIG --directory $DIR --cores 8 all  --rerun-incomplete --nolock --summary
-#exec snakemake -p --nolock --use-conda --conda-frontend conda --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE $CONFIG --directory $DIR --cores 8 all --rerun-incomplete --dag | dot -Tsvg > dag.svg
+exec snakemake -p --use-conda --conda-frontend conda \
+    --snakefile "$SNAKEFILE" \
+    --configfile "$CONFIGFILE" \
+    --config input_type="$INPUT_TYPE" database="$DATABASE" db="$DATABASE" species="$SPECIES" path_output="$OUTPUTDIR" $EXTRA_CONFIG $CONFIG \
+    --directory "$DIR" \
+    --cores ${SLURM_CPUS_PER_TASK:-8} all \
+    --rerun-incomplete --nolock --resources n_downloads=1

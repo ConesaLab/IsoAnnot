@@ -85,16 +85,44 @@ def genip(files, outFilepath):
 													desc = 'Coiled coil'
 													ac = 'Coiled coil'
 												
-												fout.write(idvalue+"\t"+library+"\t"+"DOMAIN"+"\t"+ac+"\t"+name+"\t"+desc+"\t"+strpos+"\t"+endpos+"\t"+evalue+"\t"+score+"\n")
+def extract_interpro_go_terms(files, go_output_path):
+	"""Extracts Gene Ontology (GO) terms directly from InterProScan XML files."""
+	if os.path.isfile(go_output_path):
+		os.remove(go_output_path)
+
+	namespaces = {'ipro': "http://www.ebi.ac.uk/interpro/resources/schemas/interproscan5"}
+	with open(go_output_path, 'w') as fout:
+		fout.write("protein_id\tgo_id\tcategory\tname\n")
+		for fpath in files:
+			tree = ET.parse(fpath)
+			root = tree.getroot()
+			for protein in root.findall('ipro:protein', namespaces):
+				xrefs = protein.findall('ipro:xref', namespaces)
+				protein_id = xrefs[0].get('id') if xrefs else None
+				if not protein_id:
+					continue
+				
+				# Extract GO xrefs
+				for go_elem in protein.findall('.//ipro:go-xref', namespaces):
+					go_id = go_elem.get('id')
+					category = go_elem.get('category', '.')
+					name = go_elem.get('name', '.')
+					if go_id:
+						fout.write(f"{protein_id}\t{go_id}\t{category}\t{name}\n")
+
 
 def main():
 	parser = argparse.ArgumentParser(description="parseInterproScan")
 	parser.add_argument('--output', required=True)
+	parser.add_argument('--go_output', required=False, default=None, help="Optional output TSV for InterPro-derived GO terms")
 	parser.add_argument('--interproscan_files', nargs='+', required=True)
 
 	args = parser.parse_args()
 
 	errflg = genip(args.interproscan_files, args.output)
+	if args.go_output:
+		extract_interpro_go_terms(args.interproscan_files, args.go_output)
+		
 	if errflg:
 		raise SystemExit(1)
 

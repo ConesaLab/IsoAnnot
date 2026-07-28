@@ -1,0 +1,21 @@
+# IsoAnnot Master Fallback Configuration for Custom Species / Standalone Mode
+
+input_type: "mytranscripts"
+database: "custom"
+species: "custom_species"
+
+# Layer activation defaults
+layer_go: "no"
+layer_reactome: "no"
+layer_utrscan: "si"
+layer_repeatmasker: "si"
+layer_interproscan: "si"
+layer_nls: "si"
+
+# Default tool settings
+interproscan_applications:
+  - Pfam
+  - SMART
+  - PRINTS
+  - SuperFamily
+  - ProSiteProfiles

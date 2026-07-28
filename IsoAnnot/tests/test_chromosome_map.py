@@ -72,3 +72,25 @@ def test_unmapped_contig_fallback_and_tracking(sample_chr2acc_file):
     assert chr_map.get("unknown_contig_999") == "unknown_contig_999"
     assert "unknown_contig_999" in chr_map.unmapped_log
     assert chr_map.total_queries == 1
+
+
+def test_custom_passthrough_mode():
+    chr_map = ChromosomeMap(mapping_file=None, leading_db="custom")
+    assert chr_map.get("chr1") == "chr1"
+    assert chr_map.get("scaffold_99") == "scaffold_99"
+    assert chr_map.matched_queries == 2
+    assert len(chr_map.unmapped_log) == 0
+
+
+def test_validate_chromosome_alignment_mismatch():
+    chr_map = ChromosomeMap(mapping_file=None, leading_db="custom")
+
+    # Matching contigs -> no exception
+    chr_map.validate_chromosome_alignment(["chr1", "chr2"], ["chr1", "chr2", "chr3"])
+
+    # Total mismatch -> raises RuntimeError
+    with pytest.raises(RuntimeError) as exc_info:
+        chr_map.validate_chromosome_alignment(["chr1", "chr2"], ["NC_000001", "NC_000002"])
+
+    assert "FATAL ERROR in custom mode: Chromosome names in query transcript file do NOT match" in str(exc_info.value)
+

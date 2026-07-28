@@ -58,6 +58,7 @@ class ChromosomeMap:
         self.norm_map = {}     # normalized_key -> target_canonical
         self.unmapped_log = set()
         self.total_queries = 0
+        self.matched_queries = 0
 
         if mapping_file:
             self._load_mapping_file(mapping_file)
@@ -101,25 +102,55 @@ class ChromosomeMap:
         q = str(query_chr).strip()
         self.total_queries += 1
 
+        # Pass-through for custom mode without mapping table
+        if self.leading_db == "custom" and not self.norm_map:
+            self.matched_queries += 1
+            return q
+
         # Tier 1: Direct directional lookup
         if self.leading_db == "refseq" and q in self.forward_map:
+            self.matched_queries += 1
             return self.forward_map[q]
         if self.leading_db == "ensembl" and q in self.reverse_map:
+            self.matched_queries += 1
             return self.reverse_map[q]
 
         # Tier 2: Normalized lookup
         norm_q = self._normalize_key(q)
         if norm_q in self.norm_map:
+            self.matched_queries += 1
             return self.norm_map[norm_q]
 
         # Tier 3: Version-stripped normalized lookup
         stripped_q = self._normalize_key(self._strip_version(q))
         if stripped_q in self.norm_map:
+            self.matched_queries += 1
             return self.norm_map[stripped_q]
 
         # Unmapped contig fallback
         self.unmapped_log.add(q)
         return default if default is not None else q
+
+    def validate_chromosome_alignment(self, query_contigs, ref_contigs):
+        """
+        Validates that chromosome names between query transcripts and reference GFF/FASTA match.
+        Raises RuntimeError if 0 chromosome names match.
+        """
+        if not query_contigs or not ref_contigs:
+            return
+
+        query_set = {self._normalize_key(str(c)) for c in query_contigs if c}
+        ref_set = {self._normalize_key(str(c)) for c in ref_contigs if c}
+
+        intersection = query_set.intersection(ref_set)
+        if not intersection:
+            sample_q = list(query_contigs)[:5]
+            sample_r = list(ref_contigs)[:5]
+            raise RuntimeError(
+                f"FATAL ERROR in custom mode: Chromosome names in query transcript file do NOT match "
+                f"reference GFF3/genome FASTA. Sample query contigs: {sample_q} vs "
+                f"reference contigs: {sample_r}. Halting execution to prevent total annotation failure."
+            )
 
     def __getitem__(self, key):
         res = self.get(key, default=None)

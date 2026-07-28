@@ -261,8 +261,7 @@ def updateGTF(filepath):
                                 break
 
                         else:
-                            print(line)
-                            break
+                            addPosType(res, line, "N")
 
                     else:
                         raise Exception("Invalid line ({0}): {1}\n".format(idx, line))
