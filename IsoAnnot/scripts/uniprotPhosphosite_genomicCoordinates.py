@@ -310,7 +310,7 @@ def main():
         parser = argparse.ArgumentParser(description="UniprotPhosphosite GenomicCoordinates")
         parser.add_argument("--uniprot_fasta", nargs="+", required=True)
         parser.add_argument("--refseq_fasta", nargs="+", required=False, default=[])
-        parser.add_argument("--ensembl_fasta", nargs=1, required=True)
+        parser.add_argument("--ensembl_fasta", nargs="*", required=False, default=[])
         parser.add_argument("--output_protein", required=True)
         parser.add_argument("--output_domain", required=True)
         parser.add_argument("--phosphosite_files", nargs="+", required=True)
@@ -321,9 +321,10 @@ def main():
                                      "REGION", "SITE", "TRANSMEM", "ZN_FING"])
                            
         parser.add_argument("--refseq_gtf", required=False, default=None)
-        parser.add_argument("--ensembl_gtf", required=True)
+        parser.add_argument("--ensembl_gtf", required=False, default=None)
         parser.add_argument("--chr_ref", required=False, default=None)
         parser.add_argument('--biomart_host', nargs="?", const="https://www.ensembl.org")
+        parser.add_argument('--leading_db', default="ensembl")
 
         args = parser.parse_args()
 
@@ -337,7 +338,7 @@ def main():
         # Refseq chromosomes
         if args.chr_ref:
             logging.info(f"Reading chr accession table {args.chr_ref}")
-            refseqChrom = read_chr_ref_acc(args.chr_ref, leading_db="ensembl")
+            refseqChrom = read_chr_ref_acc(args.chr_ref, leading_db=args.leading_db)
             logging.info(f"chr_conversion loaded with {len(getattr(refseqChrom, 'norm_map', {}))} entries")
 
         # Compile 3 databases in one dictionary containing protein identifiers and the sequence.
