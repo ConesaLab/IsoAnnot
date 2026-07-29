@@ -36,6 +36,10 @@ case $key in
     FASTA="$2"
     shift 2
     ;;
+    --custom-layer-gff)
+    CUSTOM_LAYER_GFF="$2"
+    shift 2
+    ;;
     --configfile)
     CONFIGFILE="$2"
     shift 2
@@ -136,10 +140,15 @@ echo "  - Snakefile:     $SNAKEFILE"
 echo "  - Configfile:    $CONFIGFILE"
 echo "=========================================================="
 
+EXTRA_CONFIG_STR=""
+if [ -n "$CUSTOM_LAYER_GFF" ]; then
+    EXTRA_CONFIG_STR="custom_layer_gff=$CUSTOM_LAYER_GFF"
+fi
+
 exec snakemake -p --use-conda --conda-frontend conda \
     --snakefile "$SNAKEFILE" \
     --configfile "$CONFIGFILE" \
-    --config input_type="$INPUT_TYPE" database="$DATABASE" db="$DATABASE" species="$SPECIES" path_output="$OUTPUTDIR" $EXTRA_CONFIG $CONFIG \
+    --config input_type="$INPUT_TYPE" database="$DATABASE" db="$DATABASE" species="$SPECIES" path_output="$OUTPUTDIR" $EXTRA_CONFIG_STR $EXTRA_CONFIG $CONFIG \
     --directory "$DIR" \
     --cores ${SLURM_CPUS_PER_TASK:-8} all \
     --rerun-incomplete --nolock --resources n_downloads=1

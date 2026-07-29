@@ -449,11 +449,12 @@ rule prepare_gtf_mirwalk:
 
 def select_reference_fasta(wildcards):
     user_fasta = config.get("fasta_ref", None) or config.get("fasta_cdna", None)
-    mode = str(config.get("database", "custom")).lower()
+    mode = str(config.get("database", "both")).lower()
     if mode == "custom" or user_fasta:
         return user_fasta
-    elif mode == "refseq_only" or config.get("input_type") == "refseq":
+    elif mode == "refseq_only":
         return rules.prepare_refseq_reference.output
+    # Ensembl is the PRIMARY reference FASTA for both 'ensembl_only' and 'both' modes
     return rules.prepare_ensembl_reference.output
 
 # RUN
@@ -1109,6 +1110,26 @@ rule layer_nls:
         rm {output}.tmp
         """
 
+rule layer_custom_gff:
+    conda:
+        "../../envs/isoannotpy.yaml"
+    input:
+        custom_gff = lambda wildcards: config.get("custom_layer_gff"),
+        classification = select_sqanti_classification,
+        gtf = select_gtf
+    output:
+        os.path.join(path_output, "data", prefix, "config", "{db}", "layers", "layer_custom_gff.gtf")
+    log:
+        os.path.join(path_output, "logs", prefix, "{db}", "layer_custom_gff.log")
+    shell:
+        """
+        scripts/layer_custom_gff.py --custom_gff {input.custom_gff} \
+          --classification_file {input.classification} \
+          --gtf_file {input.gtf} \
+          --output {output} \
+          --database {wildcards.db} &> {log}
+        """
+
 # GET EVERYTHING TOGETHER
 rule tappas_annotation:
     conda:
@@ -1118,6 +1139,7 @@ rule tappas_annotation:
             rules.layer_utrscan.output,
             rules.layer_repeatmasker.output,
             rules.layer_nmd.output,
+            rules.layer_custom_gff.output if config.get("custom_layer_gff") else [],
             rules.layer_mirna_bs.output if config.get("mirna_regions_to_use") else []
         ] + config.get("transcript_gtf", []),
         genomic_block = [

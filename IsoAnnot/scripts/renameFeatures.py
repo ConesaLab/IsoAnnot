@@ -25,7 +25,9 @@ def updateGTF(filepath):
                 if line and line[0] != "#":
                     fields = line.split("\t")
                     if len(fields) == 9:
-                        if fields[1] == "tappAS":
+                        if "PosType=" in fields[8]:
+                            res.write(line)
+                        elif fields[1] == "tappAS":
                             if fields[2] == 'transcript':
                                 addPosType(res, line, "T")
                             elif fields[2] == 'gene':
