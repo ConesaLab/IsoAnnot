@@ -19,6 +19,7 @@ species_name = config["species_name"]
 path_output = config["path_output"]
 nls_model = config.get("nls_model", None)
 nls_chunks = int(config.get("nls_chunks", 50))
+utrscan_chunks = int(config.get("utrscan_chunks", 50))
 nls_java_memory = config.get("nls_java_memory", "2g")
 repeatmasker_dfam = str(config.get("repeatmasker_dfam", "curated")).lower()
 
@@ -651,19 +652,56 @@ rule clean_sqanti_proteins:
         sed s/\\*//g {input} > {output} 2> {log}
         """
 
-rule run_utrscan:
+rule split_transcripts_utrscan:
+    conda:
+        "../../envs/isoannotpy.yaml"
     input:
         select_fasta_cdna
     output:
-        os.path.join(path_output, "data", prefix, "output", "{db}", "utrscan.txt")
+        expand(os.path.join(path_output, "data", prefix, "output", "{{db}}", "utrscan", "chunk_{n}.fa"), n=range(utrscan_chunks))
     log:
-        os.path.join(path_output, "logs", prefix, "{db}", "run_utrscan.log")
+        os.path.join(path_output, "logs", prefix, "{db}", "split_transcripts_utrscan.log")
+    shell:
+        """
+        scripts/split_fasta.py --fasta {input} --chunks {output} &> {log}
+        """
+
+rule run_utrscan_chunk:
+    input:
+        os.path.join(path_output, "data", prefix, "output", "{db}", "utrscan", "chunk_{n}.fa")
+    output:
+        os.path.join(path_output, "data", prefix, "output", "{db}", "utrscan", "utrscan_chunk_{n}.txt")
+    log:
+        os.path.join(path_output, "logs", prefix, "{db}", "run_utrscan", "run_utrscan_chunk_{n}.log")
     params:
         utrscan_bin = os.path.abspath("software/bin/UtrScan"),
         utrsite_cmd = os.path.abspath("software/bin/UtrSite.Command")
     shell:
         """
-        {params.utrscan_bin} -SIGNALLIST -COMMAND={params.utrsite_cmd} -INPUT={input} -OUTPUT={output} &> {log}
+        # UtrScan uses one CPU, and on a whole human transcriptome it took 14.5 of the 14.6 hours of the run.
+        # An empty chunk (fewer transcripts than utrscan_chunks) gets an empty output.
+        if [ ! -s {input} ]; then
+            : > {output}
+            echo "Empty chunk: UtrScan not run" > {log}
+        else
+            {params.utrscan_bin} -SIGNALLIST -COMMAND={params.utrsite_cmd} -INPUT={input} -OUTPUT={output} &> {log}
+        fi
+        """
+
+rule run_utrscan:
+    input:
+        expand(os.path.join(path_output, "data", prefix, "output", "{{db}}", "utrscan", "utrscan_chunk_{n}.txt"), n=range(utrscan_chunks))
+    output:
+        os.path.join(path_output, "data", prefix, "output", "{db}", "utrscan.txt")
+    log:
+        os.path.join(path_output, "logs", prefix, "{db}", "run_utrscan.log")
+    params:
+        utrsite_cmd = os.path.abspath("software/bin/UtrSite.Command")
+    shell:
+        """
+        # The chunks are consecutive, so their outputs joined in order have the motif lines of a single run.
+        # Each chunk repeats the list of signals and its own totals, which layer_utrscan.py reads the same way.
+        cat {input} > {output} 2> {log}
         """
 
 rule run_repeatmasker:
