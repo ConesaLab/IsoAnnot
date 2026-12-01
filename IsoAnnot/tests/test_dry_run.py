@@ -29,7 +29,7 @@ def dry_run(tmp_path):
                "--snakefile", snakefile or os.path.join(config_dir, "Snakefile.smk"),
                "--configfile", configfile or os.path.join(config_dir, "config.yaml"),
                "--config", f"db={database}", f"path_output={tmp_path}", *config,
-               "--directory", ISOANNOT_DIR, "--cores", "8", "all",
+               "--directory", str(tmp_path), "--cores", "8", "all",
                "--rerun-incomplete", "--nolock", "--resources", "n_downloads=1"]
         return subprocess.run(cmd, capture_output=True, text=True)
     return _run
@@ -299,7 +299,7 @@ def test_dry_run_mirna_options(dry_run, config, mirbase_file, site_types):
     result = dry_run("ensembl", *config)
     assert result.returncode == 0, result.stdout + result.stderr
     command = planned_command(result.stdout, "filter_mirna_bs.py")
-    assert f"--mirbase_file data/global/miRNA/{mirbase_file} " in command
+    assert f"--mirbase_file {ISOANNOT_DIR}/data/global/miRNA/{mirbase_file} " in command
     assert f"--site_types {site_types} " in command
 
 
@@ -428,3 +428,14 @@ def test_dry_run_repeatmasker_scratch(dry_run, config, scratch_option):
     assert result.returncode == 0, result.stdout + result.stderr
     assert scratch_option in planned_command(result.stdout, "scratch_dir.py")
     assert 'cd "$WORKDIR"' in result.stdout
+
+
+def test_dry_run_works_outside_the_install_folder(dry_run, tmp_path):
+    """Snakemake works in the run folder, so the rules call the scripts and InterProScan by their full path."""
+    result = dry_run("ensembl", "scratch_dir=/local/scratch")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert planned_command(result.stdout, "layer_go.py").startswith(f"{ISOANNOT_DIR}/scripts/layer_go.py ")
+    interproscan = next(" ".join(block.split()) for block in result.stdout.split("\n\n") if "interproscan.sh" in block)
+    assert f"{ISOANNOT_DIR}/software/interproscan/interproscan.sh -i " in interproscan
+    # Its temporary files go to the scratch folder, not to the InterProScan folder
+    assert " -T /local/scratch/interproscan_temp " in interproscan

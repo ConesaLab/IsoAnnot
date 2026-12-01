@@ -38,6 +38,15 @@ case $key in
     shift # past argument
     shift # past value
     ;;
+    --shareddir)
+    SHAREDDIR="$2"
+    shift # past argument
+    shift # past value
+    ;;
+    --unlock)
+    UNLOCK=YES
+    shift # past argument
+    ;;
     --config)
     shift # past argument
     # Take every key=value up to the next --option, so --config a=1 b=2 keeps b=2 too.
@@ -95,17 +104,29 @@ then
     exit 1
 fi
 
+# Every run has its own folder: the results, the logs and Snakemake's own records (.snakemake) go there,
+# and nothing is written in the install folder
 if [ -z "$OUTPUTDIR" ]
 then
-    OUTPUTDIR="$DIR"
+    echo "You need to provide the folder of the run with --outputdir"
+    exit 1
 fi
 
 # run_nucimport and run_repeatmasker cd before using their paths, so a relative
-# --outputdir has to be made absolute. It is taken from the current folder; before,
-# snakemake resolved it from the install folder ($DIR) because of --directory
+# --outputdir has to be made absolute. It is taken from the current folder
 if [[ "$OUTPUTDIR" != /* ]]
 then
     OUTPUTDIR="$PWD/$OUTPUTDIR"
+fi
+
+# What every run can reuse is kept in the shared folder: for now, the conda environments
+if [ -z "$SHAREDDIR" ]
+then
+    SHAREDDIR="${ISOANNOT_SHARED:-$HOME/.isoannot}"
+fi
+if [[ "$SHAREDDIR" != /* ]]
+then
+    SHAREDDIR="$PWD/$SHAREDDIR"
 fi
 
 # RepeatMasker cd's into the scratch folder, so a relative --scratch is made absolute like --outputdir
@@ -136,6 +157,13 @@ fi
 # First line of every run, so the log says which version made the output
 echo "IsoAnnot $VERSION"
 
-exec snakemake -p --use-conda --conda-frontend conda --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE "path_output=$OUTPUTDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} $CONFIG --directory $DIR --cores ${SLURM_CPUS_PER_TASK:-8} all --rerun-incomplete --nolock --resources n_downloads=1 #-n
+# A run that was killed leaves its folder locked. --unlock removes the lock and stops
+if [ "$UNLOCK" = "YES" ]
+then
+    exec snakemake --unlock --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE "path_output=$OUTPUTDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} $CONFIG --directory "$OUTPUTDIR" --cores 1 all
+fi
+
+# No --nolock: Snakemake refuses a second run in a folder where one is still running
+exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE "path_output=$OUTPUTDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} $CONFIG --directory "$OUTPUTDIR" --cores ${SLURM_CPUS_PER_TASK:-8} all --rerun-incomplete --resources n_downloads=1 #-n
 #exec snakemake -p --use-conda --conda-frontend conda --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE $CONFIG --directory $DIR --cores 8 all  --rerun-incomplete --nolock --summary
 #exec snakemake -p --nolock --use-conda --conda-frontend conda --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE $CONFIG --directory $DIR --cores 8 all --rerun-incomplete --dag | dot -Tsvg > dag.svg

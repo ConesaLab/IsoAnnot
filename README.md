@@ -142,9 +142,11 @@ cd IsoAnnot
 **Required parameters:**
 - `--database`: Database source (`ensembl`, `refseq`, or `mytranscripts`)
 - `--species`: Species code in lowercase (first letter of genus + species, e.g., `hsapiens` for *Homo sapiens*)
+- `--outputdir`: Folder of the run. The results, the logs and Snakemake's own records go there, and nothing is written in the IsoAnnot install folder. Use one folder per run. A relative path is taken from the folder you run `isoannot.sh` in.
 
 **Optional parameter:**
-- `--outputdir`: Output directory to store the results. By default, the IsoAnnot install folder (where `isoannot.sh` is). A relative path is taken from the folder you run `isoannot.sh` in.
+- `--shareddir`: Folder with what every run can reuse: for now, the conda environments. By default, the folder in the `ISOANNOT_SHARED` environment variable, or `~/.isoannot/`.
+- `--unlock`: Remove the lock that a killed run left in its folder, and stop (see [Unlocking the Working Directory](#unlocking-the-working-directory)).
 - `--scratch`: Folder on a local disk where RepeatMasker works. By default, the system's temporary folder. On a cluster, give the local disk of the compute nodes (see note 5).
 - `--config`: Additional configuration options (required for `mytranscripts`)
 
@@ -200,7 +202,9 @@ Not every layer exists for every species. The table shows what the configuration
 |-----------|-------------|----------|--------|
 | `--database` | Database source | Yes | `ensembl`, `refseq`, `mytranscripts` |
 | `--species` | Species identifier | Yes | Lowercase species code (e.g., `hsapiens`, `mmusculus`) |
-| `--outputdir`| Output directory | No | Path to directory (IsoAnnot install folder by default). A relative path is taken from the current folder |
+| `--outputdir`| Folder of the run | Yes | Path to directory, one per run. A relative path is taken from the current folder |
+| `--shareddir` | Folder shared by the runs (conda environments) | No | Path to directory (`$ISOANNOT_SHARED`, or `~/.isoannot/` by default) |
+| `--unlock` | Remove the lock of the run folder and stop | No | No value |
 | `--scratch` | Folder RepeatMasker works in | No | Path to a folder on a local disk (the system's temporary folder by default). See note 5 |
 | `--config` | Override config values | Conditional* | `key=value` pairs |
 | `--configfile` | Custom config file path | No | Path to YAML file |
@@ -610,21 +614,12 @@ IsoAnnot uses Snakemake for workflow management. Here are common Snakemake opera
 
 ### Unlocking the Working Directory
 
-If you delete or edit files in `IsoAnnot/data/`, Snakemake may lock the directory. To unlock:
+While a run lasts, its folder is locked, so a second run started in the same folder by mistake stops at once instead of overwriting the files of the first. A run that was killed (a cluster time limit, a crash) leaves the lock behind. Remove it with `--unlock`, with the same options as the run, and then start the run again:
 
-1. Edit `IsoAnnot/isoannot.sh` and add `--unlock` to the last line:
-   ```bash
-   exec snakemake ... --unlock
-   ```
-
-2. Run the pipeline:
-   ```bash
-   ./isoannot.sh --database <db> --species <species>
-   ```
-
-3. Remove `--unlock` from `isoannot.sh`
-
-4. Run the pipeline normally
+```bash
+./isoannot.sh --database <db> --species <species> --outputdir <run folder> --unlock
+./isoannot.sh --database <db> --species <species> --outputdir <run folder>
+```
 
 ### Resuming Interrupted Runs
 
@@ -674,7 +669,6 @@ Add these to the last line of `isoannot.sh` after the existing parameters:
 |--------|-------------|
 | `-n` or `--dry-run` | Show what would be done without executing |
 | `-F` or `--force` | Force re-execution of all steps |
-| `--unlock` | Unlock the working directory |
 | `--cores N` | Use N CPU cores |
 | `-p` | Print shell commands (already included) |
 | `--rerun-incomplete` | Re-run incomplete jobs (already included) |
@@ -696,7 +690,7 @@ Add these to the last line of `isoannot.sh` after the existing parameters:
 - **Solution**: Check internet connection and verify URLs in config file are current
 
 **Problem**: Snakemake directory locked
-- **Solution**: Use `--unlock` option (see [Unlocking the Working Directory](#unlocking-the-working-directory))
+- **Solution**: Run `isoannot.sh` with `--unlock` (see [Unlocking the Working Directory](#unlocking-the-working-directory))
 
 ---
 
