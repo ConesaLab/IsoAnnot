@@ -298,6 +298,7 @@ dir_sqanti: "scripts/sqanti3/"
 nls_chunks: 50
 nls_java_memory: 2g
 nls_cache: True
+utrscan_chunks: 50
 ```
 
 **Key parameters**:
@@ -306,6 +307,7 @@ nls_cache: True
 - `pfam_clan_desc_url`: URL of Pfam's clan file (`Pfam-C`), which gives the clan names and descriptions written in the clan lines of the GFF3
 - `dir_sqanti`: Directory containing SQANTI3 scripts
 - `nls_chunks`: Number of chunks the proteins are split into for NucImport. The chunks run in parallel.
+- `utrscan_chunks`: Number of chunks the transcripts are split into for UTRscan. The chunks run in parallel. UTRscan uses one CPU, and on a whole human transcriptome it used to take most of the run time.
 - `nls_java_memory`: Maximum Java heap of each NucImport run (`-Xmx`). NucImport needs 2g. Each chunk is a separate Java process, so plan for this amount times the number of cores.
 - `nls_cache`: Reuse NucImport results from earlier runs (`True` by default). NucImport is the longest step of a run (about 5 days for human Ensembl on 32 cores), and its result depends only on the protein sequence. Each run adds its new results to `<outputdir>/data/global/nucimport_cache/`, and later runs in the same output folder only predict the sequences that are not there yet: another Ensembl release, the RefSeq proteins, or `mytranscripts` ORFs identical to a reference protein. The store files can be copied to another output folder's `data/global/nucimport_cache/` to share them. A result is only reused with the same `nls_model` and the same NucImport jar. Set `nls_cache=False` to predict every protein.
 

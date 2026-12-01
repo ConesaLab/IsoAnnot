@@ -254,8 +254,7 @@ def test_dry_run_refseq_transcripts_from_genome(dry_run, tmp_path):
     assert jobs["prepare_refseq_transcripts"] == 1
     assert "get_refseq_cdna" not in jobs
     transcripts = tmp_path / "data" / "Hsapiens" / "config" / "refseq" / "refseq_transcripts.fa"
-    utrscan = next(" ".join(block.split()) for block in result.stdout.split("\n\n") if "UtrScan -SIGNALLIST" in block)
-    assert f"-INPUT={transcripts} " in utrscan
+    assert f"--fasta {transcripts} " in planned_command(result.stdout, "split_fasta.py")
     assert f"shorten --fasta {transcripts} " in planned_command(result.stdout, "repeatmasker_ids.py")
     assert f"--isoform_fasta {transcripts} " in planned_command(result.stdout, "get_mirna_bs_annotation.py")
 
