@@ -445,26 +445,60 @@ def test_dry_run_works_outside_the_install_folder(dry_run, tmp_path):
 def test_dry_run_downloads_go_to_the_shared_folder(dry_run, tmp_path):
     """
     With shared_dir the downloads, RepeatMasker and the NucImport cache leave the run folder. A download is kept
-    in a folder named after its address, so two Ensembl releases, whose files have the same names, stay apart.
-    What IsoAnnot computes from a download stays in the run folder.
+    in a folder named after its source and release, so two Ensembl releases, whose files have the same names,
+    stay apart. What IsoAnnot computes from a download stays in the run folder.
     """
     shared = tmp_path / "shared"
     result = dry_run("refseq", f"shared_dir={shared}")
     assert result.returncode == 0, result.stdout + result.stderr
     planned = " ".join(result.stdout.split())
-    downloads = f"{shared}/downloads"
-    ensembl = f"{downloads}/ftp.ensembl.org/pub/release-115"
-    assert f'mv "$TMP"/* {ensembl}/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz' in planned
-    assert f"gunzip -c {ensembl}/gtf/homo_sapiens/Homo_sapiens.GRCh38.115.chr.gtf.gz > {ensembl}/gtf/homo_sapiens/Homo_sapiens.GRCh38.115.chr.gtf.$(hostname).$$.tmp" in planned
-    assert f"{downloads}/ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/reference_proteomes/Eukaryota/UP000005640/UP000005640_9606.dat.gz" in planned
-    assert f"{downloads}/mirwalk.umm.uni-heidelberg.de/download/Hsapiens/mirwalk_merged_3UTR.txt" in planned
-    assert f"-famdb_data_dir {downloads}/www.dfam.org/releases/Dfam_4.0/families/FamDB " in planned
-    assert f"{downloads}/github.com/Dfam-consortium/RepeatMasker/archive/refs/tags/v4.2.6/RepeatMasker " in planned
+    species = f"{shared}/references/Hsapiens"
+    assert f'mv "$TMP"/* {species}/ensembl-115/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz' in planned
+    assert f"gunzip -c {species}/ensembl-115/Homo_sapiens.GRCh38.115.chr.gtf.gz > {species}/ensembl-115/Homo_sapiens.GRCh38.115.chr.gtf.$(hostname).$$.tmp" in planned
+    assert f'mv "$TMP"/* {species}/refseq-GCF_000001405.40/GCF_000001405.40_GRCh38.p14_genomic.gtf.gz' in planned
+    assert f"{species}/uniprot/UP000005640_9606.dat.gz" in planned
+    assert f"{species}/mirwalk/mirwalk_merged_3UTR.txt" in planned
+    assert f"--output {species}/biomart-e115/hsapiens_gene_ensembl_biomart.tsv.$(hostname).$$.tmp" in planned
+    assert f'mv "$TMP"/* {shared}/references/pfam/Pfam-A.clans.tsv.gz' in planned
+    assert f"{shared}/references/reactome/Ensembl2Reactome_All_Levels.txt" in planned
+    assert f"-famdb_data_dir {shared}/tools/dfam-4.0 " in planned
+    assert f"{shared}/tools/repeatmasker-4.2.6/RepeatMasker " in planned
     assert f"--cache_dir {shared}/nucimport_cache" in planned
-    assert f"--output {shared}/biomart/e115.ensembl.org/hsapiens_gene_ensembl_biomart.tsv.$(hostname).$$.tmp" in planned
+    # Each folder keeps the address its files came from
+    assert (f"""printf '%s\\t%s\\t%s\\n' "$(basename {species}/ensembl-115/Homo_sapiens.GRCh38.115.chr.gtf.gz)" """
+            f"""'https://ftp.ensembl.org/pub/release-115/gtf/homo_sapiens/Homo_sapiens.GRCh38.115.chr.gtf.gz' "$(date +%F)" """
+            f""">> "$(dirname {species}/ensembl-115/Homo_sapiens.GRCh38.115.chr.gtf.gz)/downloaded_from.tsv\"""") in planned
     # Computed by IsoAnnot: they stay in the run folder
     run_config = f"{tmp_path}/data/Hsapiens/config"
     assert f"> {run_config}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf" in planned
     assert f"--output {run_config}/uniprot/uniprot_parsed.txt" in planned
-    assert f"{shared}/data" not in planned
 
+
+def test_dry_run_an_address_without_release_has_a_plain_folder(dry_run, tmp_path):
+    shared = tmp_path / "shared"
+    result = dry_run("ensembl", f"shared_dir={shared}", "ensembl_gtf=https://host/p/Homo_sapiens.GRCh38.115.chr.gtf.gz")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"{shared}/references/Hsapiens/ensembl/Homo_sapiens.GRCh38.115.chr.gtf.gz" in result.stdout
+
+
+@pytest.mark.parametrize("recorded_address, stops", [
+    ("https://ftp.ensembl.org/pub/release-115/gtf/homo_sapiens/Homo_sapiens.GRCh38.115.chr.gtf.gz", False),
+    ("https://other.server/pub/release-115/gtf/Homo_sapiens.GRCh38.115.chr.gtf.gz", True)])
+def test_dry_run_stops_on_a_shared_file_from_another_address(dry_run, tmp_path, recorded_address, stops):
+    """
+    A file that is already in the shared folder is reused. If it was downloaded from another address than the
+    one the run asks for, the run stops instead of using the wrong file under the right name.
+    """
+    ensembl_dir = tmp_path / "shared" / "references" / "Hsapiens" / "ensembl-115"
+    ensembl_dir.mkdir(parents=True)
+    (ensembl_dir / "Homo_sapiens.GRCh38.115.chr.gtf.gz").write_text("")
+    (ensembl_dir / "downloaded_from.tsv").write_text(f"Homo_sapiens.GRCh38.115.chr.gtf.gz\t{recorded_address}\t2026-12-02\n")
+    result = dry_run("ensembl", f"shared_dir={tmp_path / 'shared'}")
+    if stops:
+        assert result.returncode != 0
+        assert (f"{ensembl_dir}/Homo_sapiens.GRCh38.115.chr.gtf.gz is in the shared folder, but it was downloaded from "
+                f"{recorded_address} and this run asks for https://ftp.ensembl.org/pub/release-115/gtf/homo_sapiens/"
+                f"Homo_sapiens.GRCh38.115.chr.gtf.gz. To download it again, delete the folder {ensembl_dir}.") in " ".join(result.stdout.split())
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "get_ensembl_gtf" not in job_counts(result.stdout)

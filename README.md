@@ -539,20 +539,28 @@ The files that do not depend on the run are kept in the shared folder (`--shared
 
 ```
 <shared_dir>/
-├── downloads/           # Reference files, in folders named after their address
-│   ├── ftp.ensembl.org/pub/release-115/...
-│   ├── ftp.ncbi.nlm.nih.gov/...
-│   ├── ftp.uniprot.org/...
-│   ├── www.dfam.org/...                         # Dfam and the species libraries of RepeatMasker
-│   └── github.com/Dfam-consortium/RepeatMasker/...   # The RepeatMasker install
-├── biomart/             # BioMart tables
-├── nucimport_cache/     # NucImport results, reused for proteins that were already predicted
-└── conda/               # Conda environments
+├── references/
+│   ├── <Prefix>/                         # One folder per species, e.g. Hsapiens/
+│   │   ├── ensembl-115/                  # Genome, GTF, cDNA and proteins of Ensembl release 115
+│   │   ├── refseq-GCF_000001405.40/      # RefSeq GTF, cDNA, proteins and chromosome table
+│   │   ├── uniprot/
+│   │   ├── mirwalk/
+│   │   └── biomart-e115/                 # BioMart table of Ensembl release 115
+│   ├── pfam/
+│   └── reactome/
+├── tools/
+│   ├── dfam-4.0/                         # Dfam and the species libraries of RepeatMasker
+│   └── repeatmasker-4.2.6/
+├── nucimport_cache/                      # NucImport results, reused for proteins that were already predicted
+└── conda/                                # Conda environments
 ```
 
+- **Folder names**: a folder is named after its source and the release found in the address of the download (`release-115`, `GCF_000001405.40`, `Dfam_4.0`), so two releases are kept side by side. UniProt, miRWalk, Pfam and Reactome have no release in their address, and their folder has no release.
+- **`downloaded_from.tsv`**: each folder has this table, with one line per downloaded file: the file, the address it came from and the day it was downloaded.
+- **Updating a reference**: a file that is in the shared folder is not downloaded again. For the sources without a release, IsoAnnot keeps using the files of the first download. To get the current ones, delete their folder (for example `references/Hsapiens/uniprot/`). The `isoannot_run.yaml` of each run says which files it used.
+- **A file from another address**: if a run asks for a file that is already in the shared folder but was downloaded from another address, IsoAnnot stops and says which folder to delete. This can happen when you change the address of a source that has no release.
 - **Disk space**: the folder can take tens of GB (Dfam with `repeatmasker_dfam: all` is 25 GB). When the home folder is small, as in many clusters, give another folder with `--shareddir` or set `ISOANNOT_SHARED`.
-- **Updating a reference**: a file that is in the shared folder is not downloaded again. UniProt, Reactome, miRWalk and Pfam have an address without a version (`current_release`), so IsoAnnot keeps using the files of the first download. To get the current ones, delete their folder inside `downloads/`. The `isoannot_run.yaml` of each run says which files it used and their date.
-- **What can be deleted**: `downloads/`, `biomart/` and `conda/` are downloaded or built again when they are missing. `nucimport_cache/` holds computing time (days for a whole proteome), so keep it.
+- **What can be deleted**: `references/`, `tools/` and `conda/` are downloaded or built again when they are missing. `nucimport_cache/` holds computing time (days for a whole proteome), so keep it.
 - **Several runs at once**: runs in different folders can share the folder. Let the first run finish its downloads and build its conda environments before you start many runs on an empty shared folder.
 - **Updating IsoAnnot**: finish the runs that are in progress before you update. A run folder that is resumed with a newer version can download its references again.
 - **Runs made with an older version** have their downloads inside their own output folder, in `data/<Prefix>/config/` and `data/global/`. They are not moved to the shared folder: a new run downloads them once.

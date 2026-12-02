@@ -1,5 +1,6 @@
 import glob
 import os
+import re
 import sys
 from urllib.parse import urlparse
 
@@ -87,39 +88,76 @@ path_shared = config.get("shared_dir") or None
 run_config_dir = os.path.join(path_output, "data", prefix, "config")
 run_global_dir = os.path.join(path_output, "data", "global")
 
-def download_dir(url, run_dir):
-    """
-    Folder of a download. In the shared folder it follows the address (downloads/ftp.ensembl.org/pub/release-115/...):
-    two Ensembl releases have files with the same name, and this way they never share a folder.
-    """
-    address = urlparse(str(url))
-    if not path_shared or not address.netloc:
-        return run_dir
-    return os.path.join(path_shared, "downloads", address.netloc, os.path.dirname(address.path).strip("/"))
+species_references = os.path.join("references", prefix)
+# For each kind of download: its folder in the run folder, and its place in the shared folder
+DOWNLOAD_FOLDERS = {
+    "ensembl": (os.path.join(run_config_dir, "ensembl"), species_references),
+    "refseq": (os.path.join(run_config_dir, "refseq"), species_references),
+    "uniprot": (os.path.join(run_config_dir, "uniprot"), species_references),
+    "mirwalk": (os.path.join(run_config_dir, "mirna"), species_references),
+    "pfam": (os.path.join(run_global_dir, "pfam"), "references"),
+    "reactome": (run_global_dir, "references"),
+    "dfam": (os.path.join(run_global_dir, "dfam"), "tools"),
+    "repeatmasker": (os.path.join(run_global_dir, "repeatmasker"), "tools"),
+}
 
-def download_file(config_key, run_dir, decompressed=False):
+def release_of(url):
+    """The release in an address, if it has one: release-115 (Ensembl), GCF_000001405.40 (RefSeq), Dfam_4.0, v4.2.6."""
+    for pattern in [r"release[-_]([\w.]+?)(?:/|$)", r"(GC[FA]_\d+\.\d+)", r"Dfam_(\d[\d.]*)", r"/v?(\d+\.\d+\.\d+)(?:\.tar\.gz|/|$)"]:
+        match = re.search(pattern, str(url))
+        if match:
+            return match.group(1).rstrip(".")
+    return None
+
+def in_shared_folder(url):
+    """A download goes to the shared folder when there is one. Anything that is not an address stays in the run folder."""
+    return bool(path_shared and urlparse(str(url)).netloc)
+
+def download_dir(url, source):
+    """
+    Folder of a download. In the shared folder it is named after its source and its release (ensembl-115), so two
+    Ensembl releases, whose files have the same names, stay apart. UniProt, Reactome, Pfam and miRWalk have no
+    release in their address: their folder has no release, and check_download_sources keeps two addresses apart.
+    """
+    run_dir, shared_group = DOWNLOAD_FOLDERS[source]
+    if not in_shared_folder(url):
+        return run_dir
+    release = release_of(url) if source != "mirwalk" else None
+    return os.path.join(path_shared, shared_group, f"{source}-{release}" if release else source)
+
+def download_file(config_key, source, decompressed=False):
     url = config[config_key]
-    return os.path.join(download_dir(url, run_dir), _remove_extension(url) if decompressed else os.path.basename(url))
+    return os.path.join(download_dir(url, source), _remove_extension(url) if decompressed else os.path.basename(url))
 
 def mirwalk_dir():
-    """The miRWalk files are named after the region (3UTR.zip) for every species, so each species has its folder."""
-    urls = list(config.get("mirwalk_urls", {}).values())
-    shared = download_dir(urls[0], None) if urls else None
-    return os.path.join(shared, prefix) if shared else os.path.join(run_config_dir, "mirna")
+    return download_dir(next(iter(config.get("mirwalk_urls", {}).values()), ""), "mirwalk")
 
 def mirwalk_reference(config_key, run_name, decompressed=False):
     """The NCBI RNA FASTA and GTF that place the miRWalk sites. In the run folder they keep their fixed names."""
     url = config.get(config_key, "")
-    shared = download_dir(url, None)
-    if not shared:
-        return os.path.join(run_config_dir, "mirna", run_name[:-3] if decompressed else run_name)
-    return os.path.join(shared, _remove_extension(url) if decompressed else os.path.basename(url))
+    if not in_shared_folder(url):
+        return os.path.join(DOWNLOAD_FOLDERS["mirwalk"][0], run_name[:-3] if decompressed else run_name)
+    return os.path.join(download_dir(url, "mirwalk"), _remove_extension(url) if decompressed else os.path.basename(url))
 
-dfam_dir = download_dir(f"{config.get('dfam_url', '')}/", os.path.join(run_global_dir, "dfam"))
-repeatmasker_shared = download_dir(config.get("repeatmasker_url", ""), None)
-repeatmasker_dir = (os.path.join(repeatmasker_shared, os.path.basename(config["repeatmasker_url"]).replace(".tar.gz", ""))
-                    if repeatmasker_shared else os.path.join(run_global_dir, "repeatmasker"))
+dfam_dir = download_dir(f"{config.get('dfam_url', '')}/", "dfam")
+repeatmasker_dir = download_dir(config.get("repeatmasker_url", ""), "repeatmasker")
 nucimport_cache_dir = os.path.join(path_shared or run_global_dir, "nucimport_cache")
+# The BioMart table is named after the BioMart it comes from: e115.ensembl.org is the archive of release 115
+biomart_host = config.get("biomart_host") or "www.ensembl.org"
+biomart_source = f"BioMart {biomart_host}, dataset {config.get('biomart_dataset')}"
+biomart_release = re.match(r"(e\d+)\.", biomart_host)
+biomart_dir = (os.path.join(path_shared, species_references, f"biomart-{biomart_release.group(1)}" if biomart_release else "biomart")
+               if path_shared else os.path.join(run_config_dir, "biomart"))
+
+def record_source(source, out_file):
+    """
+    Each folder of the shared folder has a table, downloaded_from.tsv, with the address and the day of download of
+    its files. It tells the user what is in the folder, and check_download_sources reads it.
+    """
+    if not path_shared:
+        return "true"
+    table = f'"$(dirname {out_file})/downloaded_from.tsv"'
+    return f"""printf '%s\\t%s\\t%s\\n' "$(basename {out_file})" '{source}' "$(date +%F)" >> {table}"""
 
 def download_command(url, out_file, log_file):
     """
@@ -127,7 +165,7 @@ def download_command(url, out_file, log_file):
     final name is then always whole, also when two runs download it at the same time. wget -P keeps the date
     the file has on the server.
     """
-    return f"""TMP=$(mktemp -d {out_file}.XXXXXX); trap 'rm -rf "$TMP"' EXIT; wget -nv -P "$TMP" {url} &> {log_file}; mv "$TMP"/* {out_file}"""
+    return f"""TMP=$(mktemp -d {out_file}.XXXXXX); trap 'rm -rf "$TMP"' EXIT; wget -nv -P "$TMP" {url} &> {log_file}; mv "$TMP"/* {out_file}; {record_source(url, out_file)}"""
 
 DOWNLOAD = download_command("{params.URL}", "{output}", "{log}")
 # The same care for a decompressed copy
@@ -135,7 +173,7 @@ DECOMPRESS = "gunzip -c {input} > {output}.$(hostname).$$.tmp 2> {log}; mv {outp
 
 def _uniprot_files(config_key):
     # Chosen by config list, not by the .dat.gz/.fasta.gz ending, so plain (not gzipped) URLs are kept too
-    return [os.path.join(download_dir(url, os.path.join(run_config_dir, "uniprot")), os.path.basename(url)) for url in config[config_key]]
+    return [os.path.join(download_dir(url, "uniprot"), os.path.basename(url)) for url in config[config_key]]
 
 def select_dfam_files(wildcards):
     # The root file holds the taxonomy and is always needed. The uncurated files (partitions 0 and 1 in Dfam 4.0)
@@ -186,7 +224,7 @@ rule all:
 
 rule get_refseq_acc: 
     output: 
-        download_file("refseq_chr_accessions", os.path.join(run_config_dir, "refseq")) 
+        download_file("refseq_chr_accessions", "refseq") 
     params: 
         URL=config["refseq_chr_accessions"] 
     log: 
@@ -196,7 +234,7 @@ rule get_refseq_acc:
 
 rule get_refseq_proteins:
     output:
-        download_file("refseq_proteins", os.path.join(run_config_dir, "refseq"))
+        download_file("refseq_proteins", "refseq")
     params:
         URL=config["refseq_proteins"]
     log:
@@ -208,7 +246,7 @@ rule prepare_refseq_proteins:
     input:
         rules.get_refseq_proteins.output
     output:
-        download_file("refseq_proteins", os.path.join(run_config_dir, "refseq"), decompressed=True)
+        download_file("refseq_proteins", "refseq", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_refseq_proteins.log")
     shell:
@@ -216,7 +254,7 @@ rule prepare_refseq_proteins:
 
 rule get_refseq_cdna:
     output:
-        download_file("refseq_cdna", os.path.join(run_config_dir, "refseq"))
+        download_file("refseq_cdna", "refseq")
     params:
         URL=config["refseq_cdna"]
     log:
@@ -228,7 +266,7 @@ rule prepare_refseq_cdna:
     input:
         rules.get_refseq_cdna.output
     output:
-        fa=download_file("refseq_cdna", os.path.join(run_config_dir, "refseq"), decompressed=True)
+        fa=download_file("refseq_cdna", "refseq", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_refseq_cdna.log")
     shell:
@@ -236,7 +274,7 @@ rule prepare_refseq_cdna:
 
 rule get_refseq_gtf:
     output:
-        download_file("refseq_gtf", os.path.join(run_config_dir, "refseq"))
+        download_file("refseq_gtf", "refseq")
     params:
         URL=config["refseq_gtf"]
     log:
@@ -264,11 +302,12 @@ rule prepare_refseq_gtf:
 
 rule get_ensembl_proteins:
     output:
-        gz=download_file("ensembl_proteins", os.path.join(run_config_dir, "ensembl")),
+        gz=download_file("ensembl_proteins", "ensembl"),
         # A plain (not gzipped) URL would give fa the same name as the download, so it gets a fixed name
-        fa=os.path.join(download_dir(config["ensembl_proteins"], os.path.join(run_config_dir, "ensembl")), _remove_extension(config["ensembl_proteins"]) if config["ensembl_proteins"].endswith("gz") else "ensembl_proteins.fa")
+        fa=os.path.join(download_dir(config["ensembl_proteins"], "ensembl"), _remove_extension(config["ensembl_proteins"]) if config["ensembl_proteins"].endswith("gz") else "ensembl_proteins.fa")
     params:
-        URL=config["ensembl_proteins"]
+        URL=config["ensembl_proteins"],
+        record=record_source(config["ensembl_proteins"], download_file("ensembl_proteins", "ensembl"))
     log:
         os.path.join(path_output, "logs", prefix, "get_ensembl_proteins.log")
     shell:
@@ -279,12 +318,13 @@ rule get_ensembl_proteins:
         gunzip -cf "$TMP"/* | sed s/\\*//g > "$TMP.fa"
         mv "$TMP.fa" {output.fa}
         mv "$TMP"/* {output.gz}) 2> {log}
+        {params.record}
         """
      
 
 rule get_ensembl_cdna:
     output:
-        download_file("ensembl_cdna", os.path.join(run_config_dir, "ensembl"))
+        download_file("ensembl_cdna", "ensembl")
     params:
         URL=config["ensembl_cdna"]
     log:
@@ -299,7 +339,7 @@ rule prepare_ensembl_cdna:
     input:
         rules.get_ensembl_cdna.output
     output:
-        fa=download_file("ensembl_cdna", os.path.join(run_config_dir, "ensembl"), decompressed=True)
+        fa=download_file("ensembl_cdna", "ensembl", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_ensembl_cdna.log")
     shell:
@@ -308,7 +348,7 @@ rule prepare_ensembl_cdna:
 
 rule get_ensembl_reference:
     output:
-        download_file("ensembl_reference", os.path.join(run_config_dir, "ensembl"))
+        download_file("ensembl_reference", "ensembl")
     params:
         URL=config["ensembl_reference"]
     log:
@@ -320,7 +360,7 @@ rule prepare_ensembl_reference:
     input:
         rules.get_ensembl_reference.output
     output:
-        download_file("ensembl_reference", os.path.join(run_config_dir, "ensembl"), decompressed=True)
+        download_file("ensembl_reference", "ensembl", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_ensembl_reference.log")
     shell:
@@ -346,7 +386,7 @@ rule prepare_refseq_transcripts:
 
 rule get_ensembl_gtf:
     output:
-        download_file("ensembl_gtf", os.path.join(run_config_dir, "ensembl"))
+        download_file("ensembl_gtf", "ensembl")
     params:
         URL=config["ensembl_gtf"]
     log:
@@ -361,7 +401,7 @@ rule prepare_ensembl_gtf:
     input:
         rules.get_ensembl_gtf.output
     output:
-        download_file("ensembl_gtf", os.path.join(run_config_dir, "ensembl"), decompressed=True)
+        download_file("ensembl_gtf", "ensembl", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_ensembl_gtf.log")
     shell:
@@ -386,7 +426,7 @@ rule check_chromosome_consistency:
 
 rule get_pfam_clan:
     output:
-        download_file("pfam_clan_url", os.path.join(run_global_dir, "pfam"))
+        download_file("pfam_clan_url", "pfam")
     params:
         URL=config["pfam_clan_url"]
     log:
@@ -397,7 +437,7 @@ rule get_pfam_clan:
 # Pfam's clan file, for the clan descriptions of the InterProScan layer
 rule get_pfam_clan_desc:
     output:
-        download_file("pfam_clan_desc_url", os.path.join(run_global_dir, "pfam"))
+        download_file("pfam_clan_desc_url", "pfam")
     params:
         URL=config["pfam_clan_desc_url"]
     log:
@@ -411,7 +451,7 @@ rule prepare_pfam_clan:
     input:
         rules.get_pfam_clan.output
     output:
-        download_file("pfam_clan_url", os.path.join(run_global_dir, "pfam"), decompressed=True)
+        download_file("pfam_clan_url", "pfam", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_pfam_clan.log")
     shell:
@@ -424,7 +464,8 @@ rule get_dfam:
     output:
         os.path.join(dfam_dir, "{dfam_file}.h5")
     params:
-        URL=config["dfam_url"]
+        URL=config["dfam_url"],
+        record=lambda wildcards, output: record_source(f"{config['dfam_url']}/{wildcards.dfam_file}.h5.gz", output[0])
     log:
         os.path.join(path_output, "logs", prefix, "get_dfam", "{dfam_file}.log")
     shell:
@@ -437,6 +478,7 @@ rule get_dfam:
         md5sum -c {wildcards.dfam_file}.h5.gz.md5 &>> {log}
         gunzip -f {wildcards.dfam_file}.h5.gz &>> {log}
         mv {wildcards.dfam_file}.h5 {output}
+        {params.record}
         """
 
 # RepeatMasker comes from its GitHub release, because bioconda only has 4.2.4 and 4.2.6 adds -famdb_data_dir and
@@ -509,15 +551,17 @@ rule get_reactome:
     output:
         # str(): YAML reads "reactome: no" as False, which turns the layer off.
         # .get(): a config without the key also has the layer off, instead of a KeyError
-        os.path.join(download_dir(config.get("reactome", ""), run_global_dir), os.path.basename(str(config.get("reactome", ""))))
+        os.path.join(download_dir(config.get("reactome", ""), "reactome"), os.path.basename(str(config.get("reactome", ""))))
     params:
-        URL=config.get("reactome", "")
+        URL=config.get("reactome", ""),
+        record=lambda wildcards, output: record_source(config.get("reactome", ""), output[0])
     log:
         os.path.join(path_output, "logs", prefix, "get_reactome.log")
     shell:
         """
         curl -L -k -o {output}.$(hostname).$$.tmp {params.URL} &> {log}
         mv {output}.$(hostname).$$.tmp {output}
+        {params.record}
         """
 
 rule get_mirwalk:
@@ -1232,10 +1276,10 @@ rule get_biomart_table:
     resources:
         n_downloads=1
     output:
-        os.path.join(os.path.join(path_shared, "biomart", config.get("biomart_host") or "www.ensembl.org") if path_shared else os.path.join(run_config_dir, "biomart"),
-                     f"{config.get('biomart_dataset') or 'biomart'}_biomart.tsv")
+        os.path.join(biomart_dir, f"{config.get('biomart_dataset') or 'biomart'}_biomart.tsv")
     params:
-        biomart_host=config.get("biomart_host") or "www.ensembl.org",
+        biomart_host=biomart_host,
+        record=lambda wildcards, output: record_source(biomart_source, output[0]),
         biomart_dataset=config.get("biomart_dataset", []),
         ensembl_gtf_url=_optional_param("ensembl_gtf", "--ensembl_gtf_url")
     log:
@@ -1244,6 +1288,7 @@ rule get_biomart_table:
         """
         {install_dir}/scripts/save_biomart_tables.py --biomart_host {params.biomart_host} --biomart_dataset {params.biomart_dataset} --output {output}.$(hostname).$$.tmp {params.ensembl_gtf_url} &> {log}
         mv {output}.$(hostname).$$.tmp {output}
+        {params.record}
         # A BioMart release that is not the release of the files is shown in the run, not only in the log
         grep "WARNING" {log} >&2 || true
         """
@@ -1503,12 +1548,12 @@ def reference_files():
                             ("refseq", ["refseq_chr_accessions", "refseq_gtf", "refseq_cdna", "refseq_proteins"])]:
         for key in keys:
             if config.get(key):
-                references.append((key, config[key], download_file(key, os.path.join(run_config_dir, source_db))))
+                references.append((key, config[key], download_file(key, source_db)))
     for key in ["uniprot_dat", "uniprot_fasta"]:
         references += [(key, url, uniprot_file) for url, uniprot_file in zip(config.get(key, []), _uniprot_files(key))]
     for key in ["pfam_clan_url", "pfam_clan_desc_url"]:
         if config.get(key):
-            references.append((key, config[key], download_file(key, os.path.join(run_global_dir, "pfam"))))
+            references.append((key, config[key], download_file(key, "pfam")))
     if is_feature_enabled("reactome", False):
         references.append(("reactome", config["reactome"], rules.get_reactome.output[0]))
     for region in mirwalk_regions():
@@ -1519,7 +1564,6 @@ def reference_files():
     if config.get("biomart_table"):
         references.append(("biomart_table", "given by the user", config["biomart_table"]))
     else:
-        biomart_source = f"BioMart {config.get('biomart_host') or 'www.ensembl.org'}, dataset {config.get('biomart_dataset')}"
         references.append(("biomart_table", biomart_source, rules.get_biomart_table.output[0]))
     for dfam_file in sorted(glob.glob(os.path.join(dfam_dir, "*.h5"))):
         references.append(("dfam", f"{config.get('dfam_url')}/{os.path.basename(dfam_file)}.gz", dfam_file))
@@ -1528,6 +1572,28 @@ def reference_files():
         if config.get(key):
             references.append((key, "given by the user", config[key]))
     return references
+
+
+def check_download_sources():
+    """
+    A file that is already in the shared folder is not downloaded again. If it came from another address than
+    the one this run asks for, the run stops instead of using it: it would be the wrong file with the right name.
+    """
+    if not path_shared:
+        return
+    for name, source, path in reference_files():
+        table = os.path.join(os.path.dirname(path), "downloaded_from.tsv")
+        if not os.path.isfile(path) or not os.path.isfile(table):
+            continue
+        with open(table) as handle:
+            recorded = {fields[0]: fields[1] for fields in (line.rstrip("\n").split("\t") for line in handle) if len(fields) >= 2}
+        earlier_source = recorded.get(os.path.basename(path))
+        if earlier_source and earlier_source != str(source):
+            raise ValueError(f"{path} is in the shared folder, but it was downloaded from {earlier_source} and this run "
+                             f"asks for {source}. To download it again, delete the folder {os.path.dirname(path)}. "
+                             f"To keep both, give this run another shared folder with --shareddir.")
+
+check_download_sources()
 
 
 # The record of the run (isoannot_run.yaml) is written when the run starts, so a run that fails or is killed still
