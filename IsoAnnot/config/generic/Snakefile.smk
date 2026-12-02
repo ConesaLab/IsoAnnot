@@ -1,6 +1,10 @@
 import os
 
-configfile: "config/generic/config.yaml"
+# Snakemake works in the run folder (--directory), so the scripts, the bundled software and data are
+# found through the install folder: two levels above this file
+install_dir = os.path.dirname(os.path.dirname(str(workflow.current_basedir)))
+
+configfile: os.path.join(install_dir, "config", "generic", "config.yaml")
 
 def is_fasta_input():
     db = config.get("db", "ensembl")
@@ -296,7 +300,7 @@ rule prepare_refseq_transcripts:
         os.path.join(path_output, "logs", prefix, "prepare_refseq_transcripts.log")
     shell:
         """
-        scripts/transcripts_from_genome.py --gtf {input.gtf} --genome {input.reference} --chr_ref {input.chr_ref} --output {output.fa} &> {log}
+        {install_dir}/scripts/transcripts_from_genome.py --gtf {input.gtf} --genome {input.reference} --chr_ref {input.chr_ref} --output {output.fa} &> {log}
         """
 
 rule get_ensembl_gtf:
@@ -337,7 +341,7 @@ rule check_chromosome_consistency:
         os.path.join(path_output, "logs", prefix, "check_chromosomes.log")
     shell:
         """
-        python3 scripts/check_chromosomes.py \
+        python3 {install_dir}/scripts/check_chromosomes.py \
             --user_input {input.user_input} \
             --ref_gtf {input.ref_gtf} \
             --ref_fasta {input.ref_fasta} 2> {log}
@@ -455,7 +459,7 @@ rule prepare_uniprot_data:
         os.path.join(path_output, "logs", prefix, "prepare_uniprot_data.log")
     shell:
         """
-        scripts/uniprot_parse.py --uniprot_files {input} --output {output} &> {log}
+        {install_dir}/scripts/uniprot_parse.py --uniprot_files {input} --output {output} &> {log}
         """
 
 
@@ -591,7 +595,7 @@ rule run_refsqanti:
         os.path.join(path_output, "logs", prefix, "{db}", "run_refsqanti.log")
     shell:
         """
-        scripts/referenceSQANTI.py --gtf_file {input.gtf} --reference_file {input.reference} --chr_ref {input.chr_ref} --database {wildcards.db} --output_classification {output.classification} --output_junctions {output.junctions} --output_nmd {output.NMD} &> {log}
+        {install_dir}/scripts/referenceSQANTI.py --gtf_file {input.gtf} --reference_file {input.reference} --chr_ref {input.chr_ref} --database {wildcards.db} --output_classification {output.classification} --output_junctions {output.junctions} --output_nmd {output.NMD} &> {log}
         """
 
 rule run_gmap_index:
@@ -663,7 +667,7 @@ rule split_transcripts_utrscan:
         os.path.join(path_output, "logs", prefix, "{db}", "split_transcripts_utrscan.log")
     shell:
         """
-        scripts/split_fasta.py --fasta {input} --chunks {output} &> {log}
+        {install_dir}/scripts/split_fasta.py --fasta {input} --chunks {output} &> {log}
         """
 
 rule run_utrscan_chunk:
@@ -674,8 +678,8 @@ rule run_utrscan_chunk:
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "run_utrscan", "run_utrscan_chunk_{n}.log")
     params:
-        utrscan_bin = os.path.abspath("software/bin/UtrScan"),
-        utrsite_cmd = os.path.abspath("software/bin/UtrSite.Command")
+        utrscan_bin = os.path.join(install_dir, "software/bin/UtrScan"),
+        utrsite_cmd = os.path.join(install_dir, "software/bin/UtrSite.Command")
     shell:
         """
         # UtrScan uses one CPU, and on a whole human transcriptome it took 14.5 of the 14.6 hours of the run.
@@ -696,7 +700,7 @@ rule run_utrscan:
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "run_utrscan.log")
     params:
-        utrsite_cmd = os.path.abspath("software/bin/UtrSite.Command")
+        utrsite_cmd = os.path.join(install_dir, "software/bin/UtrSite.Command")
     shell:
         """
         # The chunks are consecutive, so their outputs joined in order have the motif lines of a single run.
@@ -716,8 +720,7 @@ rule run_repeatmasker:
     threads: 16
     params:
         species=config["species"],
-        # Absolute: the rule cd's into the scratch folder
-        ids_script=os.path.abspath("scripts/repeatmasker_ids.py"),
+                ids_script=os.path.join(install_dir, "scripts/repeatmasker_ids.py"),
         dfam_dir=os.path.join(path_output, "data", "global", "dfam"),
         # The species libraries RepeatMasker builds from Dfam. Their names say the species and whether uncurated
         # families are in, and runs can share the folder
@@ -733,7 +736,7 @@ rule run_repeatmasker:
         # RepeatMasker works in a folder of its own on a local disk and only its result is copied to the output
         # folder: its thousands of temporary files blocked the shared filesystem of a cluster for every user.
         # scratch_dir.py stops the run if the folder is on a network filesystem
-        WORKDIR=$(scripts/scratch_dir.py --scratch_dir "{params.scratch_dir}" --prefix isoannot_repeatmasker 2> {log}) || {{ cat {log} >&2; exit 1; }}
+        WORKDIR=$({install_dir}/scripts/scratch_dir.py --scratch_dir "{params.scratch_dir}" --prefix isoannot_repeatmasker 2> {log}) || {{ cat {log} >&2; exit 1; }}
         trap 'rm -rf "$WORKDIR"' EXIT
         cd "$WORKDIR"
         if [ -d {params.cache_dir} ]; then cp -r {params.cache_dir} cache; fi
@@ -748,7 +751,7 @@ rule run_repeatmasker:
         if [ -d cache ]; then mkdir -p {params.cache_dir} && cp -r cache/. {params.cache_dir}/; fi
         """
 
-MIRBASE_FILES = {"high_confidence": "data/global/miRNA/miRNA_high_conf.dat", "all": "data/global/miRNA/miRNA.dat"}
+MIRBASE_FILES = {"high_confidence": os.path.join(install_dir, "data/global/miRNA/miRNA_high_conf.dat"), "all": os.path.join(install_dir, "data/global/miRNA/miRNA.dat")}
 MIRNA_SITE_TYPES = ["canonical", "canonical_6mer", "all"]
 
 def mirbase_file():
@@ -779,7 +782,7 @@ rule filter_interactions:
         os.path.join(path_output, "logs", prefix, "filter_interactions.log")
     shell:
         """
-        scripts/filter_mirna_bs.py --mirbase_file {params.mirbase} --mirwalk_file {input.mirwalk} --species {params.species_name:q} {params.score} --site_types {params.site_types} --mirwalk_output {output} &> {log}
+        {install_dir}/scripts/filter_mirna_bs.py --mirbase_file {params.mirbase} --mirwalk_file {input.mirwalk} --species {params.species_name:q} {params.score} --site_types {params.site_types} --mirwalk_output {output} &> {log}
         """
  
 rule run_mirwalk2gen:
@@ -796,7 +799,7 @@ rule run_mirwalk2gen:
         os.path.join(path_output, "logs", prefix, "{db}", "run_mirwalk2gen.log")
     shell:
         """
-        scripts/mirna_bs_genomic_coord.py --mirwalk_file {input.mirwalk} --refseq_fasta {input.fasta} --refseq_gtf {input.gtf} --mirna_output {output} --chr_ref {input.chr_ref} &> {log}
+        {install_dir}/scripts/mirna_bs_genomic_coord.py --mirwalk_file {input.mirwalk} --refseq_fasta {input.fasta} --refseq_gtf {input.gtf} --mirna_output {output} --chr_ref {input.chr_ref} &> {log}
         """
 
 
@@ -808,12 +811,18 @@ checkpoint run_interproscan:
     output:
         directory(os.path.join(path_output, "data", prefix, "output", "{db}", "interproscan", "splitProteins"))  
     params:
-        interproscan_path=config["interproscan_path"]
+        # A relative interproscan_path is taken from the install folder; an absolute one is kept
+        interproscan_path=os.path.join(install_dir, config["interproscan_path"]),
+        # Without -T, InterProScan writes its temporary files inside its own folder, which may be read-only.
+        # They go to the scratch folder when there is one, and to the run folder otherwise
+        temp_dir=os.path.join(config.get("scratch_dir") or os.path.join(path_output, "data", prefix, "output", "{db}", "interproscan"), "interproscan_temp")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "run_interproscan.log")
     shell:
         """
-        mkdir -p {output} && {params.interproscan_path} -i {input} -d {output} --disable-precalc  -appl Coils,Pfam,MobiDBLite,SignalP_EUK,TMHMM  -f XML -iprlookup &> {log}
+        mkdir -p {output} && {params.interproscan_path} -i {input} -d {output} -T {params.temp_dir} --disable-precalc  -appl Coils,Pfam,MobiDBLite,SignalP_EUK,TMHMM  -f XML -iprlookup &> {log}
+        # InterProScan removes its own files: the folder is removed only if nothing else is using it
+        rmdir {params.temp_dir} 2> /dev/null || true
         """
 
 def gather_interproscan(wildcards):
@@ -837,7 +846,7 @@ rule parse_interproscan:
         os.path.join(path_output, "logs", prefix, "{db}", "parse_interproscan.log")
     shell:
         """
-        scripts/parseInterproscanXml.py --interproscan_files {input} --output {output} &> {log}
+        {install_dir}/scripts/parseInterproscanXml.py --interproscan_files {input} --output {output} &> {log}
         """
 
 
@@ -872,7 +881,7 @@ rule get_mirna_bs_annotation:
         os.path.join(path_output, "logs", prefix, "{db}", "get_mirna_bs_annotation.log")
     shell:
         """
-        scripts/get_mirna_bs_annotation.py --chr_ref {input.chr_ref} --genepred {input.gene_prediction} --isoform_fasta {input.fasta} --mirwalk_genomic {input.mirna_bs} --classification {input.classification} --regions {params.regions} --output {output} &> {log}
+        {install_dir}/scripts/get_mirna_bs_annotation.py --chr_ref {input.chr_ref} --genepred {input.gene_prediction} --isoform_fasta {input.fasta} --mirwalk_genomic {input.mirna_bs} --classification {input.classification} --regions {params.regions} --output {output} &> {log}
         """
 
 rule get_genomic_coordinates:
@@ -883,13 +892,13 @@ rule get_genomic_coordinates:
         refseq_fasta = rules.prepare_refseq_proteins.output,
         ensembl_fasta = rules.get_ensembl_proteins.output.fa,
         phosphosite_files = [
-            "data/global/PSP_data/Acetylation_site_dataset",
-            "data/global/PSP_data/Methylation_site_dataset",
-            "data/global/PSP_data/O-GalNAc_site_dataset",
-            "data/global/PSP_data/O-GlcNAc_site_dataset",
-            "data/global/PSP_data/Phosphorylation_site_dataset",
-            "data/global/PSP_data/Sumoylation_site_dataset",
-            "data/global/PSP_data/Ubiquitination_site_dataset"],
+            os.path.join(install_dir, "data/global/PSP_data/Acetylation_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/Methylation_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/O-GalNAc_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/O-GlcNAc_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/Phosphorylation_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/Sumoylation_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/Ubiquitination_site_dataset")],
         refseq_gtf = rules.prepare_refseq_gtf.output if config.get("refseq_gtf") else [],
         ensembl_gtf = rules.prepare_ensembl_gtf.output,
         uniprot_parsed = rules.prepare_uniprot_data.output,
@@ -903,7 +912,7 @@ rule get_genomic_coordinates:
         os.path.join(path_output, "logs", prefix, "get_genomic_coordinates.log")
     shell:
         """
-        scripts/uniprotPhosphosite_genomicCoordinates.py --uniprot_fasta {input.uniprot_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_fasta {input.ensembl_fasta} --uniprot_parsed {input.uniprot_parsed} --phosphosite_files {input.phosphosite_files} --refseq_gtf {input.refseq_gtf} --ensembl_gtf {input.ensembl_gtf}  --output_protein {output.protein} --output_domain {output.domain} --chr_ref {input.chr_ref} --biomart_host {params.biomart_host} &> {log}
+        {install_dir}/scripts/uniprotPhosphosite_genomicCoordinates.py --uniprot_fasta {input.uniprot_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_fasta {input.ensembl_fasta} --uniprot_parsed {input.uniprot_parsed} --phosphosite_files {input.phosphosite_files} --refseq_gtf {input.refseq_gtf} --ensembl_gtf {input.ensembl_gtf}  --output_protein {output.protein} --output_domain {output.domain} --chr_ref {input.chr_ref} --biomart_host {params.biomart_host} &> {log}
         """
         
 
@@ -928,7 +937,7 @@ rule get_uniprot_phosphosite_annotation:
         os.path.join(path_output, "logs", prefix, "{db}", "get_uniprot_phosphosite_annotation.log")
     shell:           
         """
-        scripts/uniprotPhosphosite_annotation.py --orf_fasta {input.fasta_orf} --classification_file {input.classification} --genepred_file {input.gene_prediction} --uniprotmotif_file {input.motif_info} --chr_ref {input.chr_ref} --protein_association {input.protein_assoc} --keep_version {params.keep_version} --db {wildcards.db} --biomart_host {params.biomart_host} {params.both_sources} --output {output} &> {log}
+        {install_dir}/scripts/uniprotPhosphosite_annotation.py --orf_fasta {input.fasta_orf} --classification_file {input.classification} --genepred_file {input.gene_prediction} --uniprotmotif_file {input.motif_info} --chr_ref {input.chr_ref} --protein_association {input.protein_assoc} --keep_version {params.keep_version} --db {wildcards.db} --biomart_host {params.biomart_host} {params.both_sources} --output {output} &> {log}
         """
 
 
@@ -951,7 +960,7 @@ rule parse_protein_databases:
         os.path.join(path_output, "logs", prefix, "parse_protein_databases.log")
     shell:
         """
-        scripts/parse_protein_databases.py --uniprot_fasta {input.uniprot_fasta} {params.ensembl_fasta_regex} {params.refseq_fasta_regex} --ensembl_fasta {input.ensembl_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_gtf {input.ensembl_gtf} --refseq_gtf {input.refseq_gtf} --output {output} &> {log}
+        {install_dir}/scripts/parse_protein_databases.py --uniprot_fasta {input.uniprot_fasta} {params.ensembl_fasta_regex} {params.refseq_fasta_regex} --ensembl_fasta {input.ensembl_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_gtf {input.ensembl_gtf} --refseq_gtf {input.refseq_gtf} --output {output} &> {log}
         """
 
 
@@ -970,7 +979,7 @@ rule transcript_to_reference:
         os.path.join(path_output, "logs", prefix, "{db}", "transcript_to_reference.log")
     shell:
         """
-        scripts/transcript2reference.py --classification_file {input.classification_file} --corrected_gtf {input.corrected_gtf} \
+        {install_dir}/scripts/transcript2reference.py --classification_file {input.classification_file} --corrected_gtf {input.corrected_gtf} \
         --corrected_fasta_proteins {input.fasta_proteins} --output_assoc {output.protein_assoc} --output_nmd {output.nmd} \
         --database {wildcards.db} --species_db {input.species_db} &> {log}    
         """
@@ -989,12 +998,12 @@ rule reference_protein_assoc:
         os.path.join(path_output, "logs", prefix, "{db}", "reference_protein_assoc.log")
     shell:
         """
-        scripts/reference_protein_assoc.py --classification_file {input.classification} --species_db {input.species_db} --database {wildcards.db} --output {output} &> {log}
+        {install_dir}/scripts/reference_protein_assoc.py --classification_file {input.classification} --species_db {input.species_db} --database {wildcards.db} --output {output} &> {log}
         """
 
 # NucImport always runs with the mouse model and ID=F (no ID lookups). Its result then depends only on the
 # protein sequence, so results are kept in a store shared by the runs of this output folder (nls_cache)
-nucimport_jar = os.path.abspath("software/NucImport/NucImportMay2012.jar")
+nucimport_jar = os.path.join(install_dir, "software/NucImport/NucImportMay2012.jar")
 nucimport_organism = "Mouse"
 nucimport_id_flag = "ID=F"
 nls_cache_option = (f"--cache_dir {os.path.join(path_output, 'data', 'global', 'nucimport_cache')}"
@@ -1012,7 +1021,7 @@ rule filter_nls:
         os.path.join(path_output, "logs", prefix, "{db}", "filter_nls.log")
     shell: 
         """
-        scripts/nls_filter.py --input {input} --output {output} &> {log}
+        {install_dir}/scripts/nls_filter.py --input {input} --output {output} &> {log}
         """
 
 rule nls_deduplicate:
@@ -1027,7 +1036,7 @@ rule nls_deduplicate:
         os.path.join(path_output, "logs", prefix, "{db}", "nls_deduplicate.log")
     shell:
         """
-        scripts/deduplicate_proteins.py --input {input} \
+        {install_dir}/scripts/deduplicate_proteins.py --input {input} \
             --output_fasta {output.fasta} --output_mapping {output.mapping} &> {log}
         """
 
@@ -1043,7 +1052,7 @@ rule nls_cache_lookup:
         os.path.join(path_output, "logs", prefix, "{db}", "nls_cache_lookup.log")
     shell:
         """
-        scripts/nls_cache.py lookup --fasta {input} {nucimport_options} \
+        {install_dir}/scripts/nls_cache.py lookup --fasta {input} {nucimport_options} \
             --to_predict {output.to_predict} --cached {output.cached} &> {log}
         """
 
@@ -1125,7 +1134,7 @@ rule nls_cache_store:
         name = lambda wildcards: f"{prefix}_{wildcards.db}"
     shell:
         """
-        scripts/nls_cache.py store --fasta {input.fasta} {nucimport_options} \
+        {install_dir}/scripts/nls_cache.py store --fasta {input.fasta} {nucimport_options} \
             --results {input.results} --name {params.name} --missing {output.missing} &> {log}
         """
 
@@ -1143,7 +1152,7 @@ rule parse_nls:
         t_cnls = config.get("nls_threshold_cnls", 0.3)
     shell:
         """
-        scripts/parse_nls.py --input {input} \
+        {install_dir}/scripts/parse_nls.py --input {input} \
             --threshold_imp {params.t_imp} --threshold_cnls {params.t_cnls} \
             --output {output} &> {log}
         """
@@ -1162,7 +1171,7 @@ rule expand_nls:
        os.path.join(path_output, "logs", prefix, "{db}", "expand_nls.log")
     shell:
         """
-        scripts/expand_nls_annotation.py --parsed {input.parsed_tsv} \
+        {install_dir}/scripts/expand_nls_annotation.py --parsed {input.parsed_tsv} \
             --mapping {input.mapping} --output {output} &> {log}
         """
 
@@ -1185,7 +1194,7 @@ rule get_biomart_table:
         os.path.join(path_output, "logs", prefix, "get_biomart_table.log")
     shell:
         """
-        scripts/save_biomart_tables.py --biomart_host {params.biomart_host} --biomart_dataset {params.biomart_dataset} --output {output} {params.ensembl_gtf_url} &> {log}
+        {install_dir}/scripts/save_biomart_tables.py --biomart_host {params.biomart_host} --biomart_dataset {params.biomart_dataset} --output {output} {params.ensembl_gtf_url} &> {log}
         # A BioMart release that is not the release of the files is shown in the run, not only in the log
         grep "WARNING" {log} >&2 || true
         """
@@ -1210,7 +1219,7 @@ rule layer_go:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_go.log")
     shell:
         """
-        scripts/layer_go.py --classification_file {input.classification_file} --output {output} --db {params.db} --biomart_table {input.biomart_table} &> {log}
+        {install_dir}/scripts/layer_go.py --classification_file {input.classification_file} --output {output} --db {params.db} --biomart_table {input.biomart_table} &> {log}
         """
 
 
@@ -1231,7 +1240,7 @@ rule layer_interproscan:
         """
         (echo {input.t}
         echo {input.pfam}
-        scripts/layer_interproscan.py --interproscan_file {input.interproscan_file} --pfam_file {input.pfam} --pfam_clan_desc {input.clan_desc} --classification_file {input.classification_file} --output {output}) &> {log}
+        {install_dir}/scripts/layer_interproscan.py --interproscan_file {input.interproscan_file} --pfam_file {input.pfam} --pfam_clan_desc {input.clan_desc} --classification_file {input.classification_file} --output {output}) &> {log}
         """
 
 
@@ -1247,7 +1256,7 @@ rule layer_exons:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_exons.log")
     shell:
         """
-        scripts/layer_exons.py --gtf_file {input.gtf_file} --chr_ref {input.chr_ref} --output {output} &> {log}
+        {install_dir}/scripts/layer_exons.py --gtf_file {input.gtf_file} --chr_ref {input.chr_ref} --output {output} &> {log}
         """
 
 
@@ -1263,7 +1272,7 @@ rule layer_junctions:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_junctions.log")
     shell:
         """
-        scripts/layer_junctions.py --junctions_file {input.junctions_file} --classification_file {input.classification_file} --output {output} &> {log}
+        {install_dir}/scripts/layer_junctions.py --junctions_file {input.junctions_file} --classification_file {input.classification_file} --output {output} &> {log}
         """
 
 rule layer_nmd:
@@ -1278,7 +1287,7 @@ rule layer_nmd:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_nmd.log")
     shell:
         """
-        scripts/layer_nmd.py --nmd_file {input.nmd_file} --classification_file {input.classification_file} --output {output} &> {log}
+        {install_dir}/scripts/layer_nmd.py --nmd_file {input.nmd_file} --classification_file {input.classification_file} --output {output} &> {log}
         """
 
 
@@ -1298,7 +1307,7 @@ rule layer_reactome:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_reactome.log")
     shell:
         """
-        scripts/layer_reactome.py --reactome_file {input.reactome_file} --classification_file {input.classification_file} --species {params.species:q} --db {params.db} --biomart_table {input.biomart_table} --output {output} &> {log}
+        {install_dir}/scripts/layer_reactome.py --reactome_file {input.reactome_file} --classification_file {input.classification_file} --species {params.species:q} --db {params.db} --biomart_table {input.biomart_table} --output {output} &> {log}
         """
 
 
@@ -1314,7 +1323,7 @@ rule layer_repeatmasker:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_repeatmasker.log")
     shell:
         """
-        scripts/layer_repeatmasker.py --repeatmasker_file {input.repeatmasker_file} --classification_file {input.classification_file} --output {output} &> {log}
+        {install_dir}/scripts/layer_repeatmasker.py --repeatmasker_file {input.repeatmasker_file} --classification_file {input.classification_file} --output {output} &> {log}
         """
 
 rule layer_mirna_bs:
@@ -1361,7 +1370,7 @@ rule layer_utrscan:
         skip_noncoding = "" if is_feature_enabled("utrscan_noncoding", default=True) else "--skip_noncoding"
     shell:
         """
-        scripts/layer_utrscan.py --utrscan_file {input.utrscan_file} --classification_file {input.classification_file} --utrsite_file {params.utrsite_cmd} {params.skip_noncoding} --output {output} &> {log}
+        {install_dir}/scripts/layer_utrscan.py --utrscan_file {input.utrscan_file} --classification_file {input.classification_file} --utrsite_file {params.utrsite_cmd} {params.skip_noncoding} --output {output} &> {log}
         """
 
 rule layer_nls:
@@ -1374,7 +1383,7 @@ rule layer_nls:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_nls.log")
     shell:
         """
-        scripts/layer_nls.py \
+        {install_dir}/scripts/layer_nls.py \
             --nls_file {input.nls} \
             --classification_file {input.classification} \
             --output {output}.tmp &> {log}
@@ -1417,7 +1426,7 @@ rule tappas_annotation:
     # protein lines before it. tappAS needs the transcript line first in each block.
     shell:
         """
-        scripts/t2goAnnotationFile.py --classification_file {input.classification_file}  \
+        {install_dir}/scripts/t2goAnnotationFile.py --classification_file {input.classification_file}  \
          --gene_desc_file {input.gene_desc} --input_transcripts {input.transcript_block} --input_genomic {input.genomic_block} \
          --input_protein  {input.protein_block} --output {output}.tmp --gene_desc_file {input.gene_desc} --protein_association {input.protein_assoc} &> {log}
         mv {output}.tmp {output}
@@ -1435,7 +1444,7 @@ rule renameFeatures:
         os.path.join(path_output, "logs", prefix, "{db}", "renameFeatures.log")
     shell:
         """
-        scripts/renameFeatures.py {input} &> {log}
+        {install_dir}/scripts/renameFeatures.py {input} &> {log}
         """
 
 # TODO ASK the user the directory where they want to store the final annotation. Connect with isoannot.sh script

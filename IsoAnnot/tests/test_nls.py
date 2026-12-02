@@ -40,7 +40,7 @@ def run_rule(tmp_path):
                "--snakefile", os.path.join(config_dir, "Snakefile.smk"),
                "--configfile", os.path.join(config_dir, "config.yaml"),
                "--config", "db=ensembl", f"path_output={tmp_path}", *config,
-               "--directory", ISOANNOT_DIR, "--cores", "2", "--allowed-rules", rule,
+               "--directory", str(tmp_path), "--cores", "2", "--allowed-rules", rule,
                "--nolock", "--drop-metadata", *[str(t) for t in targets]]
         if dry_run:
             cmd.insert(1, "-n")
