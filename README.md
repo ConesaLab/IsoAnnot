@@ -558,6 +558,19 @@ This is the main output file containing comprehensive isoform-level annotations.
 
 A modified version of the main GFF3 file optimized for downstream analysis tools.
 
+#### Record of the Run
+
+**File**: `isoannot_run.yaml`
+
+**Location**: `<output_dir>/`
+
+IsoAnnot writes this file when a run starts, and again when it ends. It says how the run was made, so the run can be described or repeated later, and a run that failed can be understood:
+
+- `isoannot_version`, `command` and `install_folder`: the version of IsoAnnot, the command you typed and the folder it was run from.
+- `status`: `running` while the run lasts, then `finished` or `failed`. A run that was killed stays as `running`.
+- `settings`: every configuration value of the run, after the defaults, the species config file and `--config` are applied.
+- `references`: one entry for each reference file that is in place, so the list is complete when the run ends. It covers the downloads (genome, annotations, UniProt, miRWalk, Dfam...) and your own input files. Each entry has the address it was downloaded from (`source`), its `path`, the date of the file (`file_date`), its `size` in bytes and its `md5` checksum. Two files with the same checksum are identical.
+
 ### Understanding the GFF3 Annotation File
 
 The output GFF3 file integrates information from multiple sources:

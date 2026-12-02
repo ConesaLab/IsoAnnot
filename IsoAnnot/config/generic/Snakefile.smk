@@ -1,10 +1,15 @@
+import glob
 import os
+import sys
 
 # Snakemake works in the run folder (--directory), so the scripts, the bundled software and data are
 # found through the install folder: two levels above this file
 install_dir = os.path.dirname(os.path.dirname(str(workflow.current_basedir)))
 
 configfile: os.path.join(install_dir, "config", "generic", "config.yaml")
+
+sys.path.insert(0, os.path.join(install_dir, "scripts"))
+from run_record import write_run_record
 
 def is_fasta_input():
     db = config.get("db", "ensembl")
@@ -1446,6 +1451,59 @@ rule renameFeatures:
         """
         {install_dir}/scripts/renameFeatures.py {input} &> {log}
         """
+
+def reference_files():
+    """The downloads of a run and the files given by the user, as (name, source, file). The name is the config key."""
+    config_dir = os.path.join(path_output, "data", prefix, "config")
+    global_dir = os.path.join(path_output, "data", "global")
+    references = []
+    for source_db, keys in [("ensembl", ["ensembl_reference", "ensembl_gtf", "ensembl_cdna", "ensembl_proteins"]),
+                            ("refseq", ["refseq_chr_accessions", "refseq_gtf", "refseq_cdna", "refseq_proteins"])]:
+        for key in keys:
+            if config.get(key):
+                references.append((key, config[key], os.path.join(config_dir, source_db, os.path.basename(config[key]))))
+    for key in ["uniprot_dat", "uniprot_fasta"]:
+        for url in config.get(key, []):
+            references.append((key, url, os.path.join(config_dir, "uniprot", os.path.basename(url))))
+    for key in ["pfam_clan_url", "pfam_clan_desc_url"]:
+        if config.get(key):
+            references.append((key, config[key], os.path.join(global_dir, "pfam", os.path.basename(config[key]))))
+    if is_feature_enabled("reactome", False):
+        references.append(("reactome", config["reactome"], os.path.join(global_dir, os.path.basename(str(config["reactome"])))))
+    for region in mirwalk_regions():
+        references.append((f"mirwalk_{region}", config.get("mirwalk_urls", {}).get(region, ""), os.path.join(config_dir, "mirna", f"{region}.zip")))
+    for key, filename in [("rna_fasta_mirwalk", "mirwalk_rna_reference.fna.gz"), ("gtf_mirwalk", "mirwalk_genomic_reference.gtf.gz")]:
+        if config.get(key):
+            references.append((key, config[key], os.path.join(config_dir, "mirna", filename)))
+    if config.get("biomart_table"):
+        references.append(("biomart_table", "given by the user", config["biomart_table"]))
+    else:
+        biomart_source = f"BioMart {config.get('biomart_host') or 'www.ensembl.org'}, dataset {config.get('biomart_dataset')}"
+        references.append(("biomart_table", biomart_source, rules.get_biomart_table.output[0]))
+    for dfam_file in sorted(glob.glob(os.path.join(global_dir, "dfam", "*.h5"))):
+        references.append(("dfam", f"{config.get('dfam_url')}/{os.path.basename(dfam_file)}.gz", dfam_file))
+    references.append(("repeatmasker", config.get("repeatmasker_url", ""), os.path.join(global_dir, "repeatmasker")))
+    for key in ["fasta_cdna", "gtf_cdna"]:
+        if config.get(key):
+            references.append((key, "given by the user", config[key]))
+    return references
+
+
+# The record of the run (isoannot_run.yaml) is written when the run starts, so a run that fails or is killed still
+# says how it was made. It is written again when the run ends, with its state and the references that were downloaded
+def record_run(status):
+    write_run_record(os.path.join(path_output, "isoannot_run.yaml"), install_dir, config, reference_files(),
+                     status, os.environ.get("ISOANNOT_COMMAND"))
+
+onstart:
+    record_run("running")
+
+onsuccess:
+    record_run("finished")
+
+onerror:
+    record_run("failed")
+
 
 # TODO ASK the user the directory where they want to store the final annotation. Connect with isoannot.sh script
 # rule copyToOutDIR:
