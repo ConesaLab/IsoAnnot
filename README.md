@@ -145,7 +145,7 @@ cd IsoAnnot
 - `--outputdir`: Folder of the run. The results, the logs and Snakemake's own records go there, and nothing is written in the IsoAnnot install folder. Use one folder per run. A relative path is taken from the folder you run `isoannot.sh` in.
 
 **Optional parameter:**
-- `--shareddir`: Folder with what every run can reuse: for now, the conda environments. By default, the folder in the `ISOANNOT_SHARED` environment variable, or `~/.isoannot/`.
+- `--shareddir`: Folder with what every run can reuse: the downloaded reference files, RepeatMasker, the NucImport cache and the conda environments. By default, the folder in the `ISOANNOT_SHARED` environment variable, or `~/.isoannot/`. See [The shared folder](#the-shared-folder).
 - `--unlock`: Remove the lock that a killed run left in its folder, and stop (see [Unlocking the Working Directory](#unlocking-the-working-directory)).
 - `--scratch`: Folder on a local disk where RepeatMasker works. By default, the system's temporary folder. On a cluster, give the local disk of the compute nodes (see note 5).
 - `--config`: Additional configuration options (required for `mytranscripts`)
@@ -203,7 +203,7 @@ Not every layer exists for every species. The table shows what the configuration
 | `--database` | Database source | Yes | `ensembl`, `refseq`, `mytranscripts` |
 | `--species` | Species identifier | Yes | Lowercase species code (e.g., `hsapiens`, `mmusculus`) |
 | `--outputdir`| Folder of the run | Yes | Path to directory, one per run. A relative path is taken from the current folder |
-| `--shareddir` | Folder shared by the runs (conda environments) | No | Path to directory (`$ISOANNOT_SHARED`, or `~/.isoannot/` by default) |
+| `--shareddir` | Folder shared by the runs (downloads, tools, conda environments) | No | Path to directory (`$ISOANNOT_SHARED`, or `~/.isoannot/` by default) |
 | `--unlock` | Remove the lock of the run folder and stop | No | No value |
 | `--scratch` | Folder RepeatMasker works in | No | Path to a folder on a local disk (the system's temporary folder by default). See note 5 |
 | `--config` | Override config values | Conditional* | `key=value` pairs |
@@ -504,17 +504,17 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 
 ### Output Structure
 
-IsoAnnot generates its output in a structured directory hierarchy within the directory supplied by the user. In case none is given, it will use the running directory by default. The structure of `<output_dir>/data/` folder is as follows:
+IsoAnnot writes everything a run makes in the folder given with `--outputdir`. The structure of the `<output_dir>/data/` folder is as follows:
 
 ```
 <output_dir>/data/
 └── <Prefix>/                                    # e.g., Hsapiens/
     ├── <species_name>_tappas_<db>_annotation_file.gff3     # Main output
     ├── <species_name>_tappas_<db>_annotation_file.gff3_mod # Modified GFF3
-    ├── config/                                  # Downloaded config files
+    ├── config/                                  # Files IsoAnnot computes from the references
     │   ├── ensembl/
     │   ├── refseq/
-    │   └── global/
+    │   └── uniprot/
     ├── output/
     │   └── <db>/                               # Database-specific outputs
     │       ├── layers/                         # Annotation layers
@@ -532,6 +532,38 @@ IsoAnnot generates its output in a structured directory hierarchy within the dir
 - `<Prefix>`: Capitalized species prefix from config (e.g., `Hsapiens`, `Mmusculus`, `Stuberosum`)
 - `<species_name>`: Lowercase common name from config (e.g., `human`, `mouse`, `potato`)
 - `<db>`: Database used (e.g., `ensembl`, `refseq`, `mytranscripts`)
+
+### The shared folder
+
+The files that do not depend on the run are kept in the shared folder (`--shareddir`, `~/.isoannot/` by default), so a run in a new folder does not download them again. Every run prints the folder it uses in its first lines (`Shared folder: ...`).
+
+```
+<shared_dir>/
+├── references/
+│   ├── <Prefix>/                         # One folder per species, e.g. Hsapiens/
+│   │   ├── ensembl-115/                  # Genome, GTF, cDNA and proteins of Ensembl release 115
+│   │   ├── refseq-GCF_000001405.40/      # RefSeq GTF, cDNA, proteins and chromosome table
+│   │   ├── uniprot/
+│   │   ├── mirwalk/
+│   │   └── biomart-e115/                 # BioMart table of Ensembl release 115
+│   ├── pfam/
+│   └── reactome/
+├── tools/
+│   ├── dfam-4.0/                         # Dfam and the species libraries of RepeatMasker
+│   └── repeatmasker-4.2.6/
+├── nucimport_cache/                      # NucImport results, reused for proteins that were already predicted
+└── conda/                                # Conda environments
+```
+
+- **Folder names**: a folder is named after its source and the release found in the address of the download (`release-115`, `GCF_000001405.40`, `Dfam_4.0`), so two releases are kept side by side. UniProt, miRWalk, Pfam and Reactome have no release in their address, and their folder has no release.
+- **`downloaded_from.tsv`**: each folder has this table, with one line per downloaded file: the file, the address it came from and the day it was downloaded.
+- **Updating a reference**: a file that is in the shared folder is not downloaded again. For the sources without a release, IsoAnnot keeps using the files of the first download. To get the current ones, delete their folder (for example `references/Hsapiens/uniprot/`). The `isoannot_run.yaml` of each run says which files it used.
+- **A file from another address**: if a run asks for a file that is already in the shared folder but was downloaded from another address, IsoAnnot stops and says which folder to delete. This can happen when you change the address of a source that has no release.
+- **Disk space**: the folder can take tens of GB (Dfam with `repeatmasker_dfam: all` is 25 GB). When the home folder is small, as in many clusters, give another folder with `--shareddir` or set `ISOANNOT_SHARED`.
+- **What can be deleted**: `references/`, `tools/` and `conda/` are downloaded or built again when they are missing. `nucimport_cache/` holds computing time (days for a whole proteome), so keep it.
+- **Several runs at once**: runs in different folders can share the folder. Let the first run finish its downloads and build its conda environments before you start many runs on an empty shared folder.
+- **Updating IsoAnnot**: finish the runs that are in progress before you update. A run folder that is resumed with a newer version can download its references again.
+- **Runs made with an older version** have their downloads inside their own output folder, in `data/<Prefix>/config/` and `data/global/`. They are not moved to the shared folder: a new run downloads them once.
 
 ### Main Output Files
 

@@ -122,7 +122,8 @@ then
     OUTPUTDIR="$PWD/$OUTPUTDIR"
 fi
 
-# What every run can reuse is kept in the shared folder: for now, the conda environments
+# What every run can reuse is kept in the shared folder: the conda environments, the downloads, RepeatMasker and
+# the NucImport cache
 if [ -z "$SHAREDDIR" ]
 then
     SHAREDDIR="${ISOANNOT_SHARED:-$HOME/.isoannot}"
@@ -159,14 +160,16 @@ fi
 
 # First line of every run, so the log says which version made the output
 echo "IsoAnnot $VERSION"
+# The shared folder can take tens of GB, so the user is told where it is
+echo "Shared folder: $SHAREDDIR"
 
 # A run that was killed leaves its folder locked. --unlock removes the lock and stops
 if [ "$UNLOCK" = "YES" ]
 then
-    exec snakemake --unlock --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE "path_output=$OUTPUTDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} $CONFIG --directory "$OUTPUTDIR" --cores 1 all
+    exec snakemake --unlock --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} $CONFIG --directory "$OUTPUTDIR" --cores 1 all
 fi
 
 # No --nolock: Snakemake refuses a second run in a folder where one is still running
-exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE "path_output=$OUTPUTDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} $CONFIG --directory "$OUTPUTDIR" --cores ${SLURM_CPUS_PER_TASK:-8} all --rerun-incomplete --resources n_downloads=1 #-n
+exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} $CONFIG --directory "$OUTPUTDIR" --cores ${SLURM_CPUS_PER_TASK:-8} all --rerun-incomplete --resources n_downloads=1 #-n
 #exec snakemake -p --use-conda --conda-frontend conda --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE $CONFIG --directory $DIR --cores 8 all  --rerun-incomplete --nolock --summary
 #exec snakemake -p --nolock --use-conda --conda-frontend conda --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE $CONFIG --directory $DIR --cores 8 all --rerun-incomplete --dag | dot -Tsvg > dag.svg
