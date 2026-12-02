@@ -30,7 +30,9 @@ print("options: " + " ".join(sys.argv[2:]))
 open(os.path.join(out_dir, "RM_batch.tmp"), "w").write("temporary")
 cache_dir = sys.argv[sys.argv.index("-cache_dir") + 1]
 os.makedirs(cache_dir, exist_ok=True)
-open(os.path.join(cache_dir, "homo_sapiens.lib"), "a").write("library\\n")
+open(os.path.join(cache_dir, "homo_sapiens.lib"), "a").write("changed\\n")
+os.makedirs(os.path.join(cache_dir, "CONS-Dfam_4.0", "general"), exist_ok=True)
+open(os.path.join(cache_dir, "CONS-Dfam_4.0", "general", "new.lib"), "w").write("library\\n")
 ids = [line[1:].split()[0] for line in open(fasta) if line.startswith(">")]
 if any(len(i) > 50 for i in ids):
     sys.exit("FastaDB::_cleanIDs: Fasta file contains a sequence identifier which is too long ( max id length = 50 )")
@@ -146,4 +148,7 @@ def test_run_repeatmasker_rule(tmp_path):
     # Nothing is left in the scratch folder, and no temporary file reaches the output folder
     assert os.listdir(scratch_dir) == []
     assert os.listdir(target.parent) == [target.name]
-    assert (dfam_dir / "cache" / "homo_sapiens.lib").read_text() == "earlier run\nlibrary\n"
+    # The new library is kept. The one of the earlier run is left as it was: other runs may be reading it
+    assert (dfam_dir / "cache" / "CONS-Dfam_4.0" / "general" / "new.lib").read_text() == "library\n"
+    assert (dfam_dir / "cache" / "homo_sapiens.lib").read_text() == "earlier run\n"
+    assert sorted(os.listdir(dfam_dir / "cache")) == ["CONS-Dfam_4.0", "homo_sapiens.lib"]

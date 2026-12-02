@@ -38,10 +38,13 @@ def launch(tmp_path):
 
 
 def config_tokens(argv):
-    """The key=value tokens isoannot.sh passed after --config, up to the next option."""
+    """
+    The key=value tokens isoannot.sh passed after --config, up to the next option. shared_dir is always passed
+    and has its own tests, so it is left out here.
+    """
     start = argv.index("--config") + 1
     end = argv.index("--directory")
-    return argv[start:end]
+    return [token for token in argv[start:end] if not token.startswith("shared_dir=")]
 
 
 @pytest.mark.parametrize("config_args", [
@@ -182,3 +185,11 @@ def test_relative_shareddir_made_absolute(launch, tmp_path):
     """A relative --shareddir is taken from the folder isoannot.sh is run in, like --outputdir."""
     argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out", "--shareddir", "shared")
     assert argv[argv.index("--conda-prefix") + 1] == f"{tmp_path}/work/shared/conda"
+
+
+def test_shared_folder_is_passed_and_shown(launch, tmp_path):
+    """The downloads go to the shared folder, and the run says where it is: it can take tens of GB."""
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out", "--shareddir", "/big/disk/shared")
+    assert "shared_dir=/big/disk/shared" in argv
+    assert "Shared folder: /big/disk/shared" in argv
+
