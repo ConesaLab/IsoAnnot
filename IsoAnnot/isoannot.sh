@@ -1,5 +1,8 @@
 #! /usr/bin/env bash
 
+# The command as it was typed, for the record of the run (isoannot_run.yaml)
+export ISOANNOT_COMMAND="$0 $*"
+
 POSITIONAL=()
 # Empty, so a CONFIG variable from the environment is not passed to snakemake
 CONFIG=""
