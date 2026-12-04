@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,7 +30,7 @@ def dry_run(tmp_path):
                "--snakefile", snakefile or os.path.join(config_dir, "Snakefile.smk"),
                "--configfile", configfile or os.path.join(config_dir, "config.yaml"),
                "--config", f"db={database}", f"path_output={tmp_path}", *config,
-               "--directory", ISOANNOT_DIR, "--cores", "8", "all",
+               "--directory", str(tmp_path), "--cores", "8", "all",
                "--rerun-incomplete", "--nolock", "--resources", "n_downloads=1"]
         return subprocess.run(cmd, capture_output=True, text=True)
     return _run
@@ -81,7 +82,8 @@ def test_dry_run_plain_urls(dry_run, tmp_path, database):
     planned = " ".join(result.stdout.split())
     ensembl_dir = tmp_path / "data" / "Hsapiens" / "config" / "ensembl"
     refseq_dir = tmp_path / "data" / "Hsapiens" / "config" / "refseq"
-    assert f"gunzip -cf {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa > {ensembl_dir}/ensembl_proteins.fa.tmp" in planned
+    assert f"TMP=$(mktemp -d {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa.XXXXXX)" in planned
+    assert f'mv "$TMP.fa" {ensembl_dir}/ensembl_proteins.fa mv "$TMP"/* {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa' in planned
     assert f"zcat -f {refseq_dir}/GCF_1_genomic.gtf | grep -v -F 'partial=true' | awk " in planned
 
 
@@ -232,7 +234,7 @@ def test_dry_run_repeatmasker_dfam(dry_run, tmp_path, config, dfam_files, uncura
     assert f"-famdb_data_dir {tmp_path}/data/global/dfam " in repeatmasker_command
     # The libraries are cached in the scratch folder while RepeatMasker runs, and copied to the output folder after
     assert "-cache_dir cache " in repeatmasker_command
-    assert f"cp -r cache/. {tmp_path}/data/global/dfam/cache/" in result.stdout
+    assert f"kept={tmp_path}/data/global/dfam/cache/$library" in result.stdout
     assert "-pa 2" in repeatmasker_command  # 8 cores in the dry run, 4 per RMBlast job
 
 
@@ -254,8 +256,7 @@ def test_dry_run_refseq_transcripts_from_genome(dry_run, tmp_path):
     assert jobs["prepare_refseq_transcripts"] == 1
     assert "get_refseq_cdna" not in jobs
     transcripts = tmp_path / "data" / "Hsapiens" / "config" / "refseq" / "refseq_transcripts.fa"
-    utrscan = next(" ".join(block.split()) for block in result.stdout.split("\n\n") if "UtrScan -SIGNALLIST" in block)
-    assert f"-INPUT={transcripts} " in utrscan
+    assert f"--fasta {transcripts} " in planned_command(result.stdout, "split_fasta.py")
     assert f"shorten --fasta {transcripts} " in planned_command(result.stdout, "repeatmasker_ids.py")
     assert f"--isoform_fasta {transcripts} " in planned_command(result.stdout, "get_mirna_bs_annotation.py")
 
@@ -300,7 +301,7 @@ def test_dry_run_mirna_options(dry_run, config, mirbase_file, site_types):
     result = dry_run("ensembl", *config)
     assert result.returncode == 0, result.stdout + result.stderr
     command = planned_command(result.stdout, "filter_mirna_bs.py")
-    assert f"--mirbase_file data/global/miRNA/{mirbase_file} " in command
+    assert f"--mirbase_file {ISOANNOT_DIR}/data/global/miRNA/{mirbase_file} " in command
     assert f"--site_types {site_types} " in command
 
 
@@ -364,10 +365,36 @@ def test_dry_run_downloads_the_biomart_table_once(dry_run, tmp_path, synthetic_d
     assert job_counts(result.stdout)["get_biomart_table"] == 1
     table = tmp_path / "data" / "Hsapiens" / "config" / "biomart" / "hsapiens_gene_ensembl_biomart.tsv"
     command = planned_command(result.stdout, "save_biomart_tables.py")
-    assert f"--biomart_host e115.ensembl.org --biomart_dataset hsapiens_gene_ensembl --output {table} --ensembl_gtf_url https://ftp.ensembl.org/pub/release-115/gtf/" in command
+    assert f"--biomart_host e115.ensembl.org --biomart_dataset hsapiens_gene_ensembl --output {table}.$(hostname).$$.tmp --ensembl_gtf_url https://ftp.ensembl.org/pub/release-115/gtf/" in command
     assert f"--biomart_table {table} " in planned_command(result.stdout, "layer_go.py")
     assert f"--biomart_table {table} --output " in planned_command(result.stdout, "layer_reactome.py")
     assert "--biomart_host" not in planned_command(result.stdout, "layer_go.py")
+
+
+def planned_jobs(output):
+    """Each job of a dry run as (rule, text of the job with its resources and command)."""
+    starts = [m for m in re.finditer(r"^(?:local)?(?:rule|checkpoint) (\w+):$", output, re.M)]
+    ends = [m.start() for m in starts[1:]] + [len(output)]
+    return [(m.group(1), output[m.start():end]) for m, end in zip(starts, ends)]
+
+
+@pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
+def test_dry_run_downloads_one_at_a_time_and_try_again(dry_run, tmp_path, synthetic_dir, database):
+    """
+    Every job that downloads takes the n_downloads resource, so the launcher's n_downloads=1 lets one download
+    run at a time instead of all of them at once. Each wget and curl tries again when the server refuses the
+    connection or is busy, instead of stopping the run (ftp.ebi.ac.uk refused about half of them on 4 Dec 2026).
+    """
+    config = [f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}"] if database == "mytranscripts" else []
+    result = dry_run(database, *config, "repeat_masker=True", f"shared_dir={tmp_path / 'shared'}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    downloads = {rule: job for rule, job in planned_jobs(result.stdout)
+                 if re.search(r"\b(wget|curl)\b|save_biomart_tables\.py", job)}
+    assert {"get_ensembl_gtf", "get_pfam_clan", "get_reactome", "get_dfam", "install_repeatmasker"} <= set(downloads)
+    for rule, job in downloads.items():
+        assert "n_downloads=1" in job, rule
+        for call in re.findall(r"\b(?:wget|curl)\b[^;\n]*", job):
+            assert "--retry-connrefused" in call, f"{rule}: {call}"
 
 
 def test_dry_run_no_biomart_table_without_its_layers(dry_run):
@@ -429,3 +456,76 @@ def test_dry_run_repeatmasker_scratch(dry_run, config, scratch_option):
     assert result.returncode == 0, result.stdout + result.stderr
     assert scratch_option in planned_command(result.stdout, "scratch_dir.py")
     assert 'cd "$WORKDIR"' in result.stdout
+
+
+def test_dry_run_works_outside_the_install_folder(dry_run, tmp_path):
+    """Snakemake works in the run folder, so the rules call the scripts and InterProScan by their full path."""
+    result = dry_run("ensembl", "scratch_dir=/local/scratch")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert planned_command(result.stdout, "layer_go.py").startswith(f"{ISOANNOT_DIR}/scripts/layer_go.py ")
+    interproscan = next(" ".join(block.split()) for block in result.stdout.split("\n\n") if "interproscan.sh" in block)
+    assert f"{ISOANNOT_DIR}/software/interproscan/interproscan.sh -i " in interproscan
+    # Its temporary files go to the scratch folder, not to the InterProScan folder
+    assert " -T /local/scratch/interproscan_temp " in interproscan
+
+
+def test_dry_run_downloads_go_to_the_shared_folder(dry_run, tmp_path):
+    """
+    With shared_dir the downloads, RepeatMasker and the NucImport cache leave the run folder. A download is kept
+    in a folder named after its source and release, so two Ensembl releases, whose files have the same names,
+    stay apart. What IsoAnnot computes from a download stays in the run folder.
+    """
+    shared = tmp_path / "shared"
+    result = dry_run("refseq", f"shared_dir={shared}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    planned = " ".join(result.stdout.split())
+    species = f"{shared}/references/Hsapiens"
+    assert f'mv "$TMP"/* {species}/ensembl-115/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz' in planned
+    assert f"gunzip -c {species}/ensembl-115/Homo_sapiens.GRCh38.115.chr.gtf.gz > {species}/ensembl-115/Homo_sapiens.GRCh38.115.chr.gtf.$(hostname).$$.tmp" in planned
+    assert f'mv "$TMP"/* {species}/refseq-GCF_000001405.40/GCF_000001405.40_GRCh38.p14_genomic.gtf.gz' in planned
+    assert f"{species}/uniprot/UP000005640_9606.dat.gz" in planned
+    assert f"{species}/mirwalk/mirwalk_merged_3UTR.txt" in planned
+    assert f"--output {species}/biomart-e115/hsapiens_gene_ensembl_biomart.tsv.$(hostname).$$.tmp" in planned
+    assert f'mv "$TMP"/* {shared}/references/pfam/Pfam-A.clans.tsv.gz' in planned
+    assert f"{shared}/references/reactome/Ensembl2Reactome_All_Levels.txt" in planned
+    assert f"-famdb_data_dir {shared}/tools/dfam-4.0 " in planned
+    assert f"{shared}/tools/repeatmasker-4.2.6/RepeatMasker " in planned
+    assert f"--cache_dir {shared}/nucimport_cache" in planned
+    # Each folder keeps the address its files came from
+    assert (f"""printf '%s\\t%s\\t%s\\n' "$(basename {species}/ensembl-115/Homo_sapiens.GRCh38.115.chr.gtf.gz)" """
+            f"""'https://ftp.ensembl.org/pub/release-115/gtf/homo_sapiens/Homo_sapiens.GRCh38.115.chr.gtf.gz' "$(date +%F)" """
+            f""">> "$(dirname {species}/ensembl-115/Homo_sapiens.GRCh38.115.chr.gtf.gz)/downloaded_from.tsv\"""") in planned
+    # Computed by IsoAnnot: they stay in the run folder
+    run_config = f"{tmp_path}/data/Hsapiens/config"
+    assert f"> {run_config}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf" in planned
+    assert f"--output {run_config}/uniprot/uniprot_parsed.txt" in planned
+
+
+def test_dry_run_an_address_without_release_has_a_plain_folder(dry_run, tmp_path):
+    shared = tmp_path / "shared"
+    result = dry_run("ensembl", f"shared_dir={shared}", "ensembl_gtf=https://host/p/Homo_sapiens.GRCh38.115.chr.gtf.gz")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"{shared}/references/Hsapiens/ensembl/Homo_sapiens.GRCh38.115.chr.gtf.gz" in result.stdout
+
+
+@pytest.mark.parametrize("recorded_address, stops", [
+    ("https://ftp.ensembl.org/pub/release-115/gtf/homo_sapiens/Homo_sapiens.GRCh38.115.chr.gtf.gz", False),
+    ("https://other.server/pub/release-115/gtf/Homo_sapiens.GRCh38.115.chr.gtf.gz", True)])
+def test_dry_run_stops_on_a_shared_file_from_another_address(dry_run, tmp_path, recorded_address, stops):
+    """
+    A file that is already in the shared folder is reused. If it was downloaded from another address than the
+    one the run asks for, the run stops instead of using the wrong file under the right name.
+    """
+    ensembl_dir = tmp_path / "shared" / "references" / "Hsapiens" / "ensembl-115"
+    ensembl_dir.mkdir(parents=True)
+    (ensembl_dir / "Homo_sapiens.GRCh38.115.chr.gtf.gz").write_text("")
+    (ensembl_dir / "downloaded_from.tsv").write_text(f"Homo_sapiens.GRCh38.115.chr.gtf.gz\t{recorded_address}\t2026-12-02\n")
+    result = dry_run("ensembl", f"shared_dir={tmp_path / 'shared'}")
+    if stops:
+        assert result.returncode != 0
+        assert (f"{ensembl_dir}/Homo_sapiens.GRCh38.115.chr.gtf.gz is in the shared folder, but it was downloaded from "
+                f"{recorded_address} and this run asks for https://ftp.ensembl.org/pub/release-115/gtf/homo_sapiens/"
+                f"Homo_sapiens.GRCh38.115.chr.gtf.gz. To download it again, delete the folder {ensembl_dir}.") in " ".join(result.stdout.split())
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "get_ensembl_gtf" not in job_counts(result.stdout)

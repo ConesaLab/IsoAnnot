@@ -1,3 +1,3 @@
-configfile: "config/ensembl/dmelanogaster/config.yaml"
+configfile: f"{workflow.current_basedir}/config.yaml"
 
 include: "../../generic/Snakefile_ensembl.smk"

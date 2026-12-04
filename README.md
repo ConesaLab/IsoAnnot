@@ -142,9 +142,11 @@ cd IsoAnnot
 **Required parameters:**
 - `--database`: Database source (`ensembl`, `refseq`, or `mytranscripts`)
 - `--species`: Species code in lowercase (first letter of genus + species, e.g., `hsapiens` for *Homo sapiens*)
+- `--outputdir`: Folder of the run. The results, the logs and Snakemake's own records go there, and nothing is written in the IsoAnnot install folder. Use one folder per run. A relative path is taken from the folder you run `isoannot.sh` in.
 
 **Optional parameter:**
-- `--outputdir`: Output directory to store the results. By default, the IsoAnnot install folder (where `isoannot.sh` is). A relative path is taken from the folder you run `isoannot.sh` in.
+- `--shareddir`: Folder with what every run can reuse: the downloaded reference files, RepeatMasker, the NucImport cache and the conda environments. By default, the folder in the `ISOANNOT_SHARED` environment variable, or `~/.isoannot/`. See [The shared folder](#the-shared-folder).
+- `--unlock`: Remove the lock that a killed run left in its folder, and stop (see [Unlocking the Working Directory](#unlocking-the-working-directory)).
 - `--scratch`: Folder on a local disk where RepeatMasker works. By default, the system's temporary folder. On a cluster, give the local disk of the compute nodes (see note 5).
 - `--config`: Additional configuration options (required for `mytranscripts`)
 
@@ -200,7 +202,9 @@ Not every layer exists for every species. The table shows what the configuration
 |-----------|-------------|----------|--------|
 | `--database` | Database source | Yes | `ensembl`, `refseq`, `mytranscripts` |
 | `--species` | Species identifier | Yes | Lowercase species code (e.g., `hsapiens`, `mmusculus`) |
-| `--outputdir`| Output directory | No | Path to directory (IsoAnnot install folder by default). A relative path is taken from the current folder |
+| `--outputdir`| Folder of the run | Yes | Path to directory, one per run. A relative path is taken from the current folder |
+| `--shareddir` | Folder shared by the runs (downloads, tools, conda environments) | No | Path to directory (`$ISOANNOT_SHARED`, or `~/.isoannot/` by default) |
+| `--unlock` | Remove the lock of the run folder and stop | No | No value |
 | `--scratch` | Folder RepeatMasker works in | No | Path to a folder on a local disk (the system's temporary folder by default). See note 5 |
 | `--config` | Override config values | Conditional* | `key=value` pairs |
 | `--configfile` | Custom config file path | No | Path to YAML file |
@@ -298,6 +302,7 @@ dir_sqanti: "scripts/sqanti3/"
 nls_chunks: 50
 nls_java_memory: 2g
 nls_cache: True
+utrscan_chunks: 50
 ```
 
 **Key parameters**:
@@ -306,8 +311,9 @@ nls_cache: True
 - `pfam_clan_desc_url`: URL of Pfam's clan file (`Pfam-C`), which gives the clan names and descriptions written in the clan lines of the GFF3
 - `dir_sqanti`: Directory containing SQANTI3 scripts
 - `nls_chunks`: Number of chunks the proteins are split into for NucImport. The chunks run in parallel.
+- `utrscan_chunks`: Number of chunks the transcripts are split into for UTRscan. The chunks run in parallel. UTRscan uses one CPU, and on a whole human transcriptome it used to take most of the run time.
 - `nls_java_memory`: Maximum Java heap of each NucImport run (`-Xmx`). NucImport needs 2g. Each chunk is a separate Java process, so plan for this amount times the number of cores.
-- `nls_cache`: Reuse NucImport results from earlier runs (`True` by default). NucImport is the longest step of a run (about 5 days for human Ensembl on 32 cores), and its result depends only on the protein sequence. Each run adds its new results to `<outputdir>/data/global/nucimport_cache/`, and later runs in the same output folder only predict the sequences that are not there yet: another Ensembl release, the RefSeq proteins, or `mytranscripts` ORFs identical to a reference protein. The store files can be copied to another output folder's `data/global/nucimport_cache/` to share them. A result is only reused with the same `nls_model` and the same NucImport jar. Set `nls_cache=False` to predict every protein.
+- `nls_cache`: Reuse NucImport results from earlier runs (`True` by default). NucImport is the longest step of a run (about 5 days for human Ensembl on 32 cores), and its result depends only on the protein sequence. Each run adds its new results to `nucimport_cache/` in the shared folder (see [The shared folder](#the-shared-folder)), and later runs that use the same shared folder only predict the sequences that are not there yet: another Ensembl release, the RefSeq proteins, or `mytranscripts` ORFs identical to a reference protein. The store files can be copied to the `nucimport_cache/` of another shared folder to share them. A result is only reused with the same `nls_model` and the same NucImport jar. Set `nls_cache=False` to predict every protein.
 
 ---
 
@@ -465,7 +471,7 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 
 5. **RepeatMasker**:
    - It is on by default. Add `repeat_masker=False` to `--config` to leave it out.
-   - IsoAnnot installs RepeatMasker 4.2.6 from its [GitHub release](https://github.com/Dfam-consortium/RepeatMasker/releases) and downloads the Dfam 4.0 library, both into `{outputdir}/data/global/`. The curated families (the default) are a 90 MB download and take 600 MB on disk. `repeatmasker_dfam=all` adds the uncurated ones: a 4.2 GB download (about 40 minutes on our cluster) that takes 25 GB on disk.
+   - IsoAnnot installs RepeatMasker 4.2.6 from its [GitHub release](https://github.com/Dfam-consortium/RepeatMasker/releases) and downloads the Dfam 4.0 library, both into `tools/` in the shared folder (see [The shared folder](#the-shared-folder)). The curated families (the default) are a 90 MB download and take 600 MB on disk. `repeatmasker_dfam=all` adds the uncurated ones: a 4.2 GB download (about 40 minutes on our cluster) that takes 25 GB on disk.
    - RepeatMasker writes thousands of small temporary files, which can block a network filesystem (Ceph, NFS, Lustre...) for every user of a cluster. So it works in a folder of its own on a local disk, and only its result is copied to the output folder. The folder is made in the system's temporary folder (`$TMPDIR`, or `/tmp`), or in the folder you give with `--scratch`, and it is removed when RepeatMasker ends. If that folder is on a network filesystem, the run stops before RepeatMasker starts. ⚠️**Warning**: on a cluster, give the local disk of the compute nodes, for example `--scratch /scr_local/$USER`, and never a folder of your home or of the shared storage.
    - Curated families cover human, mouse and zebrafish well (about 1,400 to 2,000 each) but plants hardly at all: Dfam 4.0 has only 9 curated families for *Arabidopsis thaliana*, and 503 uncurated ones. For plants use `repeatmasker_dfam=all`.
 
@@ -498,17 +504,17 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 
 ### Output Structure
 
-IsoAnnot generates its output in a structured directory hierarchy within the directory supplied by the user. In case none is given, it will use the running directory by default. The structure of `<output_dir>/data/` folder is as follows:
+IsoAnnot writes everything a run makes in the folder given with `--outputdir`. The structure of the `<output_dir>/data/` folder is as follows:
 
 ```
 <output_dir>/data/
 └── <Prefix>/                                    # e.g., Hsapiens/
     ├── <species_name>_tappas_<db>_annotation_file.gff3     # Main output
     ├── <species_name>_tappas_<db>_annotation_file.gff3_mod # Modified GFF3
-    ├── config/                                  # Downloaded config files
+    ├── config/                                  # Files IsoAnnot computes from the references
     │   ├── ensembl/
     │   ├── refseq/
-    │   └── global/
+    │   └── uniprot/
     ├── output/
     │   └── <db>/                               # Database-specific outputs
     │       ├── layers/                         # Annotation layers
@@ -526,6 +532,39 @@ IsoAnnot generates its output in a structured directory hierarchy within the dir
 - `<Prefix>`: Capitalized species prefix from config (e.g., `Hsapiens`, `Mmusculus`, `Stuberosum`)
 - `<species_name>`: Lowercase common name from config (e.g., `human`, `mouse`, `potato`)
 - `<db>`: Database used (e.g., `ensembl`, `refseq`, `mytranscripts`)
+
+### The shared folder
+
+The files that do not depend on the run are kept in the shared folder (`--shareddir`, `~/.isoannot/` by default), so a run in a new folder does not download them again. Every run prints the folder it uses in its first lines (`Shared folder: ...`).
+
+```
+<shared_dir>/
+├── references/
+│   ├── <Prefix>/                         # One folder per species, e.g. Hsapiens/
+│   │   ├── ensembl-115/                  # Genome, GTF, cDNA and proteins of Ensembl release 115
+│   │   ├── refseq-GCF_000001405.40/      # RefSeq GTF, cDNA, proteins and chromosome table
+│   │   ├── uniprot/
+│   │   ├── mirwalk/
+│   │   └── biomart-e115/                 # BioMart table of Ensembl release 115
+│   ├── pfam/
+│   └── reactome/
+├── tools/
+│   ├── dfam-4.0/                         # Dfam and the species libraries of RepeatMasker
+│   └── repeatmasker-4.2.6/
+├── nucimport_cache/                      # NucImport results, reused for proteins that were already predicted
+└── conda/                                # Conda environments
+```
+
+- **Folder names**: a folder is named after its source and the release found in the address of the download (`release-115`, `GCF_000001405.40`, `Dfam_4.0`), so two releases are kept side by side. UniProt, miRWalk, Pfam and Reactome have no release in their address, and their folder has no release.
+- **`downloaded_from.tsv`**: each folder has this table, with one line per downloaded file: the file, the address it came from and the day it was downloaded.
+- **Updating a reference**: a file that is in the shared folder is not downloaded again. For the sources without a release, IsoAnnot keeps using the files of the first download. To get the current ones, delete their folder (for example `references/Hsapiens/uniprot/`). The `isoannot_run.yaml` of each run says which files it used.
+- **A file from another address**: if a run asks for a file that is already in the shared folder but was downloaded from another address, IsoAnnot stops and says which folder to delete. This can happen when you change the address of a source that has no release.
+- **Downloads**: a run downloads one file at a time. When a server refuses the connection or answers that it is busy, the download is tried again, up to 20 times over about 3 minutes. If it still fails, the run stops: launch it again later, and the files that were already downloaded are kept.
+- **Disk space**: the folder can take tens of GB (Dfam with `repeatmasker_dfam: all` is 25 GB). When the home folder is small, as in many clusters, give another folder with `--shareddir` or set `ISOANNOT_SHARED`.
+- **What can be deleted**: `references/`, `tools/` and `conda/` are downloaded or built again when they are missing. `nucimport_cache/` holds computing time (days for a whole proteome), so keep it.
+- **Several runs at once**: runs in different folders can share the folder. Let the first run finish its downloads and build its conda environments before you start many runs on an empty shared folder.
+- **Updating IsoAnnot**: finish the runs that are in progress before you update. A run folder that is resumed with a newer version can download its references again.
+- **Runs made with an older version** have their downloads inside their own output folder, in `data/<Prefix>/config/` and `data/global/`. They are not moved to the shared folder: a new run downloads them once.
 
 ### Main Output Files
 
@@ -551,6 +590,19 @@ This is the main output file containing comprehensive isoform-level annotations.
 **File**: `<species_name>_tappas_<db>_annotation_file.gff3_mod`
 
 A modified version of the main GFF3 file optimized for downstream analysis tools.
+
+#### Record of the Run
+
+**File**: `isoannot_run.yaml`
+
+**Location**: `<output_dir>/`
+
+IsoAnnot writes this file when a run starts, and again when it ends. It says how the run was made, so the run can be described or repeated later, and a run that failed can be understood:
+
+- `isoannot_version`, `command` and `install_folder`: the version of IsoAnnot, the command you typed and the folder it was run from.
+- `status`: `running` while the run lasts, then `finished` or `failed`. A run that was killed stays as `running`.
+- `settings`: every configuration value of the run, after the defaults, the species config file and `--config` are applied.
+- `references`: one entry for each reference file that is in place, so the list is complete when the run ends. It covers the downloads (genome, annotations, UniProt, miRWalk, Dfam...) and your own input files. Each entry has the address it was downloaded from (`source`), its `path`, the date of the file (`file_date`), its `size` in bytes and its `md5` checksum. Two files with the same checksum are identical.
 
 ### Understanding the GFF3 Annotation File
 
@@ -608,21 +660,12 @@ IsoAnnot uses Snakemake for workflow management. Here are common Snakemake opera
 
 ### Unlocking the Working Directory
 
-If you delete or edit files in `IsoAnnot/data/`, Snakemake may lock the directory. To unlock:
+While a run lasts, its folder is locked, so a second run started in the same folder by mistake stops at once instead of overwriting the files of the first. A run that was killed (a cluster time limit, a crash) leaves the lock behind. Remove it with `--unlock`, with the same options as the run, and then start the run again:
 
-1. Edit `IsoAnnot/isoannot.sh` and add `--unlock` to the last line:
-   ```bash
-   exec snakemake ... --unlock
-   ```
-
-2. Run the pipeline:
-   ```bash
-   ./isoannot.sh --database <db> --species <species>
-   ```
-
-3. Remove `--unlock` from `isoannot.sh`
-
-4. Run the pipeline normally
+```bash
+./isoannot.sh --database <db> --species <species> --outputdir <run folder> --unlock
+./isoannot.sh --database <db> --species <species> --outputdir <run folder>
+```
 
 ### Resuming Interrupted Runs
 
@@ -672,7 +715,6 @@ Add these to the last line of `isoannot.sh` after the existing parameters:
 |--------|-------------|
 | `-n` or `--dry-run` | Show what would be done without executing |
 | `-F` or `--force` | Force re-execution of all steps |
-| `--unlock` | Unlock the working directory |
 | `--cores N` | Use N CPU cores |
 | `-p` | Print shell commands (already included) |
 | `--rerun-incomplete` | Re-run incomplete jobs (already included) |
@@ -694,7 +736,7 @@ Add these to the last line of `isoannot.sh` after the existing parameters:
 - **Solution**: Check internet connection and verify URLs in config file are current
 
 **Problem**: Snakemake directory locked
-- **Solution**: Use `--unlock` option (see [Unlocking the Working Directory](#unlocking-the-working-directory))
+- **Solution**: Run `isoannot.sh` with `--unlock` (see [Unlocking the Working Directory](#unlocking-the-working-directory))
 
 ---
 
