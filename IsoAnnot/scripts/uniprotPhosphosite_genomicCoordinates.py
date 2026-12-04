@@ -13,7 +13,7 @@ from operator import itemgetter
 from collections import defaultdict
 from Bio.SeqIO.FastaIO import SimpleFastaParser
 from Bio.SeqFeature import FeatureLocation, CompoundLocation, SeqFeature
-from IsoAnnot import openfile, get_consecutive_parts, read_chr_ref_acc, normalize_id
+from IsoAnnot import openfile, get_consecutive_parts, read_chr_ref_acc, normalize_id, argparse_nullable
 from CoordinateMapper.CoordinateMapper import CoordinateMapper
 from CoordinateMapper.MapPositions import ProteinPosition, ProteinPositionError
 
@@ -94,7 +94,34 @@ def protein_match(seq1, seq2, max_mismatches=3):
             return False
 
 
-def get_uniprot_associations(uniprot_file, proteins_associations, valid_features):
+def get_sequence_anchors(uniprot_proteins, annotation_proteins):
+    """
+    Finds the proteins of an annotation that have exactly the sequence of a UniProt entry or of one of its
+    isoforms. They can place the features of the entry on the genome without a cross-reference of UniProt,
+    which only exist for Ensembl and RefSeq.
+
+    Args:
+        uniprot_proteins (dict): {UniProt ID or isoform ID (P26378-2): sequence}
+        annotation_proteins (dict): {protein ID: sequence}
+
+    Returns:
+        sequence_anchors (dict): {UniProt ID: [protein IDs]}
+    """
+    proteins_by_sequence = defaultdict(list)
+    for protein_id, sequence in annotation_proteins.items():
+        proteins_by_sequence[sequence].append(protein_id)
+
+    sequence_anchors = {}
+    for uniprot_isoform, sequence in uniprot_proteins.items():
+        uniprot_id = uniprot_isoform.split("-")[0]
+        for protein_id in proteins_by_sequence.get(sequence, []):
+            if protein_id not in sequence_anchors.setdefault(uniprot_id, []):
+                sequence_anchors[uniprot_id].append(protein_id)
+
+    return(sequence_anchors)
+
+
+def get_uniprot_associations(uniprot_file, proteins_associations, valid_features, sequence_anchors=None, use_links=True):
     '''
     Reads Uniprot Parsed file and gets the information regarding protein features an associations to other databases.
 
@@ -102,6 +129,8 @@ def get_uniprot_associations(uniprot_file, proteins_associations, valid_features
         uniprot_file (str)
         proteins_associations (dict): dictionary {ID:sequence} with the proteins we want to inspect.
         valid_features (list): protein features we are interested in. 
+        sequence_anchors (dict): {UniProt ID: [protein IDs]} of get_sequence_anchors, associated without a cross-reference.
+        use_links (bool): associate the Ensembl and RefSeq proteins that UniProt cross-references.
 
     Returns:
         output_dict (dict): 
@@ -124,6 +153,9 @@ def get_uniprot_associations(uniprot_file, proteins_associations, valid_features
         "EnsemblMetazoa": [5, 4]
     }
 
+    # (UniProt ID, protein ID) associated by sequence, so that a cross-reference does not add them again
+    anchored_by_sequence = set()
+
     logging.info(f"Analyzing uniprot data {uniprot_file}")
 
     with openfile(uniprot_file, "rt") as read_handler:
@@ -132,6 +164,19 @@ def get_uniprot_associations(uniprot_file, proteins_associations, valid_features
         # But some fields are always the same
         for row in tsv_reader:
             uniprot_id, taxa_id_row, row_type, db_or_class, start_pos, end_pos = row[:6]  
+
+            # First row of the entry: the anchors by sequence go in before its feature rows are read
+            if sequence_anchors and uniprot_id not in output_dict['ids_all']:
+                for anchor_id in sequence_anchors.get(uniprot_id, []):
+                    output_dict['ids_with_match'].add(uniprot_id)
+                    output_dict['associations'][uniprot_id]['Sequence']['proteins'].append(anchor_id)
+                    output_dict['associations'][uniprot_id]['Sequence']['transcripts'].append("NA")
+                    anchored_by_sequence.add((uniprot_id, anchor_id))
+                    # Same rule as for the cross-references below: a protein within 3 mismatches of the canonical
+                    # sequence places the features itself. Marking every protein that is identical to another
+                    # isoform as alternative lost the features of the exons it does not share with the canonical one
+                    if not protein_match(proteins_associations.get(uniprot_id), proteins_associations.get(anchor_id)):
+                        output_dict['alternative'].add((uniprot_id, anchor_id))
 
             output_dict['ids_all'].add(uniprot_id)
             row_desc = row[6] if row[6:] else "NA"
@@ -170,7 +215,7 @@ def get_uniprot_associations(uniprot_file, proteins_associations, valid_features
                 # Keep the association if the UniprotKB protein matches the protein 
                 # encoded by the associated Ensembl/RefSeq transcript
                 # allowing a maximum of 3 mismatches 
-                if refID in proteins_associations:
+                if use_links and refID in proteins_associations and (uniprot_id, refID) not in anchored_by_sequence:
                     if protein_match(proteins_associations.get(uniprot_isoform), proteins_associations.get(refID)):
                         output_dict['ids_with_match'].add(uniprot_id)
                         output_dict['associations'][uniprot_id][db_or_class]['proteins'].append(refID)
@@ -197,13 +242,16 @@ def get_uniprot_associations(uniprot_file, proteins_associations, valid_features
     return(output_dict)
 
 
-def get_cds_from_gtf(gtf_file, chrom_ref={}, biomart_host = ""):
+def get_cds_from_gtf(gtf_file, chrom_ref={}, biomart_host = "", protein_ids=None):
     '''
     Gets CDS coordinates from GTF files 
 
     Args:
         gtf_file (str): Ensembl or Refseq.
         match_file (str): chromosome accession file needed for Refseq database.
+        protein_ids: IDs of the protein FASTA of an annotation that is not Ensembl or RefSeq. Each CDS line
+                     goes to its protein_id or, if the FASTA does not have it, to its transcript_id (SQANTI3
+                     names the ORF after its transcript), and the IDs are kept whole (PB.1.1).
 
     Returns:
         feature_cds (dict): 
@@ -218,11 +266,18 @@ def get_cds_from_gtf(gtf_file, chrom_ref={}, biomart_host = ""):
         for line in gtf_content:
             if line[0] != "#":
                 if line.split("\t")[2]=="CDS":
-                    try:
-                        protein_id = line.split("protein_id")[1].split(";")[0].replace('"', '').strip()
-                    except IndexError:
-                        continue
-                    if "." in protein_id and chrom_ref and "plants" not in biomart_host:
+                    if protein_ids is not None:
+                        line_ids = [line.split(attribute)[1].split(";")[0].replace('"', '').strip()
+                                    for attribute in ("protein_id", "transcript_id") if attribute in line]
+                        protein_id = next((line_id for line_id in line_ids if line_id in protein_ids), None)
+                        if protein_id is None:
+                            continue
+                    else:
+                        try:
+                            protein_id = line.split("protein_id")[1].split(";")[0].replace('"', '').strip()
+                        except IndexError:
+                            continue
+                    if "." in protein_id and chrom_ref and "plants" not in biomart_host and protein_ids is None:
                         protein_version = protein_id.split(".")[1]
                         protein_id = protein_id.split(".")[0]
 
@@ -250,6 +305,19 @@ def get_cds_from_gtf(gtf_file, chrom_ref={}, biomart_host = ""):
                                             # id = chr
 
     return(feature_cds)
+
+
+def remove_stop_codon(cds):
+    """
+    Returns the CDS without its last codon. Ensembl and RefSeq GTFs leave the stop codon out of the CDS,
+    but SQANTI3 and GFF3-derived annotations include it, and then the CDS is one codon longer than the protein.
+    """
+    strand = cds.location.strand
+    positions = sorted(cds.location)
+    positions = positions[3:] if strand == -1 else positions[:-3]
+    parts = [FeatureLocation(part[0], part[-1] + 1, strand) for part in get_consecutive_parts(positions)]
+
+    return(SeqFeature(sum(parts), type="CDS", id=cds.id, qualifiers=cds.qualifiers))
 
 
 def get_phosphosite_modifications(filename):
@@ -353,8 +421,17 @@ def main():
     try:
         parser = argparse.ArgumentParser(description="UniprotPhosphosite GenomicCoordinates")
         parser.add_argument("--uniprot_fasta", nargs="+", required=True)
-        parser.add_argument("--refseq_fasta", nargs="+", required=False, default=[])
-        parser.add_argument("--ensembl_fasta", nargs=1, required=True)
+        parser.add_argument("--refseq_fasta", nargs="*", required=False, default=[])
+        parser.add_argument("--ensembl_fasta", nargs="*", required=False, default=[])
+        parser.add_argument("--extra_fasta", nargs="*", required=False, default=[],
+                            help="Protein FASTA of annotations that are not Ensembl or RefSeq (the user's own annotation, the ORFs of "
+                                 "SQANTI3). UniProt has no cross-references to them, so they are always associated by sequence")
+        parser.add_argument("--extra_gtf", nargs="*", required=False, default=[],
+                            help="GTF with the CDS of each --extra_fasta, in the same order. The CDS lines carry the FASTA ID "
+                                 "as protein_id or as transcript_id")
+        parser.add_argument("--anchor", choices=["links", "sequence", "both"], default="links",
+                            help="How the Ensembl and RefSeq proteins are associated to UniProt entries: by the cross-references "
+                                 "of UniProt (links), by identical sequence (sequence) or both")
         parser.add_argument("--output_protein", required=True)
         parser.add_argument("--output_domain", required=True)
         parser.add_argument("--phosphosite_files", nargs="+", required=True)
@@ -364,9 +441,10 @@ def main():
                                      "DISULFID", "DNA_BIND", "INTRAMEM", "LIPID", "METAL", "MOD_RES", "MOTIF",
                                      "REGION", "SITE", "TRANSMEM", "ZN_FING"])
                            
-        parser.add_argument("--refseq_gtf", required=False, default=None)
-        parser.add_argument("--ensembl_gtf", required=True)
-        parser.add_argument("--chr_ref", required=False, default=None)
+        # Any of them can come empty from the rule, when the run does not use that database
+        parser.add_argument("--refseq_gtf", required=False, nargs="?", default=None, type=argparse_nullable)
+        parser.add_argument("--ensembl_gtf", required=False, nargs="?", default=None, type=argparse_nullable)
+        parser.add_argument("--chr_ref", required=False, nargs="?", default=None, type=argparse_nullable)
         parser.add_argument('--biomart_host', nargs="?", const="https://www.ensembl.org")
 
         args = parser.parse_args()
@@ -378,10 +456,20 @@ def main():
             keep_version_ensembl = "TRUE" #In EnsemblPlants version differenciates different transcripts
             keep_version_refseq = "FALSE"
 
-        # Refseq chromosomes
+        if len(args.extra_fasta) != len(args.extra_gtf):
+            raise ValueError(f"--extra_fasta has {len(args.extra_fasta)} files and --extra_gtf has {len(args.extra_gtf)}: "
+                             f"each protein FASTA needs the GTF with its CDS")
+        if not (args.ensembl_fasta or args.refseq_fasta or args.extra_fasta):
+            raise ValueError("No protein FASTA was given (--ensembl_fasta, --refseq_fasta or --extra_fasta), so the "
+                             "UniProt features cannot be placed on the genome")
+        # The RefSeq GTF has NCBI chromosome names, which only the table can translate
+        if args.refseq_gtf and not args.chr_ref:
+            raise ValueError("--refseq_gtf needs the chromosome accession table of NCBI (--chr_ref)")
+
+        # Refseq chromosomes. Without the table the names are used as they come
+        refseqChrom = read_chr_ref_acc(args.chr_ref, target_db="ensembl")
         if args.chr_ref:
             logging.info(f"Reading chr accession table {args.chr_ref}")
-            refseqChrom = read_chr_ref_acc(args.chr_ref, target_db="ensembl")
             logging.info(f"chr_conversion loaded with {len(refseqChrom)} entries")
 
         # Compile 3 databases in one dictionary containing protein identifiers and the sequence.
@@ -400,12 +488,33 @@ def main():
                                                  keep_version=keep_version_ensembl) 
         logging.info(f"Len of ensembl proteins: {len(ensembl_proteins)}")
 
-        proteins_dict = {**uniprot_proteins, **refseq_proteins, **ensembl_proteins}
+        # SQANTI3 ends its ORFs with "*"
+        extra_proteins = {protein_id: sequence.rstrip("*") for protein_id, sequence in
+                          get_fasta_sequences(fasta_files=args.extra_fasta, matching_regex="(\\S+)", keep_version="TRUE").items()}
+        if args.extra_fasta:
+            logging.info(f"Len of extra proteins: {len(extra_proteins)}")
+            shared_ids = set(extra_proteins) & (set(refseq_proteins) | set(ensembl_proteins))
+            if shared_ids:
+                logging.warning(f"{len(shared_ids)} proteins of --extra_fasta have the ID of an Ensembl or RefSeq protein, which is "
+                                f"the one used (e.g. {', '.join(sorted(shared_ids)[:5])})")
+
+        proteins_dict = {**uniprot_proteins, **extra_proteins, **refseq_proteins, **ensembl_proteins}
+
+        # The extra proteins are associated by sequence in every case, Ensembl and RefSeq ones when asked
+        sequence_proteins = dict(extra_proteins)
+        if args.anchor != "links":
+            sequence_proteins.update({**refseq_proteins, **ensembl_proteins})
+        sequence_anchors = None
+        if sequence_proteins:
+            sequence_anchors = get_sequence_anchors(uniprot_proteins, sequence_proteins)
+            logging.info(f"UniProt entries with a protein of the same sequence: {len(sequence_anchors)}")
 
         # Get links to other databases.
         uniprot_associations = get_uniprot_associations(uniprot_file=args.uniprot_parsed,
                                                         proteins_associations=proteins_dict,
-                                                        valid_features=args.uniprot_valid_features)
+                                                        valid_features=args.uniprot_valid_features,
+                                                        sequence_anchors=sequence_anchors,
+                                                        use_links=args.anchor != "sequence")
         logging.info(f"Len of uniprot associations: {len(uniprot_associations['associations'])}")
         logging.info(f"Len of uniprot features: {len(uniprot_associations['features'])}")
 
@@ -413,20 +522,30 @@ def main():
 
         # Get CDS information from databases
         # TODO: make this handler more general
-        cds_ensembl = get_cds_from_gtf(args.ensembl_gtf, biomart_host=args.biomart_host)
+        cds_ensembl = get_cds_from_gtf(args.ensembl_gtf, biomart_host=args.biomart_host) if args.ensembl_gtf else {}
 
         cds_refseq={}
         if args.refseq_gtf:
             cds_refseq = get_cds_from_gtf(args.refseq_gtf,
                                         chrom_ref=refseqChrom)  
-            # A table that does not know the chromosomes of the RefSeq GTF leaves its proteins without features
-            if args.chr_ref:
-                refseqChrom.check_unmapped("uniprotPhosphosite_genomicCoordinates.py")
+
+        cds_extra = {}
+        for gtf_file in args.extra_gtf:
+            cds_extra.update(get_cds_from_gtf(gtf_file, chrom_ref=refseqChrom, protein_ids=extra_proteins))
+        for protein_id, protein_cds in cds_extra.items():
+            if len(protein_cds) == len(extra_proteins[protein_id]) * 3 + 3:
+                cds_extra[protein_id] = remove_stop_codon(protein_cds)
+
+        # A table that does not know the chromosomes of the GTFs leaves their proteins without features
+        if args.chr_ref and (args.refseq_gtf or args.extra_gtf):
+            refseqChrom.check_unmapped("uniprotPhosphosite_genomicCoordinates.py")
     
         logging.info(f"Len of ensembl CDS: {len(cds_ensembl)}")
         logging.info(f"Len of refseq CDS: {len(cds_refseq)}")
+        if args.extra_gtf:
+            logging.info(f"Len of extra CDS: {len(cds_extra)}")
         
-        gtf_cds = {**cds_ensembl, **cds_refseq}
+        gtf_cds = {**cds_extra, **cds_ensembl, **cds_refseq}
 
         uniprot_cds = defaultdict(list)
         # Proteins of alternative isoforms that get no feature, because no protein has the canonical sequence
