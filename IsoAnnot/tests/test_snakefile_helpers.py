@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -117,3 +118,19 @@ print(json.dumps(namespace["gather_interproscan"]({"db": "ensembl"})))
         result = self.run_gather(tmp_path)
         assert result.returncode == 1
         assert f"ValueError: InterProScan wrote no XML file in {tmp_path}. Please check run_interproscan.log in the logs folder." in result.stderr
+
+
+class TestSelectFunctions:
+    """Test suite for the select_* functions of the three modes."""
+
+    def test_every_mode_answers_the_same_questions(self):
+        """A rule of Snakefile.smk can ask any mode, so the three mode files define the same select functions."""
+        generic_dir = os.path.dirname(SNAKEFILE)
+        defined = {}
+        for database in ["ensembl", "refseq", "mytranscripts"]:
+            source = open(os.path.join(generic_dir, f"Snakefile_{database}.smk")).read()
+            defined[database] = set(re.findall(r"^def (select_\w+)\(", source, flags=re.M))
+        assert defined["ensembl"] == defined["refseq"] == defined["mytranscripts"]
+        for name in ["select_genome", "select_chromosome_names", "select_gtf_chromosome_names",
+                     "select_reference_proteins", "select_reference_protein_gtfs", "select_downloaded_gtfs"]:
+            assert name in defined["ensembl"]

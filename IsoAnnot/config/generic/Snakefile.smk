@@ -394,8 +394,8 @@ rule prepare_refseq_transcripts:
         "../../envs/isoannotpy.yaml"
     input:
         gtf=rules.prepare_refseq_gtf.output,
-        reference=rules.prepare_ensembl_reference.output,
-        chr_ref=rules.get_refseq_acc.output
+        reference=select_genome,
+        chr_ref=select_chromosome_names
     output:
         fa=os.path.join(path_output, "data", prefix, "config", "refseq", "refseq_transcripts.fa")
     log:
@@ -434,7 +434,7 @@ rule check_chromosome_consistency:
     input:
         user_input = select_user_cdna,
         ref_gtf = select_reference_gtf,
-        ref_fasta = rules.prepare_ensembl_reference.output
+        ref_fasta = select_genome
     output:
         touch(os.path.join(path_output, "data", prefix, "config", "check_chromosomes.done"))
     log:
@@ -704,8 +704,8 @@ rule run_refsqanti:
         "../../envs/sqanti3.yaml"
     input:
         gtf=select_reference_gtf,
-        reference=rules.prepare_ensembl_reference.output,
-        chr_ref=rules.get_refseq_acc.output  # we use this even in ensembl mode to filter only chromosome sequences (avoid MT)
+        reference=select_genome,
+        chr_ref=select_chromosome_names  # we use this even in ensembl mode to filter only chromosome sequences (avoid MT)
     output:
         classification=os.path.join(path_output, "data", prefix, "config", "{db}", "sqanti_classification.txt"),
         junctions=os.path.join(path_output, "data", prefix, "config", "{db}", "sqanti_junctions.txt"),
@@ -721,7 +721,7 @@ rule run_gmap_index:
     conda:
         "../../envs/sqanti3.yaml"
     input:
-        ref_genome=rules.prepare_ensembl_reference.output
+        ref_genome=select_genome
     output:
         directory(os.path.join(path_output, "data", prefix, "config", "ensembl", "gmap_index"))
     params:
@@ -739,7 +739,7 @@ rule run_sqanti:
     input:
         user_cdna=select_cdna_with_warnings if "select_cdna_with_warnings" in globals() else select_user_cdna,
         reference_gtf=select_reference_gtf,
-        genome_fasta=rules.prepare_ensembl_reference.output,
+        genome_fasta=select_genome,
         genome_fasta_index=select_gmap_index,
         check = rules.check_chromosome_consistency.output
     output:
@@ -1000,7 +1000,7 @@ rule get_mirna_bs_annotation:
         fasta=select_fasta_cdna,
         gene_prediction=rules.run_gtftogenepred.output,
         mirna_bs=rules.run_mirwalk2gen.output,
-        chr_ref=rules.get_refseq_acc.output,
+        chr_ref=select_chromosome_names,
         classification=select_sqanti_classification
     params:
         regions=" ".join(config.get("mirna_regions_to_use", []))
@@ -1018,8 +1018,8 @@ rule get_genomic_coordinates:
         "../../envs/isoannotpy.yaml"
     input:
         uniprot_fasta = _uniprot_files("uniprot_fasta"),
-        refseq_fasta = rules.prepare_refseq_proteins.output,
-        ensembl_fasta = rules.get_ensembl_proteins.output.fa,
+        refseq_fasta = lambda x: select_reference_proteins(x).get("refseq", []),
+        ensembl_fasta = lambda x: select_reference_proteins(x).get("ensembl", []),
         phosphosite_files = [
             os.path.join(install_dir, "data/global/PSP_data/Acetylation_site_dataset"),
             os.path.join(install_dir, "data/global/PSP_data/Methylation_site_dataset"),
@@ -1028,10 +1028,10 @@ rule get_genomic_coordinates:
             os.path.join(install_dir, "data/global/PSP_data/Phosphorylation_site_dataset"),
             os.path.join(install_dir, "data/global/PSP_data/Sumoylation_site_dataset"),
             os.path.join(install_dir, "data/global/PSP_data/Ubiquitination_site_dataset")],
-        refseq_gtf = rules.prepare_refseq_gtf.output if config.get("refseq_gtf") else [],
-        ensembl_gtf = rules.prepare_ensembl_gtf.output,
+        refseq_gtf = lambda x: select_reference_protein_gtfs(x).get("refseq", []),
+        ensembl_gtf = lambda x: select_reference_protein_gtfs(x).get("ensembl", []),
         uniprot_parsed = rules.prepare_uniprot_data.output,
-        chr_ref = rules.get_refseq_acc.output
+        chr_ref = select_chromosome_names
     output:
         protein=os.path.join(path_output, "data", prefix, "config", "uniprot", "uniprot_gcord_proteinGenomic.txt"),
         domain=os.path.join(path_output, "data", prefix, "config", "uniprot", "uniprot_gcord_domainGenomic.txt"),
@@ -1053,7 +1053,7 @@ rule get_uniprot_phosphosite_annotation:
         classification=select_sqanti_classification,
         gene_prediction=rules.run_gtftogenepred.output,
         motif_info=rules.get_genomic_coordinates.output.domain,
-        chr_ref = rules.get_refseq_acc.output,
+        chr_ref = select_chromosome_names,
         protein_assoc=select_prot_assoc
     params:
         keep_version = config["transcript_versioned"],
@@ -1075,11 +1075,11 @@ rule parse_protein_databases:
         "../../envs/isoannotpy.yaml"
     input:
         uniprot_fasta = _uniprot_files("uniprot_fasta"),
-        refseq_fasta=rules.prepare_refseq_proteins.output,
-        ensembl_fasta=rules.get_ensembl_proteins.output.fa,
+        refseq_fasta=lambda x: select_reference_proteins(x).get("refseq", []),
+        ensembl_fasta=lambda x: select_reference_proteins(x).get("ensembl", []),
         # The annotations as downloaded: they give the form of the protein IDs of each database
-        refseq_gtf=rules.get_refseq_gtf.output,
-        ensembl_gtf=rules.get_ensembl_gtf.output,
+        refseq_gtf=lambda x: select_downloaded_gtfs(x).get("refseq", []),
+        ensembl_gtf=lambda x: select_downloaded_gtfs(x).get("ensembl", []),
     output:
         os.path.join(path_output, "data", prefix, "config", "parsed_databases.json")
     params:
@@ -1381,7 +1381,7 @@ rule layer_exons:
         "../../envs/isoannotpy.yaml"
     input:
         gtf_file=select_gtf,
-        chr_ref=rules.get_refseq_acc.output if (config["db"]=="refseq") else []
+        chr_ref=select_gtf_chromosome_names
     output:
         _output_layer_db("layer_exons", external_rule=select_gtf)
     log:

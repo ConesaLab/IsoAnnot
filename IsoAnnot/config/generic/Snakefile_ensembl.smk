@@ -16,6 +16,35 @@ def select_reference_gtf(wildcards):
 # def select_extra_files(wildcards):
 #     return expand(rules.prepare_ensembl_support.output.transcripts, prefix=wildcards['prefix'])
 
+def select_genome(wildcards):
+    # Always the Ensembl genome today, also in refseq mode
+    return rules.prepare_ensembl_reference.output
+
+def select_chromosome_names(wildcards):
+    # The table that translates chromosome names to those of the genome: NCBI's chr2acc today.
+    # A source whose names already match the genome will return [].
+    return rules.get_refseq_acc.output
+
+def select_gtf_chromosome_names(wildcards):
+    # The same table, only when the chromosomes of select_gtf are not named as in the genome
+    return []
+
+# The next three answer with one entry per reference database, so a run can later have one, both or more.
+# A database that is left out gives the rule an empty input.
+def select_reference_proteins(wildcards):
+    return {"ensembl": rules.get_ensembl_proteins.output.fa,
+            "refseq": rules.prepare_refseq_proteins.output}
+
+def select_reference_protein_gtfs(wildcards):
+    # The annotations that place the reference proteins on the genome
+    return {"ensembl": rules.prepare_ensembl_gtf.output,
+            "refseq": rules.prepare_refseq_gtf.output if config.get("refseq_gtf") else []}
+
+def select_downloaded_gtfs(wildcards):
+    # The annotations as downloaded: they give the form of the protein IDs of each database
+    return {"ensembl": rules.get_ensembl_gtf.output,
+            "refseq": rules.get_refseq_gtf.output}
+
 def select_sqanti_classification(wildcards):
     return expand(rules.run_refsqanti.output.classification, db=wildcards['db'])
 
