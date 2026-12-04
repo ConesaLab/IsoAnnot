@@ -159,13 +159,19 @@ def record_source(source, out_file):
     table = f'"$(dirname {out_file})/downloaded_from.tsv"'
     return f"""printf '%s\\t%s\\t%s\\n' "$(basename {out_file})" '{source}' "$(date +%F)" >> {table}"""
 
+# Servers refuse a connection or answer that they are busy now and then (on 4 Dec 2026 ftp.ebi.ac.uk refused about
+# half of them), so a download is tried again before the run stops: up to 20 tries, 1, 2, ... 19 s apart for wget
+# and 10 s apart for curl, about 3 min in all. A missing file (404) is not tried again.
+WGET = "wget -nv --tries=20 --waitretry=60 --retry-connrefused --retry-on-http-error=429,500,502,503,504"
+CURL = "curl -sS --fail --retry 20 --retry-delay 10 --retry-connrefused"
+
 def download_command(url, out_file, log_file):
     """
     A download is written in a temporary folder next to its place and moved when it is complete. A file with its
     final name is then always whole, also when two runs download it at the same time. wget -P keeps the date
     the file has on the server.
     """
-    return f"""TMP=$(mktemp -d {out_file}.XXXXXX); trap 'rm -rf "$TMP"' EXIT; wget -nv -P "$TMP" {url} &> {log_file}; mv "$TMP"/* {out_file}; {record_source(url, out_file)}"""
+    return f"""TMP=$(mktemp -d {out_file}.XXXXXX); trap 'rm -rf "$TMP"' EXIT; {WGET} -P "$TMP" {url} &> {log_file}; mv "$TMP"/* {out_file}; {record_source(url, out_file)}"""
 
 DOWNLOAD = download_command("{params.URL}", "{output}", "{log}")
 # The same care for a decompressed copy
@@ -223,6 +229,8 @@ rule all:
 #         """
 
 rule get_refseq_acc: 
+    resources:
+        n_downloads=1
     output: 
         download_file("refseq_chr_accessions", "refseq") 
     params: 
@@ -233,6 +241,8 @@ rule get_refseq_acc:
         DOWNLOAD
 
 rule get_refseq_proteins:
+    resources:
+        n_downloads=1
     output:
         download_file("refseq_proteins", "refseq")
     params:
@@ -253,6 +263,8 @@ rule prepare_refseq_proteins:
         DECOMPRESS
 
 rule get_refseq_cdna:
+    resources:
+        n_downloads=1
     output:
         download_file("refseq_cdna", "refseq")
     params:
@@ -273,6 +285,8 @@ rule prepare_refseq_cdna:
         DECOMPRESS
 
 rule get_refseq_gtf:
+    resources:
+        n_downloads=1
     output:
         download_file("refseq_gtf", "refseq")
     params:
@@ -301,11 +315,14 @@ rule prepare_refseq_gtf:
 
 
 rule get_ensembl_proteins:
+    resources:
+        n_downloads=1
     output:
         gz=download_file("ensembl_proteins", "ensembl"),
         # A plain (not gzipped) URL would give fa the same name as the download, so it gets a fixed name
         fa=os.path.join(download_dir(config["ensembl_proteins"], "ensembl"), _remove_extension(config["ensembl_proteins"]) if config["ensembl_proteins"].endswith("gz") else "ensembl_proteins.fa")
     params:
+        wget=WGET,
         URL=config["ensembl_proteins"],
         record=record_source(config["ensembl_proteins"], download_file("ensembl_proteins", "ensembl"))
     log:
@@ -314,7 +331,7 @@ rule get_ensembl_proteins:
         """
         # Both files are made in a temporary folder and moved when they are complete, as in DOWNLOAD
         TMP=$(mktemp -d {output.gz}.XXXXXX); trap 'rm -rf "$TMP" "$TMP.fa"' EXIT
-        (wget -nv -P "$TMP" {params.URL}
+        ({params.wget} -P "$TMP" {params.URL}
         gunzip -cf "$TMP"/* | sed s/\\*//g > "$TMP.fa"
         mv "$TMP.fa" {output.fa}
         mv "$TMP"/* {output.gz}) 2> {log}
@@ -323,6 +340,8 @@ rule get_ensembl_proteins:
      
 
 rule get_ensembl_cdna:
+    resources:
+        n_downloads=1
     output:
         download_file("ensembl_cdna", "ensembl")
     params:
@@ -347,6 +366,8 @@ rule prepare_ensembl_cdna:
 
 
 rule get_ensembl_reference:
+    resources:
+        n_downloads=1
     output:
         download_file("ensembl_reference", "ensembl")
     params:
@@ -385,6 +406,8 @@ rule prepare_refseq_transcripts:
         """
 
 rule get_ensembl_gtf:
+    resources:
+        n_downloads=1
     output:
         download_file("ensembl_gtf", "ensembl")
     params:
@@ -425,6 +448,8 @@ rule check_chromosome_consistency:
         """
 
 rule get_pfam_clan:
+    resources:
+        n_downloads=1
     output:
         download_file("pfam_clan_url", "pfam")
     params:
@@ -436,6 +461,8 @@ rule get_pfam_clan:
 
 # Pfam's clan file, for the clan descriptions of the InterProScan layer
 rule get_pfam_clan_desc:
+    resources:
+        n_downloads=1
     output:
         download_file("pfam_clan_desc_url", "pfam")
     params:
@@ -464,6 +491,7 @@ rule get_dfam:
     output:
         os.path.join(dfam_dir, "{dfam_file}.h5")
     params:
+        wget=WGET,
         URL=config["dfam_url"],
         record=lambda wildcards, output: record_source(f"{config['dfam_url']}/{wildcards.dfam_file}.h5.gz", output[0])
     log:
@@ -473,8 +501,8 @@ rule get_dfam:
         # Downloaded and checked in a temporary folder, and moved when it is complete
         TMP=$(mktemp -d {output}.XXXXXX); trap 'rm -rf "$TMP"' EXIT
         cd "$TMP"
-        wget -nv -O {wildcards.dfam_file}.h5.gz {params.URL}/{wildcards.dfam_file}.h5.gz &> {log}
-        wget -nv -O {wildcards.dfam_file}.h5.gz.md5 {params.URL}/{wildcards.dfam_file}.h5.gz.md5 &>> {log}
+        {params.wget} -O {wildcards.dfam_file}.h5.gz {params.URL}/{wildcards.dfam_file}.h5.gz &> {log}
+        {params.wget} -O {wildcards.dfam_file}.h5.gz.md5 {params.URL}/{wildcards.dfam_file}.h5.gz.md5 &>> {log}
         md5sum -c {wildcards.dfam_file}.h5.gz.md5 &>> {log}
         gunzip -f {wildcards.dfam_file}.h5.gz &>> {log}
         mv {wildcards.dfam_file}.h5 {output}
@@ -492,6 +520,7 @@ rule install_repeatmasker:
     output:
         os.path.join(repeatmasker_dir, "RepeatMasker")
     params:
+        wget=WGET,
         URL=config["repeatmasker_url"],
         sha256=config["repeatmasker_sha256"],
         outdir=repeatmasker_dir
@@ -503,7 +532,7 @@ rule install_repeatmasker:
         trap 'rm -rf "$BUILD" "$BUILD.old"' EXIT
         mkdir -p "$BUILD"
         cd "$BUILD"
-        wget -nv -O repeatmasker.tar.gz {params.URL} &> {log}
+        {params.wget} -O repeatmasker.tar.gz {params.URL} &> {log}
         echo "{params.sha256}  repeatmasker.tar.gz" | sha256sum -c &>> {log}
         tar xzf repeatmasker.tar.gz --strip-components=1 &>> {log}
         rm repeatmasker.tar.gz
@@ -546,6 +575,8 @@ rule prepare_uniprot_data:
 
 
 rule get_reactome:
+    resources:
+        n_downloads=1
     conda:
         "../../envs/isoannotpy.yaml" 
     output:
@@ -553,18 +584,21 @@ rule get_reactome:
         # .get(): a config without the key also has the layer off, instead of a KeyError
         os.path.join(download_dir(config.get("reactome", ""), "reactome"), os.path.basename(str(config.get("reactome", ""))))
     params:
+        curl=CURL,
         URL=config.get("reactome", ""),
         record=lambda wildcards, output: record_source(config.get("reactome", ""), output[0])
     log:
         os.path.join(path_output, "logs", prefix, "get_reactome.log")
     shell:
         """
-        curl -L -k -o {output}.$(hostname).$$.tmp {params.URL} &> {log}
+        {params.curl} -L -k -o {output}.$(hostname).$$.tmp {params.URL} &> {log}
         mv {output}.$(hostname).$$.tmp {output}
         {params.record}
         """
 
 rule get_mirwalk:
+    resources:
+        n_downloads=1
     output:
         os.path.join(mirwalk_dir(), "{region}.zip")
     log:
@@ -616,6 +650,8 @@ rule prepare_mirwalk:
 	
 
 rule get_rna_fasta_mirwalk:
+    resources:
+        n_downloads=1
     output:
         mirwalk_reference("rna_fasta_mirwalk", "mirwalk_rna_reference.fna.gz")
     params:
@@ -638,6 +674,8 @@ rule prepare_rna_fasta_mirwalk:
         DECOMPRESS
 
 rule get_gtf_mirwalk:
+    resources:
+        n_downloads=1
     output:
         mirwalk_reference("gtf_mirwalk", "mirwalk_genomic_reference.gtf.gz")
     params:

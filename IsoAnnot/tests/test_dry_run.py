@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -368,6 +369,32 @@ def test_dry_run_downloads_the_biomart_table_once(dry_run, tmp_path, synthetic_d
     assert f"--biomart_table {table} " in planned_command(result.stdout, "layer_go.py")
     assert f"--biomart_table {table} --output " in planned_command(result.stdout, "layer_reactome.py")
     assert "--biomart_host" not in planned_command(result.stdout, "layer_go.py")
+
+
+def planned_jobs(output):
+    """Each job of a dry run as (rule, text of the job with its resources and command)."""
+    starts = [m for m in re.finditer(r"^(?:local)?(?:rule|checkpoint) (\w+):$", output, re.M)]
+    ends = [m.start() for m in starts[1:]] + [len(output)]
+    return [(m.group(1), output[m.start():end]) for m, end in zip(starts, ends)]
+
+
+@pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
+def test_dry_run_downloads_one_at_a_time_and_try_again(dry_run, tmp_path, synthetic_dir, database):
+    """
+    Every job that downloads takes the n_downloads resource, so the launcher's n_downloads=1 lets one download
+    run at a time instead of all of them at once. Each wget and curl tries again when the server refuses the
+    connection or is busy, instead of stopping the run (ftp.ebi.ac.uk refused about half of them on 4 Dec 2026).
+    """
+    config = [f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}"] if database == "mytranscripts" else []
+    result = dry_run(database, *config, "repeat_masker=True", f"shared_dir={tmp_path / 'shared'}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    downloads = {rule: job for rule, job in planned_jobs(result.stdout)
+                 if re.search(r"\b(wget|curl)\b|save_biomart_tables\.py", job)}
+    assert {"get_ensembl_gtf", "get_pfam_clan", "get_reactome", "get_dfam", "install_repeatmasker"} <= set(downloads)
+    for rule, job in downloads.items():
+        assert "n_downloads=1" in job, rule
+        for call in re.findall(r"\b(?:wget|curl)\b[^;\n]*", job):
+            assert "--retry-connrefused" in call, f"{rule}: {call}"
 
 
 def test_dry_run_no_biomart_table_without_its_layers(dry_run):
