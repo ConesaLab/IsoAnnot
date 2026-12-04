@@ -665,3 +665,77 @@ def test_rename_features_invalid_pos_type(run_script, tmp_path):
     assert "Invalid line 2 (PosType=transcript instead of T, P, G or N)" in result.stderr
     assert sorted(os.listdir(tmp_path)) == ["annotation.gff3"]
 
+
+def write_genepred(gtf, path):
+    """genePred of the exon lines of a GTF, with the columns rule run_gtftogenepred writes."""
+    exons, location = {}, {}
+    for row in read_tsv(gtf):
+        if len(row) == 9 and row[2] == "exon":
+            transcript_id = re.search(r'transcript_id "([^"]+)"', row[8]).group(1)
+            exons.setdefault(transcript_id, []).append((int(row[3]), int(row[4])))
+            location[transcript_id] = (row[0], row[6])
+    with open(path, "w") as handle:
+        for transcript_id, transcript_exons in exons.items():
+            transcript_exons.sort()
+            starts = ",".join(str(start - 1) for start, end in transcript_exons) + ","
+            ends = ",".join(str(end) for start, end in transcript_exons) + ","
+            first, last = transcript_exons[0][0] - 1, transcript_exons[-1][1]
+            handle.write("\t".join([transcript_id, *location[transcript_id], str(first), str(last), str(first),
+                                    str(last), str(len(transcript_exons)), starts, ends]) + "\n")
+    return path
+
+
+def test_end_to_end_gff3_with_custom_features(synthetic_dir, run_script, tmp_path):
+    """
+    The user's features go through layer_custom_features.py, t2goAnnotationFile.py and renameFeatures.py as
+    in the rules. They land in the transcript and protein blocks of their isoforms with their own PosType,
+    written once, and the transcript line stays first.
+    """
+    classification = synthetic_dir / "ensembl_sqanti_classification.txt"
+    custom = tmp_path / "custom.gff3"
+    # ENST00000000001 and ENST00000000002 share their first two exons (1001-1200, 2001-2150) and the CDS
+    # start at position 101, so bases 2003-2005 are their codon 35
+    custom.write_text("1\tmy_m6A_experiment\tm6A_site\t1150\t1150\t.\t+\t.\tID=m6A_17\n"
+                      "1\tmy_proteomics\tphosphosite\t2003\t2005\t.\t+\t.\tID=pS_4; Desc=Seen in two runs; PosType=P\n")
+    custom_layers = [tmp_path / "layer_custom_transcript.gtf", tmp_path / "layer_custom_protein.gtf"]
+    result = run_script("layer_custom_features.py", "--custom_annotation", custom,
+                        "--genepred_file", write_genepred(synthetic_dir / "ensembl.gtf", tmp_path / "genePrediction.txt"),
+                        "--classification_file", classification, "--chr_ref", synthetic_dir / "chr2acc",
+                        "--genome_fasta", synthetic_dir / "genome.fa", "--output_transcript", custom_layers[0],
+                        "--output_protein", custom_layers[1], "--output_left_out", tmp_path / "left_out.tsv")
+    assert result.returncode == 0, result.stderr
+
+    layers = make_layers(run_script, synthetic_dir, classification, tmp_path)
+    result = run_script("t2goAnnotationFile.py", "--classification_file", classification,
+                        "--input_transcripts", layers["nmd"], custom_layers[0],
+                        "--input_genomic", layers["exons"], layers["junctions"],
+                        "--input_protein", layers["go"], custom_layers[1], "--output", tmp_path / "annotation.gff3")
+    assert result.returncode == 0, result.stderr
+    assert "were dropped" not in result.stderr
+    result = run_script("renameFeatures.py", tmp_path / "annotation.gff3")
+    assert result.returncode == 0, result.stderr
+    assert "does not know" not in result.stderr
+    rows = read_tsv(tmp_path / "annotation.gff3_mod")
+
+    assert [row for row in rows if row[1].startswith("my_")] == [
+        ["ENST00000000001", "my_m6A_experiment", "m6A_site", "150", "150", ".", ".", ".", "ID=m6A_17; PosType=T"],
+        ["ENST00000000001", "my_proteomics", "phosphosite", "35", "35", ".", ".", ".",
+         "ID=pS_4; Desc=Seen in two runs; PosType=P"],
+        ["ENST00000000002", "my_m6A_experiment", "m6A_site", "150", "150", ".", ".", ".", "ID=m6A_17; PosType=T"],
+        ["ENST00000000002", "my_proteomics", "phosphosite", "35", "35", ".", ".", ".",
+         "ID=pS_4; Desc=Seen in two runs; PosType=P"]]
+    assert all(len(row) == 9 and row[8].count("PosType=") == 1 and re.search(r"[^;\s]; PosType=[TGPN]$", row[8])
+               for row in rows)
+    assert len(set(map(tuple, rows))) == len(rows)
+
+    # The custom lines are the last ones of the transcript and protein blocks
+    blocks = {transcript: "".join(block_letter(row) for row in rows if row[0] == transcript)
+              for transcript in dict.fromkeys(row[0] for row in rows)}
+    assert blocks == {"ENST00000000001": "tgcTGeeejjpNP", "ENST00000000002": "tgcTTGeeeejjjpP",
+                      "ENST00000000003": "tgcGeeeejjjpN", "ENST00000000004": "tgcGeeeeejjjjp",
+                      "ENST00000000005": "tgGeej", "ENST00000000006": "tgcGep"}
+
+    # The file before renameFeatures.py has no PosType, except on the custom lines, which carry their own
+    plain = read_tsv(tmp_path / "annotation.gff3")
+    assert len(plain) == len(rows)
+    assert all(("PosType=" in row[8]) == row[1].startswith("my_") for row in plain)

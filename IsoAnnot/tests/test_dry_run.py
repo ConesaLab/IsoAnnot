@@ -529,3 +529,36 @@ def test_dry_run_stops_on_a_shared_file_from_another_address(dry_run, tmp_path, 
     else:
         assert result.returncode == 0, result.stdout + result.stderr
         assert "get_ensembl_gtf" not in job_counts(result.stdout)
+
+
+@pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
+def test_dry_run_custom_annotation(dry_run, tmp_path, database):
+    """
+    custom_annotation adds the layer of the user's features in the three modes. Its transcript features go
+    to the transcript block of the final GFF3 and its protein features to the protein block. Without the
+    key the rule does not run.
+    """
+    custom = tmp_path / "my_features.gff3"
+    custom.write_text("")
+    config = [f"gtf_cdna={custom}"] if database == "mytranscripts" else []
+
+    result = dry_run(database, *config)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "layer_custom_features" not in job_counts(result.stdout)
+    assert "layer_custom" not in result.stdout
+
+    result = dry_run(database, *config, f"custom_annotation={custom}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert job_counts(result.stdout)["layer_custom_features"] == 1
+    layers = f"{tmp_path}/data/Hsapiens/output/{database}/layers"
+    commands = " ".join(result.stdout.split())
+    assert (f"layer_custom_features.py --custom_annotation {custom} --genepred_file "
+            f"{tmp_path}/data/Hsapiens/config/{database}/genePrediction.txt") in commands
+    assert (f"--output_transcript {layers}/layer_custom_transcript.gtf --output_protein {layers}/layer_custom_protein.gtf "
+            f"--output_left_out {layers}/layer_custom_left_out.tsv") in commands
+    merge = commands[commands.index("t2goAnnotationFile.py"):]
+    blocks = {option: merge.split(f"--{option} ")[1].split(" --")[0].split()
+              for option in ("input_transcripts", "input_protein")}
+    assert blocks["input_transcripts"][-1] == f"{layers}/layer_custom_transcript.gtf"
+    assert blocks["input_protein"][-1] == f"{layers}/layer_custom_protein.gtf"
+    assert sum(merge.split(" &>")[0].count(name) for name in ("layer_custom_transcript", "layer_custom_protein")) == 2

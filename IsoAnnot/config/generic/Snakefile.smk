@@ -1523,6 +1523,33 @@ rule layer_nls:
         rm {output}.tmp
         """
 
+# The user's own features (custom_annotation: a GFF3 on the genome, on the transcripts of the custom
+# annotation or on the isoforms). Without the key the rule has no outputs, so it is skipped.
+def _output_custom_features(filename):
+    if not config.get("custom_annotation"):
+        return []
+    return os.path.join(path_output, "data", prefix, "output", "{db}", "layers", filename)
+
+rule layer_custom_features:
+    conda:
+        "../../envs/isoannotpy.yaml"
+    input:
+        custom_annotation=config.get("custom_annotation") or [],
+        gene_prediction=rules.run_gtftogenepred.output,
+        classification=select_sqanti_classification,
+        chr_ref=rules.get_refseq_acc.output,
+        genome=rules.prepare_ensembl_reference.output
+    output:
+        transcript=_output_custom_features("layer_custom_transcript.gtf"),
+        protein=_output_custom_features("layer_custom_protein.gtf"),
+        left_out=_output_custom_features("layer_custom_left_out.tsv")
+    log:
+        os.path.join(path_output, "logs", prefix, "{db}", "layer_custom_features.log")
+    shell:
+        """
+        {install_dir}/scripts/layer_custom_features.py --custom_annotation {input.custom_annotation} --genepred_file {input.gene_prediction} --classification_file {input.classification} --chr_ref {input.chr_ref} --genome_fasta {input.genome} --output_transcript {output.transcript} --output_protein {output.protein} --output_left_out {output.left_out} &> {log}
+        """
+
 # GET EVERYTHING TOGETHER
 rule tappas_annotation:
     conda:
@@ -1532,7 +1559,8 @@ rule tappas_annotation:
             rules.layer_utrscan.output,
             rules.layer_repeatmasker.output if is_feature_enabled("repeat_masker", is_feature_enabled("repeatmasker", True)) else [],
             rules.layer_nmd.output,
-            rules.layer_mirna_bs.output if config.get("mirna_regions_to_use") else []
+            rules.layer_mirna_bs.output if config.get("mirna_regions_to_use") else [],
+            rules.layer_custom_features.output.transcript
         ] + config.get("transcript_gtf", []),
         genomic_block = [
             rules.layer_exons.output,
@@ -1544,7 +1572,8 @@ rule tappas_annotation:
             rules.layer_reactome.output if is_feature_enabled("reactome", False) else [],
             rules.layer_interproscan.output,
             rules.layer_uniprot.output,
-            rules.layer_nls.output if config.get("nls_model") else []
+            rules.layer_nls.output if config.get("nls_model") else [],
+            rules.layer_custom_features.output.protein
         ] + config.get("protein_gtf", []),
         classification_file=select_sqanti_classification,
         gene_desc=[],

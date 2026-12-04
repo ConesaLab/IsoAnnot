@@ -61,6 +61,17 @@ def normalize_id(identifier):
     return match.group(1) if match else identifier
 
 
+# Feature types (column 3) of the lines that describe gene models in a GFF3 or a GTF. In the user's custom
+# annotation every other line is a feature to add to the isoforms (layer_custom_features.py).
+GENE_MODEL_TYPES = {"gene", "mrna", "transcript", "exon", "cds", "utr", "five_prime_utr", "three_prime_utr",
+                    "5utr", "3utr", "start_codon", "stop_codon"}
+
+
+def is_gene_model_line(feature_type):
+    """True when a GFF3 or GTF line with this feature type (column 3) is part of a gene model."""
+    return feature_type.strip().lower() in GENE_MODEL_TYPES
+
+
 TRAILING_NUMBER_REGEX = re.compile(r"\.\d+$")
 GTF_PROTEIN_ID_REGEX = re.compile(r'protein_id "([^"]+)"')
 
