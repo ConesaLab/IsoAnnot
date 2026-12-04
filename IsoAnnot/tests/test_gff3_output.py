@@ -633,3 +633,35 @@ def test_t2go_empty_protein_association(run_script, tmp_path):
         "CDS": "ID=ENSP00000000001", "protein": "ID=ENSP00000000001"}
     assert ("WARNING:root:1 coding transcripts have a refProt that is not in parsed_databases.json. "
             "Their refProt from the classification file is used as protein ID.") in result.stderr.splitlines()
+
+
+def test_rename_features_keeps_a_given_pos_type(run_script, tmp_path):
+    """
+    A PosType that comes with the line (layer_custom_features.py, or a user transcript_gtf) is kept and not
+    written twice. Before, a source/feature pair that is not in the table got PosType=N and lost its position.
+    """
+    gff3 = tmp_path / "annotation.gff3"
+    gff3.write_text("TX1\ttappAS\ttranscript\t1\t750\t.\t+\t.\tID=TX1\n"
+                    "TX1\tmy_m6A_experiment\tm6A_site\t302\t302\t.\t.\t.\tID=m6A_17; PosType=T\n"
+                    "TX1\tmy_proteomics\tphosphosite\t185\t185\t.\t.\t.\tID=pS_4; Desc=MyPosType=X; PosType=P\n"
+                    "TX1\tmy_tool\tmotif\t5\t9\t.\t.\t.\tPosType=T;ID=first\n"
+                    "TX1\tPFAM\tDOMAIN\t1\t50\t.\t.\t.\tID=PF00001; PosType=N\n"
+                    "TX1\tPFAM\tDOMAIN\t1\t50\t.\t.\t.\tID=PF00002\n")
+    result = run_script("renameFeatures.py", gff3)
+    assert result.returncode == 0, result.stderr
+    assert [row[8] for row in read_tsv(tmp_path / "annotation.gff3_mod")] == [
+        "ID=TX1; PosType=T", "ID=m6A_17; PosType=T", "ID=pS_4; Desc=MyPosType=X; PosType=P",
+        "PosType=T;ID=first", "ID=PF00001; PosType=N", "ID=PF00002; PosType=P"]
+    assert "does not know" not in result.stderr
+
+
+def test_rename_features_invalid_pos_type(run_script, tmp_path):
+    """tappAS knows four levels. Any other PosType stops with its line number and leaves no partial output."""
+    gff3 = tmp_path / "annotation.gff3"
+    gff3.write_text("TX1\ttappAS\ttranscript\t1\t750\t.\t+\t.\tID=TX1\n"
+                    "TX1\tmy_tool\tmotif\t5\t9\t.\t.\t.\tID=M1; PosType=transcript\n")
+    result = run_script("renameFeatures.py", gff3)
+    assert result.returncode != 0
+    assert "Invalid line 2 (PosType=transcript instead of T, P, G or N)" in result.stderr
+    assert sorted(os.listdir(tmp_path)) == ["annotation.gff3"]
+
