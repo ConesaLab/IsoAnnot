@@ -179,6 +179,156 @@ cd IsoAnnot
 
 This example annotates potato (*Solanum tuberosum*) transcripts from a custom FASTA file.
 
+### Using your own annotation as a reference
+
+In `mytranscripts` mode you can give an annotation of your own with `custom_annotation`: a GFF3 or a GTF with gene models (the genes of a species that is not in Ensembl or RefSeq, or genes you annotated yourself). IsoAnnot uses it as one more reference, next to Ensembl and RefSeq:
+
+- **SQANTI3 classifies your isoforms against it.** With a database, the reference of SQANTI3 is the database annotation and your gene models together. A transcript ID that is in both stops the run.
+- **Its proteins name the proteins of your isoforms.** IsoAnnot translates the CDS of each transcript from the genome. An isoform whose ORF has exactly the sequence of one of them gets its ID (see [Protein IDs](#understanding-the-gff3-annotation-file)).
+- **UniProt features reach your isoforms through them**, when the configuration has the UniProt proteome of the species.
+- The same file can also hold features of your own (see [Adding your own features](#adding-your-own-features)).
+
+```bash
+cd IsoAnnot
+./isoannot.sh --database mytranscripts --species hsapiens --outputdir isoannot_results \
+    --config gtf_cdna=/abs/isoforms.gtf custom_annotation=/abs/my_annotation.gff3
+```
+
+**The gene models.** In a GFF3, the `exon` and `CDS` lines give their transcript in `Parent`, and the transcript line gives its gene in `Parent`. In a GTF, they are `transcript_id` and `gene_id`. A transcript with `CDS` lines and no `exon` lines takes its exons from its CDS and UTR lines. The prefixes of an Ensembl GFF3 (`transcript:`, `gene:`) are removed from the IDs. The protein of a transcript is named with the `protein_id` of its CDS lines, or with the transcript ID. The chromosome names have to be those of the genome; with a database, the names of the other database (`chr22`, `NC_000022.11`) are translated. Transcripts on other chromosomes are left out with a warning, and the run stops when they are more than half.
+
+#### Running without Ensembl and RefSeq
+
+For a species that is in no database, or to use only your own annotation, launch IsoAnnot with `--species custom`. You give the genome, the annotation and the isoforms:
+
+```bash
+cd IsoAnnot
+./isoannot.sh --database mytranscripts --species custom --outputdir isoannot_results \
+    --config genome_fasta=/abs/genome.fa custom_annotation=/abs/my_annotation.gff3 \
+             gtf_cdna=/abs/isoforms.gtf species_name=mybug prefix=Mybug
+```
+
+| Key | What to give |
+|---|---|
+| `genome_fasta` | The genome FASTA, not gzipped. Your annotation and your isoforms use its chromosome names |
+| `custom_annotation` | Your annotation, a GFF3 or a GTF. It must have gene models |
+| `gtf_cdna` or `fasta_cdna` | Your isoforms |
+| `species_name`, `prefix` | Names for the output file and the folders of the run (`custom` and `Custom` by default) |
+
+What such a run writes:
+
+| Layer | Without a database |
+|---|---|
+| Exons, junctions, NMD, UTR motifs | Yes |
+| Protein domains (InterProScan) | Yes |
+| Your own features | Yes |
+| UniProt features and UniProt protein IDs | When the configuration has `uniprot_fasta` and `uniprot_dat` |
+| NLS (NucImport) | With an `nls_model`. The models are for human and mouse |
+| RepeatMasker | When the configuration has `species`, a name that Dfam knows |
+| GO, Reactome | No: BioMart gives them by Ensembl gene |
+| miRNA binding sites | No: miRWalk gives them on RefSeq mRNAs |
+
+- A layer that the configuration asks for and the run cannot make is left out, with a `WARNING` line at the start of the run that says why.
+- To add the UniProt proteome, the species or the addresses of one database (only Ensembl, or only RefSeq), copy `config/mytranscripts/custom/config.yaml`, fill it in and give it with `--configfile`. A database is used when the configuration has all its addresses. With only some of them the run stops.
+- With only RefSeq, the genome you give must use the chromosome names of Ensembl (`1`, `22`), as the RefSeq annotation is translated to them.
+- `--database ensembl` and `--database refseq` still need both databases.
+
+### Adding your own features
+
+IsoAnnot can add features of your own to the annotation: the results of an experiment, the output of a predictor, or sites described in the literature that no database has. You give them in a GFF3 file, and IsoAnnot writes each feature on every isoform that contains it, with the position on that isoform.
+
+```bash
+cd IsoAnnot
+./isoannot.sh --database mytranscripts --species hsapiens --outputdir isoannot_results \
+    --config gtf_cdna=/abs/isoforms.gtf custom_annotation=/abs/my_features.gff3
+```
+
+The file is the one of `custom_annotation`, so it can hold gene models as well: every line that is not part of a gene model is a feature. Lines that describe a chromosome or a region (`chromosome`, `scaffold`, `region`...) are not read.
+
+#### The file
+
+A tab-separated GFF3 with nine columns. Lines that start with `#` are ignored.
+
+| Column | What to write |
+|---|---|
+| 1. seqid | Where the feature is: a chromosome, a transcript of your annotation, or one of your isoforms (see below). |
+| 2. source | A name for the experiment or tool, for example `my_m6A_experiment`. tappAS groups the features by this name. `tappAS` itself cannot be used. |
+| 3. feature | The kind of feature, for example `m6A_site`. |
+| 4, 5. start, end | The first and last position, counted from 1. |
+| 6. score | `.` |
+| 7. strand | `+`, `-` or `.` for features on a chromosome. `.` otherwise. |
+| 8. phase | `.` |
+| 9. attributes | `ID` is required. `Name`, `Desc` and `PosType` are optional. They are separated by semicolons. |
+
+- `ID` must not contain spaces. A line without `ID`, or with spaces in it, stops the run.
+- `PosType` says the level of the feature: `T` for a feature of the transcript (an RNA modification, a binding site, a uORF) and `P` for a feature of the protein (a domain, a modified residue). Without it, the feature is taken as a transcript feature.
+- Other attributes are not written to the output.
+
+#### Three ways to say where a feature is
+
+The examples use one gene on the plus strand of chromosome 22, with two isoforms. The protein of both starts at position 50 of the transcript.
+
+| Isoform | Exons | |
+|---|---|---|
+| `PB.12.1` | 1000–1200, 2000–2299, 3000–3500 | three exons |
+| `PB.12.2` | 1000–1200, 3000–3500 | skips the second exon |
+
+**1. On the genome.** Column 1 is a chromosome, and start and end are genome positions. This is the usual way to give the results of an experiment.
+
+```
+22	my_m6A_experiment	m6A_site	2100	2100	.	+	.	ID=m6A_17; PosType=T
+22	my_proteomics	phosphosite	3100	3102	.	+	.	ID=pS_4; PosType=P
+```
+
+IsoAnnot writes:
+
+```
+PB.12.1	my_m6A_experiment	m6A_site	302	302	.	.	.	ID=m6A_17; PosType=T
+PB.12.1	my_proteomics	phosphosite	185	185	.	.	.	ID=pS_4; PosType=P
+PB.12.2	my_proteomics	phosphosite	85	85	.	.	.	ID=pS_4; PosType=P
+```
+
+- The m6A site is in the second exon, so `PB.12.2`, which skips it, does not get it.
+- The phosphorylated residue is amino acid 185 of one protein and 85 of the other, because the skipped exon codes for 100 amino acids.
+- A protein feature is given as the genome positions of its codons. It covers every amino acid whose codon it touches. The stop codon is not an amino acid.
+- The chromosome names are those of the genome FASTA of the run (`22` for the Ensembl genome). Other names of the same chromosome (`chr22`, `NC_000022.11`) are accepted when the chromosome table of the run knows them.
+
+**2. On a transcript of your annotation.** Column 1 is the ID of a transcript of the gene models in the file, and start and end are positions on that transcript (`PosType=T`) or on its protein (`PosType=P`). Use it when what you know is tied to a gene model, for example "residues 160 to 180 of protein X".
+
+```
+MYGENE1.t1	my_predictor	binding_domain	160	180	.	.	.	ID=dom_3; PosType=P
+```
+
+`MYGENE1.t1` has the three exons of `PB.12.1`. IsoAnnot finds where those residues are on the genome (3025–3087, in the third exon) and continues as in the first way:
+
+```
+PB.12.1	my_predictor	binding_domain	160	180	.	.	.	ID=dom_3; PosType=P
+PB.12.2	my_predictor	binding_domain	60	80	.	.	.	ID=dom_3; PosType=P
+```
+
+- The transcript must be in the file with its exons, and with its CDS for a protein feature.
+- A protein feature is written only for the isoforms that read those bases in the same frame as the transcript, so that the residues are the same.
+
+**3. On one of your isoforms.** Column 1 is the ID of an isoform of the run, and the positions are counted on it. The line is copied with its `ID`, `Name`, `Desc` and `PosType`.
+
+```
+PB.12.1	my_uORF_tool	uORF	10	40	.	.	.	ID=uORF_1; PosType=T
+```
+
+- Only that isoform gets the feature. `PB.12.2` has the same first exon and would need its own line.
+- The file stops being valid when the isoforms are assembled again and their IDs change. Prefer the first way when you can.
+
+#### When a feature is not written
+
+- **The isoform does not contain the whole feature.** A feature is written for an isoform only when all of it is inside the exons of the isoform, in one piece. A domain at residues 120 to 180 of `MYGENE1.t1` starts in the second exon, so `PB.12.2` does not get it, not even the part in the third exon.
+- **A protein feature is not inside the CDS** of the isoform, or the isoform reads it in another frame (second way).
+- **The feature is on the other strand.** A feature with `+` or `-` is only written for isoforms of that strand. A feature with `.` is written for both.
+- **The feature is outside every exon**, such as a peak in a promoter or a variant in an intron.
+- **Its positions are outside the transcript or the isoform** of column 1, or outside its protein, or a protein feature is given on a transcript without a CDS.
+
+The features that no isoform gets are listed, with the reason, in `layer_custom_left_out.tsv` (in the `layers` folder of the run), and the log of the layer gives the number of features read, written and left out for each reason.
+
+The run stops, and names the lines, when a line has no 9 columns, a wrong start or end, no `ID` or one with spaces, a `PosType` other than `T` or `P`, `tappAS` as source, or a column 1 that is not a chromosome of the genome, a transcript of your annotation or an isoform of the run.
+
 ### Layers available for each species
 
 Not every layer exists for every species. The table shows what the configurations shipped with IsoAnnot produce:
@@ -194,7 +344,7 @@ Not every layer exists for every species. The table shows what the configuration
 
 - NLS and miRNA sites need the `nls_model` and miRWalk keys in the species configuration, which only human and mouse have.
 - PhosphoSitePlus is mostly human, mouse and rat. Other species get the PTMs that UniProt reports.
-- `mytranscripts` is shipped for human only. For another species, see [Creating a New Config File](#creating-a-new-config-file).
+- `mytranscripts` is shipped for human, and as `--species custom` for a run without databases (see [Running without Ensembl and RefSeq](#running-without-ensembl-and-refseq)). For another species, see [Creating a New Config File](#creating-a-new-config-file).
 
 ### Command-line Parameters
 
@@ -440,7 +590,9 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 | `reactome` | Reactome pathway mapping file URL | URL or pathway-specific URL; `no` to skip the layer |
 | `layer_go` | Include Gene Ontology layer | `si`, `yes` or `true` to include; `no`, `false` or omit to skip |
 | `ptm_both_sources` | Write a modification reported by both Swiss-Prot and PhosphoSitePlus once for each source | `False` by default: one row, with Swiss-Prot as the source |
-| `uniprot_anchor` | How the Ensembl and RefSeq proteins are associated to the UniProt entries whose features they get | `links` (default): the cross-references of UniProt; `sequence`: a protein with exactly the sequence of the entry or of one of its isoforms; `both` |
+| `custom_annotation` | Your own annotation, a GFF3 or a GTF (absolute path): gene models used as a reference in `mytranscripts` mode, and features of your own (see [Using your own annotation as a reference](#using-your-own-annotation-as-a-reference) and [Adding your own features](#adding-your-own-features)) | `/abs/path/my_annotation.gff3` |
+| `genome_fasta` | The genome FASTA of a run without the Ensembl database, not gzipped (see [Running without Ensembl and RefSeq](#running-without-ensembl-and-refseq)). Not accepted when the configuration has the Ensembl addresses | `/abs/path/genome.fa` |
+| `uniprot_anchor` | How the Ensembl and RefSeq proteins are associated to the UniProt entries whose features they get | `links` (default): the cross-references of UniProt; `sequence`: a protein with exactly the sequence of the entry or of one of its isoforms; `both`. In `mytranscripts` mode, `sequence` and `both` also use the ORFs of your isoforms, and a run without one of the databases always does |
 | `utrscan_noncoding` | Write the UTRscan motifs of transcripts without a CDS, as `ncRNAmotif` (see note 10) | `True` by default; `False` leaves them out |
 | `repeat_masker` | Include the RepeatMasker layer | `True` by default; `False` to leave it out (see note 5) |
 | `repeatmasker_dfam` | Dfam repeat families RepeatMasker searches | `curated` (default) or `all` for curated and uncurated (see note 5) |
@@ -627,7 +779,7 @@ The output GFF3 file integrates information from multiple sources:
 - Other PTMs from PhosphoSitePlus
 
 **Protein IDs**: the `CDS` and `protein` lines of a coding transcript have the same attributes, for example `ID=Q9HBE1-4; Desc=ENSP00000215919`.
-* `ID` is one identifier of the protein sequence of the transcript. IsoAnnot looks for proteins with exactly the same sequence and picks SwissProt first, then TrEMBL, then Ensembl (`ensembl` mode) or RefSeq (`refseq` mode). In `mytranscripts` mode, Ensembl comes before RefSeq.
+* `ID` is one identifier of the protein sequence of the transcript. IsoAnnot looks for proteins with exactly the same sequence and picks SwissProt first, then TrEMBL, then Ensembl (`ensembl` mode) or RefSeq (`refseq` mode). In `mytranscripts` mode, Ensembl comes before RefSeq, and the proteins of your own annotation (`custom_annotation`) come after both: `ID=MYGENE1.t1` when no database has that sequence.
 * `Desc` lists the other identifiers of that sequence, separated by commas. It is left out when there are none.
 * All transcripts that encode the same protein get the same `ID` and `Desc`, so tappAS treats them as one protein.
 * When the reference protein is not found in `parsed_databases.json`, `ID` is the reference protein of the transcript (`ensembl` and `refseq` modes). In `mytranscripts` mode, an ORF with no protein of the same sequence in `parsed_databases.json` gets `Protein_<isoform>`.
