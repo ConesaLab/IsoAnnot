@@ -8,6 +8,9 @@ nls_cache: True
 # A modification reported by both Swiss-Prot and PhosphoSitePlus is written once, with Swiss-Prot as the source.
 # True writes one row for each source
 ptm_both_sources: False
+# How the Ensembl and RefSeq proteins are associated to the UniProt entries whose features they get: links (the
+# cross-references of UniProt), sequence (a protein with exactly the sequence of the entry or of one of its isoforms) or both
+uniprot_anchor: links
 # Number of chunks the transcripts are split into for UTRscan. The chunks run in parallel
 utrscan_chunks: 50
 # UTRscan motifs of transcripts without a CDS, written as ncRNAmotif. Leave them out with utrscan_noncoding=False

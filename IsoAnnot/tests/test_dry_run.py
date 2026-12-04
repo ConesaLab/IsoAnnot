@@ -101,6 +101,14 @@ def test_dry_run_plain_uniprot_urls(dry_run, tmp_path, synthetic_dir):
     assert f"--uniprot_fasta {uniprot_dir}/UP1_9606.fasta --refseq_fasta " in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
 
 
+@pytest.mark.parametrize("config, anchor", [([], "links"), (["uniprot_anchor=both"], "both")])
+def test_dry_run_uniprot_anchor(dry_run, config, anchor):
+    """uniprot_anchor reaches the script, and the default keeps the cross-references of UniProt."""
+    result = dry_run("ensembl", *config)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f" --anchor {anchor} &> " in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+
+
 def planned_command(output, script):
     """The planned shell command (-p) that runs scripts/<script>, as one line."""
     blocks = output.split("\n\n")
