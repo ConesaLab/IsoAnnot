@@ -54,12 +54,15 @@ GENE_MODELS_GTF = (
 )
 
 
-def write_isoforms(folder, isoforms=ISOFORMS, chromosome_names=None):
-    """genePred and classification files of the isoforms, as rules run_gtftogenepred and run_sqanti write them."""
+def write_isoforms(folder, isoforms=ISOFORMS, chromosome_names=None, cds_type=None):
+    """
+    genePred and classification files of the isoforms, as rules run_gtftogenepred and run_sqanti write them.
+    cds_type adds the CDS_type column of SQANTI3, which referenceSQANTI.py does not write.
+    """
     chromosome_names = chromosome_names or {}
     genepred, classification = folder / "genePrediction.txt", folder / "classification.txt"
     with open(genepred, "w") as gp, open(classification, "w") as cl:
-        cl.write("isoform\tchrom\tstrand\tlength\tcoding\tCDS_start\tCDS_end\n")
+        cl.write("isoform\tchrom\tstrand\tlength\tcoding\tCDS_start\tCDS_end" + ("\tCDS_type\n" if cds_type else "\n"))
         for isoform_id, (chrom, strand, exons, cds) in isoforms.items():
             starts = ",".join(str(start - 1) for start, end in exons) + ","
             ends = ",".join(str(end) for start, end in exons) + ","
@@ -67,7 +70,7 @@ def write_isoforms(folder, isoforms=ISOFORMS, chromosome_names=None):
                      f"{exons[0][0] - 1}\t{exons[-1][1]}\t{len(exons)}\t{starts}\t{ends}\n")
             length = sum(end - start + 1 for start, end in exons)
             coding = f"coding\t{cds[0]}\t{cds[1]}" if cds else "non_coding\tNA\tNA"
-            cl.write(f"{isoform_id}\t{chrom}\t{strand}\t{length}\t{coding}\n")
+            cl.write(f"{isoform_id}\t{chrom}\t{strand}\t{length}\t{coding}" + (f"\t{cds_type if cds else 'NA'}\n" if cds_type else "\n"))
     return genepred, classification
 
 
@@ -336,6 +339,84 @@ def test_isoform_line_is_copied(run_layer):
     assert result.returncode == 0, result.stderr
     assert transcript == ["PB.12.1\tmy_uORF_tool\tuORF\t10\t40\t0.9\t+\t.\tID=uORF_1; Name=upstream ORF; PosType=T"]
     assert protein == ["PB.12.2\tmy_predictor\tdomain\t190\t200\t.\t.\t.\tID=dom; PosType=P"]
+
+
+def test_ensembl_gff3_gene_models_are_not_features(run_layer):
+    """
+    The gene models of an Ensembl GFF3: lnc_RNA, ncRNA_gene and pseudogenic_transcript lines are not read
+    as features, the chromosome line is not read, and a feature can name its transcript with or without
+    the transcript: prefix.
+    """
+    result, transcript, protein, left_out = run_layer(
+        "22\tGRCh38\tchromosome\t1\t50818468\t.\t.\t.\tID=chromosome:22\n"
+        "22\thavana\tncRNA_gene\t1000\t3500\t.\t+\t.\tID=gene:ENSG01;Name=LNC1\n"
+        "22\thavana\tlnc_RNA\t1000\t3500\t.\t+\t.\tID=transcript:ENST01;Parent=gene:ENSG01\n"
+        "22\thavana\texon\t1000\t1200\t.\t+\t.\tParent=transcript:ENST01\n"
+        "22\thavana\texon\t3000\t3500\t.\t+\t.\tParent=transcript:ENST01\n"
+        "22\thavana\tpseudogene\t5000\t6199\t.\t-\t.\tID=gene:ENSG02\n"
+        "22\thavana\tpseudogenic_transcript\t5000\t6199\t.\t-\t.\tID=transcript:ENST02;Parent=gene:ENSG02\n"
+        "22\thavana\texon\t5000\t6199\t.\t-\t.\tParent=transcript:ENST02\n"
+        "transcript:ENST01\tmy_exp\tsite\t210\t210\t.\t.\t.\tID=with_prefix\n"
+        "ENST01\tmy_exp\tsite\t211\t211\t.\t.\t.\tID=without_prefix\n")
+    assert result.returncode == 0, result.stderr
+    assert transcript == ["PB.12.1\tmy_exp\tsite\t510\t510\t.\t.\t.\tID=with_prefix; PosType=T",
+                          "PB.12.1\tmy_exp\tsite\t511\t511\t.\t.\t.\tID=without_prefix; PosType=T",
+                          "PB.12.2\tmy_exp\tsite\t210\t210\t.\t.\t.\tID=with_prefix; PosType=T",
+                          "PB.12.2\tmy_exp\tsite\t211\t211\t.\t.\t.\tID=without_prefix; PosType=T"]
+    assert ("2 features read from" in result.stderr and "7 gene model lines are not features. 1 lines that describe a "
+            "chromosome or a region were not read." in result.stderr)
+
+
+def test_transcript_with_cds_but_no_exon_lines(run_layer):
+    """A transcript of the custom annotation given only by its CDS lines can carry features."""
+    result, transcript, protein, left_out = run_layer(
+        "".join(line + "\n" for line in GENE_MODELS_GFF3.splitlines() if "\texon\t" not in line) +
+        "MYGENE1.t1\tmy_predictor\tbinding_domain\t160\t180\t.\t.\t.\tID=dom_3; PosType=P\n")
+    assert result.returncode == 0, result.stderr
+    assert protein == ["PB.12.1\tmy_predictor\tbinding_domain\t160\t180\t.\t.\t.\tID=dom_3; PosType=P",
+                       "PB.12.2\tmy_predictor\tbinding_domain\t60\t80\t.\t.\t.\tID=dom_3; PosType=P"]
+
+
+def test_protein_feature_of_the_annotation_needs_the_same_frame(run_layer):
+    """
+    Residues of a transcript of the custom annotation are only written on the isoforms that read those
+    bases in the same frame. FRAME.1 has the exons of PB.12.1 and a CDS that starts one base later.
+    A codon given on the genome has no frame of its own and goes to both.
+    """
+    isoforms = {"PB.12.1": ISOFORMS["PB.12.1"], "FRAME.1": ("22", "+", ISOFORMS["PB.12.1"][2], (51, 950))}
+    result, transcript, protein, left_out = run_layer(GENE_MODELS_GFF3 + (
+        "MYGENE1.t1\tmy_predictor\tbinding_domain\t160\t180\t.\t.\t.\tID=dom_3; PosType=P\n"
+        "22\tmy_proteomics\tphosphosite\t3100\t3102\t.\t+\t.\tID=pS_4; PosType=P\n"), isoforms=isoforms)
+    assert result.returncode == 0, result.stderr
+    assert protein == ["FRAME.1\tmy_proteomics\tphosphosite\t184\t185\t.\t.\t.\tID=pS_4; PosType=P",
+                       "PB.12.1\tmy_predictor\tbinding_domain\t160\t180\t.\t.\t.\tID=dom_3; PosType=P",
+                       "PB.12.1\tmy_proteomics\tphosphosite\t185\t185\t.\t.\t.\tID=pS_4; PosType=P"]
+    assert left_out == ["line\tID\tcolumn_1\tstart\tend\tPosType\treason"]
+
+    result, transcript, protein, left_out = run_layer(GENE_MODELS_GFF3 + (
+        "MYGENE1.t1\tmy_predictor\tbinding_domain\t160\t180\t.\t.\t.\tID=dom_3; PosType=P\n"), isoforms={"FRAME.1": isoforms["FRAME.1"]})
+    assert result.returncode == 0, result.stderr
+    assert protein == []
+    assert left_out[1:] == ["15\tdom_3\tMYGENE1.t1\t160\t180\tP\tprotein feature of a transcript of the custom annotation "
+                            "that the isoforms read in another frame"]
+
+
+def test_stop_codon_is_not_an_amino_acid(run_layer):
+    """
+    SQANTI3 ends the CDS of an ORF with its stop codon (CDS_type complete). PB.12.1 has 300 amino acids
+    and its stop codon is at 3448-3450: a protein feature there is left out, instead of being written
+    as amino acid 301.
+    """
+    isoforms = {"PB.12.1": ("22", "+", ISOFORMS["PB.12.1"][2], (50, 952))}
+    result, transcript, protein, left_out = run_layer(
+        "22\tmy_proteomics\tsite\t3445\t3447\t.\t+\t.\tID=last_residue; PosType=P\n"
+        "22\tmy_proteomics\tsite\t3448\t3450\t.\t+\t.\tID=stop_codon; PosType=P\n"
+        "PB.12.1\tmy_predictor\tsite\t300\t300\t.\t.\t.\tID=residue_300; PosType=P\n"
+        "PB.12.1\tmy_predictor\tsite\t301\t301\t.\t.\t.\tID=residue_301; PosType=P\n", isoforms=isoforms, cds_type="complete")
+    assert result.returncode == 0, result.stderr
+    assert protein == ["PB.12.1\tmy_predictor\tsite\t300\t300\t.\t.\t.\tID=residue_300; PosType=P",
+                       "PB.12.1\tmy_proteomics\tsite\t300\t300\t.\t.\t.\tID=last_residue; PosType=P"]
+    assert [line.split("\t")[1] for line in left_out[1:]] == ["stop_codon", "residue_301"]
 
 
 @pytest.mark.parametrize("feature_type, expected", [

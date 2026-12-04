@@ -14,14 +14,14 @@ t2goAnnotationFile.py merges them in different blocks. The lines keep their PosT
 renameFeatures.py leaves as it is.
 """
 
-import argparse, bisect, csv, logging, os, re, sys
+import argparse, bisect, csv, logging, os, sys
 from collections import Counter, defaultdict
-from IsoAnnot import openfile, argparse_nullable, read_chr_ref_acc, normalize_id, is_gene_model_line
+from IsoAnnot import (openfile, argparse_nullable, read_chr_ref_acc, normalize_id, is_gene_model_line, clean_gff3_id,
+                      read_gene_model_parents, LANDMARK_TYPES, ORF_TYPES_WITH_STOP)
+from custom_gene_models import read_transcripts
 
 # Size of the genomic bins used to find the isoforms with an exon near a feature
 EXON_BIN_SIZE = 10000
-
-GTF_TRANSCRIPT_ID_REGEX = re.compile(r'transcript_id "([^"]+)"')
 
 # Problems of the input file that stop the run
 PROBLEMS = {
@@ -38,6 +38,7 @@ PROBLEMS = {
 # Why a feature was not written for any isoform. A feature that fails for different reasons in different
 # isoforms gets the first one of this list, the one closest to being written.
 REASONS = {
+    "other_frame": "protein feature of a transcript of the custom annotation that the isoforms read in another frame",
     "outside_cds": "protein feature inside the exons of an isoform but not inside its CDS",
     "not_whole": "no isoform contains the whole feature in one piece",
     "other_strand": "only isoforms of the other strand have exons there",
@@ -146,7 +147,7 @@ def read_classification(classification_filename):
     """
     Isoforms of the run and the CDS of the coding ones.
 
-    :return: {isoform: (CDS_start, CDS_end) on the transcript, or None}
+    :return: {isoform: (first, last) position of the CDS on the transcript, without the stop codon, or None}
     """
     isoform_cds = {}
     with openfile(classification_filename, "rt") as read_handler:
@@ -154,6 +155,10 @@ def read_classification(classification_filename):
             cds = None
             if line.get("coding") == "coding":
                 cds = (int(float(line["CDS_start"])), int(float(line["CDS_end"])))
+                # The CDS of a SQANTI3 ORF ends with its stop codon, which is not an amino acid of the protein.
+                # referenceSQANTI.py (ensembl and refseq modes) has no CDS_type and leaves the stop codon out
+                if line.get("CDS_type") in ORF_TYPES_WITH_STOP:
+                    cds = (cds[0], cds[1] - 3)
             isoform_cds[line["isoform"].strip()] = cds
     return isoform_cds
 
@@ -195,47 +200,20 @@ def parse_attributes(attributes):
     return parsed
 
 
-def gene_model_transcripts(attributes):
-    """IDs of the transcripts an exon or CDS line belongs to: transcript_id in a GTF, Parent in a GFF3."""
-    match = GTF_TRANSCRIPT_ID_REGEX.search(attributes)
-    if match:
-        return [match.group(1)]
-    parent = parse_attributes(attributes).get("Parent")
-    return parent.split(",") if parent else []
-
-
 def read_gene_models(annotation_filename, chrom_map):
     """
-    Structure of the transcripts of the custom annotation, from the exon and CDS lines of a GTF or a
-    GFF3. Only transcripts with exon lines are returned.
+    Structure of the transcripts of the custom annotation, from the gene model lines of a GTF or a GFF3
+    (custom_gene_models.py reads them, so both scripts see the same transcripts).
     """
-    exons, cds_blocks, location = defaultdict(list), defaultdict(list), {}
-    with openfile(annotation_filename, "rt") as read_handler:
-        for line in read_handler:
-            if line.startswith("##FASTA"):
-                break
-            fields = line.rstrip("\n").split("\t")
-            if line.startswith("#") or len(fields) != 9 or fields[2].lower() not in ("exon", "cds"):
-                continue
-            for transcript_id in gene_model_transcripts(fields[8]):
-                block = (int(fields[3]), int(fields[4]))
-                if fields[2].lower() == "exon":
-                    exons[transcript_id].append(block)
-                    location[transcript_id] = (chrom_map.get(fields[0], fields[0]), fields[6])
-                else:
-                    cds_blocks[transcript_id].append(block)
-
     models = {}
-    for transcript_id, transcript_exons in exons.items():
-        chrom, strand = location[transcript_id]
-        if strand not in ("+", "-"):
+    for transcript_id, transcript in read_transcripts(annotation_filename).items():
+        if transcript["strand"] not in ("+", "-"):
             continue
-        model = make_structure(chrom, strand, transcript_exons)
-        if transcript_id in cds_blocks:
+        model = make_structure(chrom_map.get(transcript["chrom"], transcript["chrom"]), transcript["strand"], transcript["exons"])
+        if transcript["cds"]:
             # First and last base of the CDS on the transcript
             ends = [transcript_span(model, [(position, position)])
-                    for position in (min(start for start, end in cds_blocks[transcript_id]),
-                                     max(end for start, end in cds_blocks[transcript_id]))]
+                    for position in (transcript["cds"][0][0], max(end for start, end, phase in transcript["cds"]))]
             if None not in ends:
                 model["cds"] = (min(ends)[0], max(ends)[0])
         models[transcript_id] = model
@@ -246,10 +224,11 @@ def read_features(annotation_filename):
     """
     Features of the custom annotation: every line that is not a comment or part of a gene model.
 
-    :return: list of features, {problem: [line numbers]} for the lines that cannot be used, and the
-             number of gene model lines
+    :return: list of features, {problem: [line numbers]} for the lines that cannot be used, the number
+             of gene model lines and the number of lines that describe a chromosome or a region
     """
-    features, problems, n_gene_model = [], defaultdict(list), 0
+    features, problems, n_gene_model, n_landmark = [], defaultdict(list), 0, 0
+    parent_ids = read_gene_model_parents(annotation_filename)
     with openfile(annotation_filename, "rt") as read_handler:
         for line_number, line in enumerate(read_handler, 1):
             if line.startswith("##FASTA"):
@@ -260,8 +239,11 @@ def read_features(annotation_filename):
             if len(fields) != 9:
                 problems["columns"].append(line_number)
                 continue
-            if is_gene_model_line(fields[2]):
+            if is_gene_model_line(fields[2], fields[8], parent_ids):
                 n_gene_model += 1
+                continue
+            if fields[2].strip().lower() in LANDMARK_TYPES:
+                n_landmark += 1
                 continue
 
             attributes = parse_attributes(fields[8])
@@ -289,7 +271,7 @@ def read_features(annotation_filename):
                 problems[problem].append(line_number)
             else:
                 features.append(feature)
-    return features, problems, n_gene_model
+    return features, problems, n_gene_model, n_landmark
 
 
 ### Placing the features on the isoforms ###
@@ -304,12 +286,14 @@ def index_exons(isoforms):
     return exon_index
 
 
-def place_on_isoforms(chrom, blocks, strand, level, isoforms, exon_index):
+def place_on_isoforms(chrom, blocks, strand, level, isoforms, exon_index, whole_codons=False):
     """
     Places a feature of the genome on every isoform that contains it: same strand (a feature without
     strand goes to both), the whole feature in one piece inside the exons and, for a protein feature,
     inside the CDS.
 
+    :param whole_codons: the blocks are the codons of amino acids of a transcript of the custom annotation,
+                         so an isoform only gets the feature when it reads those bases in the same frame
     :return: list of (isoform, start, end) and, when the list is empty, the reason (a key of REASONS)
     """
     nearby = set()
@@ -330,9 +314,13 @@ def place_on_isoforms(chrom, blocks, strand, level, isoforms, exon_index):
             reasons.add("not_whole")
             continue
         if level == "P":
+            first_base = span[0]
             span = protein_span(isoform, span)
             if span is None:
                 reasons.add("outside_cds")
+                continue
+            if whole_codons and (first_base - isoform["cds"][0]) % 3:
+                reasons.add("other_frame")
                 continue
         placed.append((isoform_id, span[0], span[1]))
 
@@ -398,17 +386,19 @@ def place_features(features, isoforms, isoform_cds, models, chromosomes, chrom_m
         if chrom not in chromosomes and seqid in chromosomes:
             chrom = seqid
         placed, reason = [], None
+        # Column 1 can have the prefix of an Ensembl GFF3 (transcript:ENST00000456328), as the gene models do
+        model = models.get(seqid) or models.get(clean_gff3_id(seqid))
 
         if chrom in chromosomes:
             n_where["genome"] += 1
             placed, reason = place_on_isoforms(chrom, [(feature["start"], feature["end"])], fields[6],
                                                feature["level"], isoforms, exon_index)
-        elif seqid in models:
+        elif model is not None:
             n_where["annotation"] += 1
-            blocks, reason = blocks_of_model_feature(feature, models[seqid])
+            blocks, reason = blocks_of_model_feature(feature, model)
             if blocks:
-                placed, reason = place_on_isoforms(models[seqid]["chrom"], blocks, models[seqid]["strand"],
-                                                   feature["level"], isoforms, exon_index)
+                placed, reason = place_on_isoforms(model["chrom"], blocks, model["strand"], feature["level"],
+                                                   isoforms, exon_index, whole_codons=feature["level"] == "P")
         elif seqid in isoform_cds:
             n_where["isoform"] += 1
             reason = check_isoform_feature(feature, isoforms.get(seqid), isoform_cds[seqid])
@@ -493,7 +483,7 @@ def main():
             # Only the names of the genome: values() also has the RefSeq ones
             chromosomes.update(genome_name for name, genome_name in chrom_map.items())
 
-        features, problems, n_gene_model = read_features(args.custom_annotation)
+        features, problems, n_gene_model, n_landmark = read_features(args.custom_annotation)
         rows, left_out, n_where, unknown = place_features(features, isoforms, isoform_cds, models, chromosomes, chrom_map)
         if unknown:
             problems["seqid"] = [feature["line"] for feature in unknown]
@@ -506,7 +496,8 @@ def main():
 
         logging.info(f"{len(features)} features read from {args.custom_annotation}: {n_where['genome']} on the genome, "
                      f"{n_where['annotation']} on transcripts of the custom annotation and {n_where['isoform']} on "
-                     f"isoforms of the run. {n_gene_model} gene model lines are not features.")
+                     f"isoforms of the run. {n_gene_model} gene model lines are not features."
+                     + (f" {n_landmark} lines that describe a chromosome or a region were not read." if n_landmark else ""))
         logging.info(f"{len(features) - len(left_out)} features were written, as {len(rows['T'])} transcript lines "
                      f"and {len(rows['P'])} protein lines.")
         if left_out:
