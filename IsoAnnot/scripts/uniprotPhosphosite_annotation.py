@@ -362,7 +362,7 @@ def drop_phosphosite_duplicates(transcript_rows):
 
 # TODO check if this works for EnsemblPlants mytranscripts
 def read_protein_association(filename):
-    protein_assoc_dict = defaultdict(lambda : {"uniprot": [], "ensembl": [], "refseq": []})
+    protein_assoc_dict = defaultdict(lambda : {"uniprot": [], "ensembl": [], "refseq": [], "custom": []})
 
     with open(filename, "r") as infile:
         reader = csv.reader(infile, delimiter="\t")
@@ -377,6 +377,9 @@ def read_protein_association(filename):
                         protein_assoc_dict[row[0]]["refseq"].append(row[1])
                     else: 
                         protein_assoc_dict[row[0]]["refseq"].append(row[1].split(".")[0])
+                elif row[2] == "custom":
+                    # Proteins of the user's custom annotation: the motifs have their IDs whole
+                    protein_assoc_dict[row[0]]["custom"].append(row[1])
     return protein_assoc_dict
 
 
@@ -451,9 +454,13 @@ def main():
                     if args.db.upper() == "MYTRANSCRIPTS":
                         cds_set = set(cds_loc_position)
                         if transcript_id in protein_assoc and len(protein_assoc[transcript_id]["uniprot"]) > 0:
-                            # Motifs of the reference proteins with the same sequence as the ORF
+                            # Motifs of the reference proteins with the same sequence as the ORF, and of the ORF
+                            # itself: without Ensembl and RefSeq, the UniProt entry was placed on the genome
+                            # through the ORF or through a protein of the custom annotation
+                            same_sequence_proteins = set(protein_assoc[transcript_id]["ensembl"] + protein_assoc[transcript_id]["refseq"]
+                                                         + protein_assoc[transcript_id]["custom"] + [transcript_id])
                             motif_positions = set()
-                            for assoc_protein_id in protein_assoc[transcript_id]["ensembl"] + protein_assoc[transcript_id]["refseq"]:
+                            for assoc_protein_id in same_sequence_proteins:
                                 motif_positions.update(protein_index[transcript_chr].get(assoc_protein_id, []))
                         else:
                             # Novel ORF: motifs in the genomic bins of the transcript
@@ -479,7 +486,7 @@ def main():
                             # For those transcripts whose products match known uniprot proteins
                             if transcript_id in protein_assoc and len(protein_assoc[transcript_id]["uniprot"]) > 0:
                                 motif_protein_id = motif_record.name
-                                if motif_protein_id in protein_assoc[transcript_id]["ensembl"] or motif_protein_id in protein_assoc[transcript_id]["refseq"]:
+                                if motif_protein_id in same_sequence_proteins:
                                     if motif.location.start > cds_loc_position.end:
                                             break
 

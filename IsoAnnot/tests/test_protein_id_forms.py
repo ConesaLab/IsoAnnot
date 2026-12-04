@@ -107,3 +107,35 @@ def test_parse_protein_databases_id_forms(synthetic_dir, run_script, tmp_path):
     parsed = json.loads(output.read_text())
     assert parsed["MCCCK"] == {"ensembl": ["AT1G01010.1"]}
     assert parsed["MGGGK"] == {"ensembl": ["AT1G01010.2"]}
+
+
+def test_parse_protein_databases_with_the_custom_annotation_and_no_database(synthetic_dir, run_script, tmp_path):
+    """
+    A run with no database: the rule gives no Ensembl or RefSeq file (the options come empty), and the
+    proteins of the custom annotation are listed as "custom", with their IDs whole.
+    """
+    custom = tmp_path / "custom_proteins.faa"
+    custom.write_text(">MYGENE1.t1\nMAAAK\n>MYGENE2.t1\nMCCCK\n")
+    output = tmp_path / "parsed_databases.json"
+    result = run_script("parse_protein_databases.py", "--uniprot_fasta", "--ensembl_fasta", "--refseq_fasta",
+                        "--ensembl_gtf", "--refseq_gtf", "--custom_fasta", custom, "--output", output)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(output.read_text()) == {"MAAAK": {"custom": ["MYGENE1.t1"]}, "MCCCK": {"custom": ["MYGENE2.t1"]}}
+
+    result = run_script("parse_protein_databases.py", "--uniprot_fasta", synthetic_dir / "uniprot.fasta", "--ensembl_fasta",
+                        "--refseq_fasta", "--ensembl_gtf", "--refseq_gtf", "--custom_fasta", custom, "--output", output)
+    assert result.returncode == 0, result.stderr
+    parsed = json.loads(output.read_text())
+    assert parsed["MAAAK"] == {"custom": ["MYGENE1.t1"]}
+    assert {database for dbs in parsed.values() for database in dbs} == {"swissprot", "trembl", "custom"}
+
+
+def test_parse_protein_databases_without_custom_proteins_is_unchanged(synthetic_dir, run_script, tmp_path):
+    """Without --custom_fasta the file is the one of the synthetic dataset, with no "custom" entry."""
+    output = tmp_path / "parsed_databases.json"
+    result = run_script("parse_protein_databases.py", "--uniprot_fasta", synthetic_dir / "uniprot.fasta",
+                        synthetic_dir / "uniprot_additional.fasta", "--ensembl_fasta", synthetic_dir / "ensembl_pep.fa",
+                        "--ensembl_gtf", synthetic_dir / "ensembl.gtf", "--refseq_fasta", synthetic_dir / "refseq_protein.faa",
+                        "--refseq_gtf", synthetic_dir / "refseq.gtf", "--output", output)
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == (synthetic_dir / "parsed_databases.json").read_text()
