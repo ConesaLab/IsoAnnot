@@ -612,3 +612,48 @@ def test_dry_run_custom_annotation(dry_run, tmp_path, database):
     assert blocks["input_transcripts"][-1] == f"{layers}/layer_custom_transcript.gtf"
     assert blocks["input_protein"][-1] == f"{layers}/layer_custom_protein.gtf"
     assert sum(merge.split(" &>")[0].count(name) for name in ("layer_custom_transcript", "layer_custom_protein")) == 2
+
+
+PLANS_DIR = os.path.join(os.path.dirname(__file__), "fixtures", "dry_run_plans")
+
+
+def normalised_plan(output, run_dir):
+    """
+    The jobs of a dry run and the command of each rule, without what changes from one run to the next: the
+    run folder, the install folder and the chunk numbers. Rules with run: print no command.
+    """
+    output = output.split("\nJob stats:\n")[1]
+    plan = [f"{rule}\t{count}" for rule, count in sorted(job_counts("Job stats:\n" + output).items())]
+    commands = set()
+    for rule, job in planned_jobs(output):
+        # The command comes after the blank line that ends the description of the job
+        words = job.split("\n\n", 1)[1].split() if "\n\n" in job else []
+        command = re.sub(r"\[\w{3} \w{3} +\d+ [\d:]+ \d{4}\]$", "", " ".join(words)).strip()
+        command = command.replace(str(run_dir), "<run>").replace(ISOANNOT_DIR, "<install>")
+        # One word for the 50 chunks of a list
+        words = re.sub(r"chunk_\d+", "chunk_N", command).split()
+        command = " ".join(word for n, word in enumerate(words) if n == 0 or word != words[n - 1])
+        if command:
+            commands.add(f"{rule}: {command}")
+    return "\n".join(plan + sorted(commands)) + "\n"
+
+
+@pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
+def test_dry_run_plans_of_the_three_modes_are_unchanged(dry_run, tmp_path, synthetic_dir, database):
+    """
+    The three commands of v0.9.3 plan the same jobs with the same commands as before the custom annotation
+    and the runs without a database were added (integration/v1.0, dfbcd269). The plans are kept in
+    fixtures/dry_run_plans. After a change that is meant to alter them, write them again with
+    ISOANNOT_UPDATE_PLANS=1 and check the difference with git diff.
+    """
+    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    result = dry_run(database, *config)
+    assert result.returncode == 0, result.stdout + result.stderr
+    plan = normalised_plan(result.stdout, tmp_path)
+    plan_file = os.path.join(PLANS_DIR, f"{database}.txt")
+    if os.environ.get("ISOANNOT_UPDATE_PLANS"):
+        os.makedirs(PLANS_DIR, exist_ok=True)
+        with open(plan_file, "w") as handle:
+            handle.write(plan)
+    with open(plan_file) as handle:
+        assert plan == handle.read()
