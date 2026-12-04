@@ -1,6 +1,17 @@
+import glob
 import os
+import re
+import sys
+from urllib.parse import urlparse
 
-configfile: "config/generic/config.yaml"
+# Snakemake works in the run folder (--directory), so the scripts, the bundled software and data are
+# found through the install folder: two levels above this file
+install_dir = os.path.dirname(os.path.dirname(str(workflow.current_basedir)))
+
+configfile: os.path.join(install_dir, "config", "generic", "config.yaml")
+
+sys.path.insert(0, os.path.join(install_dir, "scripts"))
+from run_record import write_run_record
 
 def is_fasta_input():
     db = config.get("db", "ensembl")
@@ -19,6 +30,7 @@ species_name = config["species_name"]
 path_output = config["path_output"]
 nls_model = config.get("nls_model", None)
 nls_chunks = int(config.get("nls_chunks", 50))
+utrscan_chunks = int(config.get("utrscan_chunks", 50))
 nls_java_memory = config.get("nls_java_memory", "2g")
 repeatmasker_dfam = str(config.get("repeatmasker_dfam", "curated")).lower()
 
@@ -69,9 +81,105 @@ def _remove_extension(config_value, all=False):
 
     return output_name
 
+# The downloads, the tools and the NucImport cache are the same for every run, so they are kept in the shared
+# folder (shared_dir, which isoannot.sh sets from --shareddir). What a script of IsoAnnot computes stays in the
+# run folder. Without shared_dir (a direct snakemake call) everything stays in the run folder
+path_shared = config.get("shared_dir") or None
+run_config_dir = os.path.join(path_output, "data", prefix, "config")
+run_global_dir = os.path.join(path_output, "data", "global")
+
+species_references = os.path.join("references", prefix)
+# For each kind of download: its folder in the run folder, and its place in the shared folder
+DOWNLOAD_FOLDERS = {
+    "ensembl": (os.path.join(run_config_dir, "ensembl"), species_references),
+    "refseq": (os.path.join(run_config_dir, "refseq"), species_references),
+    "uniprot": (os.path.join(run_config_dir, "uniprot"), species_references),
+    "mirwalk": (os.path.join(run_config_dir, "mirna"), species_references),
+    "pfam": (os.path.join(run_global_dir, "pfam"), "references"),
+    "reactome": (run_global_dir, "references"),
+    "dfam": (os.path.join(run_global_dir, "dfam"), "tools"),
+    "repeatmasker": (os.path.join(run_global_dir, "repeatmasker"), "tools"),
+}
+
+def release_of(url):
+    """The release in an address, if it has one: release-115 (Ensembl), GCF_000001405.40 (RefSeq), Dfam_4.0, v4.2.6."""
+    for pattern in [r"release[-_]([\w.]+?)(?:/|$)", r"(GC[FA]_\d+\.\d+)", r"Dfam_(\d[\d.]*)", r"/v?(\d+\.\d+\.\d+)(?:\.tar\.gz|/|$)"]:
+        match = re.search(pattern, str(url))
+        if match:
+            return match.group(1).rstrip(".")
+    return None
+
+def in_shared_folder(url):
+    """A download goes to the shared folder when there is one. Anything that is not an address stays in the run folder."""
+    return bool(path_shared and urlparse(str(url)).netloc)
+
+def download_dir(url, source):
+    """
+    Folder of a download. In the shared folder it is named after its source and its release (ensembl-115), so two
+    Ensembl releases, whose files have the same names, stay apart. UniProt, Reactome, Pfam and miRWalk have no
+    release in their address: their folder has no release, and check_download_sources keeps two addresses apart.
+    """
+    run_dir, shared_group = DOWNLOAD_FOLDERS[source]
+    if not in_shared_folder(url):
+        return run_dir
+    release = release_of(url) if source != "mirwalk" else None
+    return os.path.join(path_shared, shared_group, f"{source}-{release}" if release else source)
+
+def download_file(config_key, source, decompressed=False):
+    url = config[config_key]
+    return os.path.join(download_dir(url, source), _remove_extension(url) if decompressed else os.path.basename(url))
+
+def mirwalk_dir():
+    return download_dir(next(iter(config.get("mirwalk_urls", {}).values()), ""), "mirwalk")
+
+def mirwalk_reference(config_key, run_name, decompressed=False):
+    """The NCBI RNA FASTA and GTF that place the miRWalk sites. In the run folder they keep their fixed names."""
+    url = config.get(config_key, "")
+    if not in_shared_folder(url):
+        return os.path.join(DOWNLOAD_FOLDERS["mirwalk"][0], run_name[:-3] if decompressed else run_name)
+    return os.path.join(download_dir(url, "mirwalk"), _remove_extension(url) if decompressed else os.path.basename(url))
+
+dfam_dir = download_dir(f"{config.get('dfam_url', '')}/", "dfam")
+repeatmasker_dir = download_dir(config.get("repeatmasker_url", ""), "repeatmasker")
+nucimport_cache_dir = os.path.join(path_shared or run_global_dir, "nucimport_cache")
+# The BioMart table is named after the BioMart it comes from: e115.ensembl.org is the archive of release 115
+biomart_host = config.get("biomart_host") or "www.ensembl.org"
+biomart_source = f"BioMart {biomart_host}, dataset {config.get('biomart_dataset')}"
+biomart_release = re.match(r"(e\d+)\.", biomart_host)
+biomart_dir = (os.path.join(path_shared, species_references, f"biomart-{biomart_release.group(1)}" if biomart_release else "biomart")
+               if path_shared else os.path.join(run_config_dir, "biomart"))
+
+def record_source(source, out_file):
+    """
+    Each folder of the shared folder has a table, downloaded_from.tsv, with the address and the day of download of
+    its files. It tells the user what is in the folder, and check_download_sources reads it.
+    """
+    if not path_shared:
+        return "true"
+    table = f'"$(dirname {out_file})/downloaded_from.tsv"'
+    return f"""printf '%s\\t%s\\t%s\\n' "$(basename {out_file})" '{source}' "$(date +%F)" >> {table}"""
+
+# Servers refuse a connection or answer that they are busy now and then (on 4 Dec 2026 ftp.ebi.ac.uk refused about
+# half of them), so a download is tried again before the run stops: up to 20 tries, 1, 2, ... 19 s apart for wget
+# and 10 s apart for curl, about 3 min in all. A missing file (404) is not tried again.
+WGET = "wget -nv --tries=20 --waitretry=60 --retry-connrefused --retry-on-http-error=429,500,502,503,504"
+CURL = "curl -sS --fail --retry 20 --retry-delay 10 --retry-connrefused"
+
+def download_command(url, out_file, log_file):
+    """
+    A download is written in a temporary folder next to its place and moved when it is complete. A file with its
+    final name is then always whole, also when two runs download it at the same time. wget -P keeps the date
+    the file has on the server.
+    """
+    return f"""TMP=$(mktemp -d {out_file}.XXXXXX); trap 'rm -rf "$TMP"' EXIT; {WGET} -P "$TMP" {url} &> {log_file}; mv "$TMP"/* {out_file}; {record_source(url, out_file)}"""
+
+DOWNLOAD = download_command("{params.URL}", "{output}", "{log}")
+# The same care for a decompressed copy
+DECOMPRESS = "gunzip -c {input} > {output}.$(hostname).$$.tmp 2> {log}; mv {output}.$(hostname).$$.tmp {output}"
+
 def _uniprot_files(config_key):
     # Chosen by config list, not by the .dat.gz/.fasta.gz ending, so plain (not gzipped) URLs are kept too
-    return [os.path.join(path_output, "data", prefix, "config", "uniprot", os.path.basename(url)) for url in config[config_key]]
+    return [os.path.join(download_dir(url, "uniprot"), os.path.basename(url)) for url in config[config_key]]
 
 def select_dfam_files(wildcards):
     # The root file holds the taxonomy and is always needed. The uncurated files (partitions 0 and 1 in Dfam 4.0)
@@ -80,7 +188,7 @@ def select_dfam_files(wildcards):
                   "all": ["0", "curated.consensus.0", "uncurated.consensus.0", "uncurated.consensus.1"]}
     if repeatmasker_dfam not in dfam_parts:
         raise ValueError(f"repeatmasker_dfam must be curated or all, not '{config['repeatmasker_dfam']}'.")
-    return [os.path.join(path_output, "data", "global", "dfam", f"{config['dfam_prefix']}.{part}.h5") for part in dfam_parts[repeatmasker_dfam]]
+    return [os.path.join(dfam_dir, f"{config['dfam_prefix']}.{part}.h5") for part in dfam_parts[repeatmasker_dfam]]
 
 def get_sqanti_extra_params(wildcards):
     if config.get("fasta_cdna"):
@@ -121,76 +229,72 @@ rule all:
 #         """
 
 rule get_refseq_acc: 
+    resources:
+        n_downloads=1
     output: 
-        os.path.join(path_output, "data",prefix,"config","refseq", os.path.basename(config["refseq_chr_accessions"])) 
+        download_file("refseq_chr_accessions", "refseq") 
     params: 
         URL=config["refseq_chr_accessions"] 
     log: 
         os.path.join(path_output, "logs", prefix, "get_refseq_acc.log")
     shell: 
-        """ 
-        wget -nv -P {path_output}/data/{prefix}/config/refseq/ {params.URL} &> {log}
-        """
+        DOWNLOAD
 
 rule get_refseq_proteins:
+    resources:
+        n_downloads=1
     output:
-        os.path.join(path_output, "data",prefix,"config","refseq", os.path.basename(config["refseq_proteins"]))
+        download_file("refseq_proteins", "refseq")
     params:
         URL=config["refseq_proteins"]
     log:
         os.path.join(path_output, "logs", prefix, "get_refseq_proteins.log")
     shell:
-        """
-        wget -nv -P {path_output}/data/{prefix}/config/refseq/ {params.URL} &> {log}
-        """
+        DOWNLOAD
 
 rule prepare_refseq_proteins:
     input:
         rules.get_refseq_proteins.output
     output:
-        os.path.join(path_output, "data", prefix, "config", "refseq", f"{_remove_extension(config['refseq_proteins'])}")
+        download_file("refseq_proteins", "refseq", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_refseq_proteins.log")
     shell:
-        """
-        gunzip -k {input} &> {log}
-        """
+        DECOMPRESS
 
 rule get_refseq_cdna:
+    resources:
+        n_downloads=1
     output:
-        os.path.join(path_output, "data",prefix,"config","refseq", os.path.basename(config["refseq_cdna"]))
+        download_file("refseq_cdna", "refseq")
     params:
         URL=config["refseq_cdna"]
     log:
         os.path.join(path_output, "logs", prefix, "get_refseq_cdna.log")
     shell:
-        """
-        wget -nv -P {path_output}/data/{prefix}/config/refseq/ {params.URL} &> {log}
-        """
+        DOWNLOAD
 
 rule prepare_refseq_cdna:
     input:
         rules.get_refseq_cdna.output
     output:
-        fa=os.path.join(path_output, "data", prefix, "config", "refseq", f"{_remove_extension(config['refseq_cdna'])}")
+        fa=download_file("refseq_cdna", "refseq", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_refseq_cdna.log")
     shell:
-        """
-        gunzip -k {input} &> {log}
-        """
+        DECOMPRESS
 
 rule get_refseq_gtf:
+    resources:
+        n_downloads=1
     output:
-        os.path.join(path_output, "data", prefix, "config", "refseq", os.path.basename(config["refseq_gtf"]))
+        download_file("refseq_gtf", "refseq")
     params:
         URL=config["refseq_gtf"]
     log:
         os.path.join(path_output, "logs", prefix, "get_refseq_gtf.log")
     shell:
-        """
-        wget -nv -P {path_output}/data/{prefix}/config/refseq/ {params.URL} &> {log}
-        """
+        DOWNLOAD
 
 
 rule prepare_refseq_gtf:
@@ -211,34 +315,41 @@ rule prepare_refseq_gtf:
 
 
 rule get_ensembl_proteins:
+    resources:
+        n_downloads=1
     output:
-        gz=os.path.join(path_output, "data", prefix, "config", "ensembl", os.path.basename(config["ensembl_proteins"])),
+        gz=download_file("ensembl_proteins", "ensembl"),
         # A plain (not gzipped) URL would give fa the same name as the download, so it gets a fixed name
-        fa=os.path.join(path_output, "data", prefix, "config", "ensembl", _remove_extension(config["ensembl_proteins"]) if config["ensembl_proteins"].endswith("gz") else "ensembl_proteins.fa")
+        fa=os.path.join(download_dir(config["ensembl_proteins"], "ensembl"), _remove_extension(config["ensembl_proteins"]) if config["ensembl_proteins"].endswith("gz") else "ensembl_proteins.fa")
     params:
-        URL=config["ensembl_proteins"]
+        wget=WGET,
+        URL=config["ensembl_proteins"],
+        record=record_source(config["ensembl_proteins"], download_file("ensembl_proteins", "ensembl"))
     log:
         os.path.join(path_output, "logs", prefix, "get_ensembl_proteins.log")
     shell:
         """
-        (wget -nv -P {path_output}/data/{prefix}/config/ensembl/ {params.URL}
-        gunzip -cf {output.gz} > {output.fa}.tmp
-        sed s/\\*//g {output.fa}.tmp > {output.fa}
-        rm {output.fa}.tmp) 2> {log}
+        # Both files are made in a temporary folder and moved when they are complete, as in DOWNLOAD
+        TMP=$(mktemp -d {output.gz}.XXXXXX); trap 'rm -rf "$TMP" "$TMP.fa"' EXIT
+        ({params.wget} -P "$TMP" {params.URL}
+        gunzip -cf "$TMP"/* | sed s/\\*//g > "$TMP.fa"
+        mv "$TMP.fa" {output.fa}
+        mv "$TMP"/* {output.gz}) 2> {log}
+        {params.record}
         """
      
 
 rule get_ensembl_cdna:
+    resources:
+        n_downloads=1
     output:
-        os.path.join(path_output, "data", prefix, "config", "ensembl", os.path.basename(config["ensembl_cdna"]))
+        download_file("ensembl_cdna", "ensembl")
     params:
         URL=config["ensembl_cdna"]
     log:
         os.path.join(path_output, "logs", prefix, "get_ensembl_cdna.log")
     shell:
-        """
-        wget -nv -P {path_output}/data/{prefix}/config/ensembl/ {params.URL}
-	"""
+        DOWNLOAD
 
 
 rule prepare_ensembl_cdna:
@@ -247,38 +358,34 @@ rule prepare_ensembl_cdna:
     input:
         rules.get_ensembl_cdna.output
     output:
-        fa=os.path.join(path_output, "data", prefix, "config", "ensembl", _remove_extension(config["ensembl_cdna"]))
+        fa=download_file("ensembl_cdna", "ensembl", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_ensembl_cdna.log")
     shell:
-        """
-        gunzip -k {input} &> {log}
-        """
+        DECOMPRESS
 
 
 rule get_ensembl_reference:
+    resources:
+        n_downloads=1
     output:
-        os.path.join(path_output, "data", prefix, "config", "ensembl", os.path.basename(config["ensembl_reference"]))
+        download_file("ensembl_reference", "ensembl")
     params:
         URL=config["ensembl_reference"]
     log:
         os.path.join(path_output, "logs", prefix, "get_ensembl_reference.log")
     shell:
-        """
-        wget -nv -P {path_output}/data/{prefix}/config/ensembl/ {params.URL}
-        """
+        DOWNLOAD
 
 rule prepare_ensembl_reference:
     input:
         rules.get_ensembl_reference.output
     output:
-        os.path.join(path_output, "data", prefix, "config", "ensembl", _remove_extension(config["ensembl_reference"]))
+        download_file("ensembl_reference", "ensembl", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_ensembl_reference.log")
     shell:
-        """
-        gunzip -k {input} &> {log}
-        """
+        DECOMPRESS
 
 # RefSeq transcript sequences spliced from the genome and the RefSeq GTF. NCBI's rna.fna can differ from the
 # genome (poly(A) tails, insertions), which shifted the UtrScan and RepeatMasker positions against the GFF3 exons
@@ -295,20 +402,20 @@ rule prepare_refseq_transcripts:
         os.path.join(path_output, "logs", prefix, "prepare_refseq_transcripts.log")
     shell:
         """
-        scripts/transcripts_from_genome.py --gtf {input.gtf} --genome {input.reference} --chr_ref {input.chr_ref} --output {output.fa} &> {log}
+        {install_dir}/scripts/transcripts_from_genome.py --gtf {input.gtf} --genome {input.reference} --chr_ref {input.chr_ref} --output {output.fa} &> {log}
         """
 
 rule get_ensembl_gtf:
+    resources:
+        n_downloads=1
     output:
-        os.path.join(path_output, "data", prefix, "config", "ensembl", os.path.basename(config["ensembl_gtf"]))
+        download_file("ensembl_gtf", "ensembl")
     params:
         URL=config["ensembl_gtf"]
     log:
         os.path.join(path_output, "logs", prefix, "get_ensembl_gtf.log")
     shell:
-        """
-        wget -nv -P {path_output}/data/{prefix}/config/ensembl/ {params.URL}
-        """
+        DOWNLOAD
 
 
 rule prepare_ensembl_gtf:
@@ -317,13 +424,11 @@ rule prepare_ensembl_gtf:
     input:
         rules.get_ensembl_gtf.output
     output:
-        os.path.join(path_output, "data", prefix, "config", "ensembl", _remove_extension(config["ensembl_gtf"]))
+        download_file("ensembl_gtf", "ensembl", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_ensembl_gtf.log")
     shell:
-        """
-        gunzip -k {input} &> {log}
-        """
+        DECOMPRESS
 
 rule check_chromosome_consistency:
     input:
@@ -336,36 +441,36 @@ rule check_chromosome_consistency:
         os.path.join(path_output, "logs", prefix, "check_chromosomes.log")
     shell:
         """
-        python3 scripts/check_chromosomes.py \
+        python3 {install_dir}/scripts/check_chromosomes.py \
             --user_input {input.user_input} \
             --ref_gtf {input.ref_gtf} \
             --ref_fasta {input.ref_fasta} 2> {log}
         """
 
 rule get_pfam_clan:
+    resources:
+        n_downloads=1
     output:
-        os.path.join(path_output, "data", "global", "pfam", os.path.basename(config["pfam_clan_url"]))
+        download_file("pfam_clan_url", "pfam")
     params:
         URL=config["pfam_clan_url"]
     log:
         os.path.join(path_output, "logs", prefix, "get_pfam_clan.log")
     shell:
-        """
-        wget -nv -P {path_output}/data/global/pfam/ {params.URL} &> {log}
-        """
+        DOWNLOAD
 
 # Pfam's clan file, for the clan descriptions of the InterProScan layer
 rule get_pfam_clan_desc:
+    resources:
+        n_downloads=1
     output:
-        os.path.join(path_output, "data", "global", "pfam", os.path.basename(config["pfam_clan_desc_url"]))
+        download_file("pfam_clan_desc_url", "pfam")
     params:
         URL=config["pfam_clan_desc_url"]
     log:
         os.path.join(path_output, "logs", prefix, "get_pfam_clan_desc.log")
     shell:
-        """
-        wget -nv -P {path_output}/data/global/pfam/ {params.URL} &> {log}
-        """
+        DOWNLOAD
 
 rule prepare_pfam_clan: 
     conda:
@@ -373,61 +478,72 @@ rule prepare_pfam_clan:
     input:
         rules.get_pfam_clan.output
     output:
-        os.path.join(path_output, "data", "global", "pfam", _remove_extension(config["pfam_clan_url"]))
+        download_file("pfam_clan_url", "pfam", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_pfam_clan.log")
     shell:
-        """
-        gunzip -k {input} &> {log}
-        """
+        DECOMPRESS
 
 # One Dfam file per job, checked against the md5 that Dfam publishes next to it
 rule get_dfam:
     resources:
         n_downloads=1
     output:
-        os.path.join(path_output, "data", "global", "dfam", "{dfam_file}.h5")
+        os.path.join(dfam_dir, "{dfam_file}.h5")
     params:
+        wget=WGET,
         URL=config["dfam_url"],
-        outdir=os.path.join(path_output, "data", "global", "dfam")
+        record=lambda wildcards, output: record_source(f"{config['dfam_url']}/{wildcards.dfam_file}.h5.gz", output[0])
     log:
         os.path.join(path_output, "logs", prefix, "get_dfam", "{dfam_file}.log")
     shell:
         """
-        cd {params.outdir}
-        wget -nv -O {wildcards.dfam_file}.h5.gz {params.URL}/{wildcards.dfam_file}.h5.gz &> {log}
-        wget -nv -O {wildcards.dfam_file}.h5.gz.md5 {params.URL}/{wildcards.dfam_file}.h5.gz.md5 &>> {log}
+        # Downloaded and checked in a temporary folder, and moved when it is complete
+        TMP=$(mktemp -d {output}.XXXXXX); trap 'rm -rf "$TMP"' EXIT
+        cd "$TMP"
+        {params.wget} -O {wildcards.dfam_file}.h5.gz {params.URL}/{wildcards.dfam_file}.h5.gz &> {log}
+        {params.wget} -O {wildcards.dfam_file}.h5.gz.md5 {params.URL}/{wildcards.dfam_file}.h5.gz.md5 &>> {log}
         md5sum -c {wildcards.dfam_file}.h5.gz.md5 &>> {log}
         gunzip -f {wildcards.dfam_file}.h5.gz &>> {log}
-        rm {wildcards.dfam_file}.h5.gz.md5
+        mv {wildcards.dfam_file}.h5 {output}
+        {params.record}
         """
 
 # RepeatMasker comes from its GitHub release, because bioconda only has 4.2.4 and 4.2.6 adds -famdb_data_dir and
-# -cache_dir. configure writes the paths of the repeats env into the install, so each output folder builds its own
+# -cache_dir. configure writes the paths of the repeats env into the install, and not the folder of the install,
+# so it is built in a folder of its own and moved to its place when it is complete: a run never sees half an install
 rule install_repeatmasker:
     conda:
         "../../envs/repeats.yaml"
     resources:
         n_downloads=1
     output:
-        os.path.join(path_output, "data", "global", "repeatmasker", "RepeatMasker")
+        os.path.join(repeatmasker_dir, "RepeatMasker")
     params:
+        wget=WGET,
         URL=config["repeatmasker_url"],
         sha256=config["repeatmasker_sha256"],
-        outdir=os.path.join(path_output, "data", "global", "repeatmasker")
+        outdir=repeatmasker_dir
     log:
         os.path.join(path_output, "logs", prefix, "install_repeatmasker.log")
     shell:
         """
-        rm -rf {params.outdir}
-        mkdir -p {params.outdir}
-        cd {params.outdir}
-        wget -nv -O repeatmasker.tar.gz {params.URL} &> {log}
+        BUILD={params.outdir}.$(hostname).$$.tmp
+        trap 'rm -rf "$BUILD" "$BUILD.old"' EXIT
+        mkdir -p "$BUILD"
+        cd "$BUILD"
+        {params.wget} -O repeatmasker.tar.gz {params.URL} &> {log}
         echo "{params.sha256}  repeatmasker.tar.gz" | sha256sum -c &>> {log}
         tar xzf repeatmasker.tar.gz --strip-components=1 &>> {log}
         rm repeatmasker.tar.gz
         perl ./configure -perlbin "$CONDA_PREFIX/bin/perl" -trf_prgm "$CONDA_PREFIX/bin/trf" -rmblast_dir "$CONDA_PREFIX/bin" \
             -hmmer_dir "$CONDA_PREFIX/bin" -default_search_engine rmblast -famdb_dir "$(ls -d $CONDA_PREFIX/share/famdb-*)" < /dev/null &>> {log}
+        cd ..
+        # mv -T only takes the place of an empty folder. A folder with files in it is an older install: it is set aside
+        if ! mv -T "$BUILD" {params.outdir} 2> /dev/null; then
+            mv {params.outdir} "$BUILD.old"
+            mv -T "$BUILD" {params.outdir}
+        fi
         """
 
 
@@ -435,12 +551,12 @@ rule get_uniprot_data:
     resources:
         n_downloads=1
     output:
-        [os.path.join(path_output, "data",prefix,"config","uniprot",os.path.basename(uniprot_url)) for uniprot_url in config["uniprot_dat"] + config["uniprot_fasta"]]
+        _uniprot_files("uniprot_dat") + _uniprot_files("uniprot_fasta")
     log:
         [os.path.join(path_output, "logs", prefix, "get_uniprot_data", f"{_remove_extension(uniprot_url)}.log") for uniprot_url in config["uniprot_dat"] + config["uniprot_fasta"]]
     run:
         for uniprot_url, out_file, log_file in zip(config["uniprot_dat"] + config["uniprot_fasta"], output, log):
-            shell(f"wget -nv -P {path_output}/data/{prefix}/config/uniprot/ {uniprot_url} &> {log_file}")
+            shell(download_command(uniprot_url, out_file, log_file))
 
 
 rule prepare_uniprot_data:
@@ -454,29 +570,37 @@ rule prepare_uniprot_data:
         os.path.join(path_output, "logs", prefix, "prepare_uniprot_data.log")
     shell:
         """
-        scripts/uniprot_parse.py --uniprot_files {input} --output {output} &> {log}
+        {install_dir}/scripts/uniprot_parse.py --uniprot_files {input} --output {output} &> {log}
         """
 
 
 rule get_reactome:
+    resources:
+        n_downloads=1
     conda:
         "../../envs/isoannotpy.yaml" 
     output:
         # str(): YAML reads "reactome: no" as False, which turns the layer off.
         # .get(): a config without the key also has the layer off, instead of a KeyError
-        os.path.join(path_output, "data", "global", os.path.basename(str(config.get("reactome", ""))))
+        os.path.join(download_dir(config.get("reactome", ""), "reactome"), os.path.basename(str(config.get("reactome", ""))))
     params:
-        URL=config.get("reactome", "")
+        curl=CURL,
+        URL=config.get("reactome", ""),
+        record=lambda wildcards, output: record_source(config.get("reactome", ""), output[0])
     log:
         os.path.join(path_output, "logs", prefix, "get_reactome.log")
     shell:
         """
-        curl -L -k -o {output} {params.URL} &> {log}
+        {params.curl} -L -k -o {output}.$(hostname).$$.tmp {params.URL} &> {log}
+        mv {output}.$(hostname).$$.tmp {output}
+        {params.record}
         """
 
 rule get_mirwalk:
+    resources:
+        n_downloads=1
     output:
-        os.path.join(path_output, "data", prefix, "config", "mirna", "{region}.zip")
+        os.path.join(mirwalk_dir(), "{region}.zip")
     log:
         os.path.join(path_output, "logs", prefix, "get_mirwalk_{region}.log")
     run:
@@ -489,7 +613,7 @@ rule get_mirwalk:
             )
             raise ValueError(error_msg)
 
-        shell("wget -O {output} {target_url} &> {log}")
+        shell(download_command(target_url, output[0], log[0]))
 
 
 def mirwalk_regions():
@@ -500,38 +624,42 @@ def mirwalk_regions():
 rule prepare_mirwalk:
     input:
         files = expand(
-            os.path.join(path_output, "data", prefix, "config", "mirna", "{region}.zip"),
+            os.path.join(mirwalk_dir(), "{region}.zip"),
             region=mirwalk_regions()
         )
     output:
-        merged = os.path.join(path_output, "data", prefix, "config", "mirna", "mirwalk_merged.txt")
+        # In the shared folder the name says which regions are in the table, because runs can ask for different ones
+        merged = os.path.join(mirwalk_dir(), f"mirwalk_merged_{'_'.join(mirwalk_regions())}.txt" if path_shared else "mirwalk_merged.txt")
     log:
         os.path.join(path_output, "logs", prefix, "prepare_mirwalk.log")
     shell:
         """
-        > {output.merged}
+        # Written under another name and moved when it is complete, as the downloads
+        MERGED={output.merged}.$(hostname).$$.tmp
+        > $MERGED
         if [ -z "{input.files}" ]; then
             echo "WARNING: No regions defined. Output empty." > {log}
         else
             for file in {input.files}; do
                 echo "Processing $file..." >> {log}
-                unzip -p "$file" >> {output.merged} 2>> {log}
+                unzip -p "$file" >> $MERGED 2>> {log}
             done
         fi
+        mv $MERGED {output.merged}
         """
 	
 
 rule get_rna_fasta_mirwalk:
+    resources:
+        n_downloads=1
     output:
-        os.path.join(path_output, "data", prefix, "config", "mirna", "mirwalk_rna_reference.fna.gz")
+        mirwalk_reference("rna_fasta_mirwalk", "mirwalk_rna_reference.fna.gz")
     params:
         URL = config.get("rna_fasta_mirwalk", "")
     log:
         os.path.join(path_output, "logs", prefix, "get_rna_fasta_mirwalk.log")
     shell:
-        """
-        wget -nv -O {output} {params.URL} &> {log}
-        """
+        DOWNLOAD
 
 rule prepare_rna_fasta_mirwalk:
     conda:
@@ -539,25 +667,23 @@ rule prepare_rna_fasta_mirwalk:
     input:
         rules.get_rna_fasta_mirwalk.output
     output:
-         os.path.join(path_output, "data", prefix, "config", "mirna", "mirwalk_rna_reference.fna")
+         mirwalk_reference("rna_fasta_mirwalk", "mirwalk_rna_reference.fna.gz", decompressed=True)
     log:
          os.path.join(path_output, "logs", prefix, "prepare_rna_fasta_mirwalk.log")
     shell:
-        """
-        gunzip -k {input} &> {log}
-        """
+        DECOMPRESS
 
 rule get_gtf_mirwalk:
+    resources:
+        n_downloads=1
     output:
-        os.path.join(path_output, "data", prefix, "config", "mirna", "mirwalk_genomic_reference.gtf.gz")
+        mirwalk_reference("gtf_mirwalk", "mirwalk_genomic_reference.gtf.gz")
     params:
         URL = config.get("gtf_mirwalk", "")
     log:
         os.path.join(path_output, "logs", prefix, "get_gtf_mirwalk.log")
     shell:
-        """
-        wget -nv -O {output} {params.URL} &> {log}
-        """
+        DOWNLOAD
 
 rule prepare_gtf_mirwalk:
     conda:
@@ -565,13 +691,11 @@ rule prepare_gtf_mirwalk:
     input:
         rules.get_gtf_mirwalk.output
     output:
-        os.path.join(path_output, "data", prefix, "config", "mirna", "mirwalk_genomic_reference.gtf")
+        mirwalk_reference("gtf_mirwalk", "mirwalk_genomic_reference.gtf.gz", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_gtf_mirwalk.log")
     shell:
-        """
-        gunzip -k {input} &> {log}
-        """
+        DECOMPRESS
 
 # RUN
 
@@ -590,7 +714,7 @@ rule run_refsqanti:
         os.path.join(path_output, "logs", prefix, "{db}", "run_refsqanti.log")
     shell:
         """
-        scripts/referenceSQANTI.py --gtf_file {input.gtf} --reference_file {input.reference} --chr_ref {input.chr_ref} --database {wildcards.db} --output_classification {output.classification} --output_junctions {output.junctions} --output_nmd {output.NMD} &> {log}
+        {install_dir}/scripts/referenceSQANTI.py --gtf_file {input.gtf} --reference_file {input.reference} --chr_ref {input.chr_ref} --database {wildcards.db} --output_classification {output.classification} --output_junctions {output.junctions} --output_nmd {output.NMD} &> {log}
         """
 
 rule run_gmap_index:
@@ -651,19 +775,56 @@ rule clean_sqanti_proteins:
         sed s/\\*//g {input} > {output} 2> {log}
         """
 
-rule run_utrscan:
+rule split_transcripts_utrscan:
+    conda:
+        "../../envs/isoannotpy.yaml"
     input:
         select_fasta_cdna
+    output:
+        expand(os.path.join(path_output, "data", prefix, "output", "{{db}}", "utrscan", "chunk_{n}.fa"), n=range(utrscan_chunks))
+    log:
+        os.path.join(path_output, "logs", prefix, "{db}", "split_transcripts_utrscan.log")
+    shell:
+        """
+        {install_dir}/scripts/split_fasta.py --fasta {input} --chunks {output} &> {log}
+        """
+
+rule run_utrscan_chunk:
+    input:
+        os.path.join(path_output, "data", prefix, "output", "{db}", "utrscan", "chunk_{n}.fa")
+    output:
+        os.path.join(path_output, "data", prefix, "output", "{db}", "utrscan", "utrscan_chunk_{n}.txt")
+    log:
+        os.path.join(path_output, "logs", prefix, "{db}", "run_utrscan", "run_utrscan_chunk_{n}.log")
+    params:
+        utrscan_bin = os.path.join(install_dir, "software/bin/UtrScan"),
+        utrsite_cmd = os.path.join(install_dir, "software/bin/UtrSite.Command")
+    shell:
+        """
+        # UtrScan uses one CPU, and on a whole human transcriptome it took 14.5 of the 14.6 hours of the run.
+        # An empty chunk (fewer transcripts than utrscan_chunks) gets an empty output.
+        if [ ! -s {input} ]; then
+            : > {output}
+            echo "Empty chunk: UtrScan not run" > {log}
+        else
+            {params.utrscan_bin} -SIGNALLIST -COMMAND={params.utrsite_cmd} -INPUT={input} -OUTPUT={output} &> {log}
+        fi
+        """
+
+rule run_utrscan:
+    input:
+        expand(os.path.join(path_output, "data", prefix, "output", "{{db}}", "utrscan", "utrscan_chunk_{n}.txt"), n=range(utrscan_chunks))
     output:
         os.path.join(path_output, "data", prefix, "output", "{db}", "utrscan.txt")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "run_utrscan.log")
     params:
-        utrscan_bin = os.path.abspath("software/bin/UtrScan"),
-        utrsite_cmd = os.path.abspath("software/bin/UtrSite.Command")
+        utrsite_cmd = os.path.join(install_dir, "software/bin/UtrSite.Command")
     shell:
         """
-        {params.utrscan_bin} -SIGNALLIST -COMMAND={params.utrsite_cmd} -INPUT={input} -OUTPUT={output} &> {log}
+        # The chunks are consecutive, so their outputs joined in order have the motif lines of a single run.
+        # Each chunk repeats the list of signals and its own totals, which layer_utrscan.py reads the same way.
+        cat {input} > {output} 2> {log}
         """
 
 rule run_repeatmasker:
@@ -678,12 +839,11 @@ rule run_repeatmasker:
     threads: 16
     params:
         species=config["species"],
-        # Absolute: the rule cd's into the scratch folder
-        ids_script=os.path.abspath("scripts/repeatmasker_ids.py"),
-        dfam_dir=os.path.join(path_output, "data", "global", "dfam"),
+                ids_script=os.path.join(install_dir, "scripts/repeatmasker_ids.py"),
+        dfam_dir=dfam_dir,
         # The species libraries RepeatMasker builds from Dfam. Their names say the species and whether uncurated
         # families are in, and runs can share the folder
-        cache_dir=os.path.join(path_output, "data", "global", "dfam", "cache"),
+        cache_dir=os.path.join(dfam_dir, "cache"),
         scratch_dir=config.get("scratch_dir") or "",
         uncurated="-uncurated" if repeatmasker_dfam == "all" else "",
         # Each RepeatMasker job runs RMBlast with 4 threads
@@ -695,7 +855,7 @@ rule run_repeatmasker:
         # RepeatMasker works in a folder of its own on a local disk and only its result is copied to the output
         # folder: its thousands of temporary files blocked the shared filesystem of a cluster for every user.
         # scratch_dir.py stops the run if the folder is on a network filesystem
-        WORKDIR=$(scripts/scratch_dir.py --scratch_dir "{params.scratch_dir}" --prefix isoannot_repeatmasker 2> {log}) || {{ cat {log} >&2; exit 1; }}
+        WORKDIR=$({install_dir}/scripts/scratch_dir.py --scratch_dir "{params.scratch_dir}" --prefix isoannot_repeatmasker 2> {log}) || {{ cat {log} >&2; exit 1; }}
         trap 'rm -rf "$WORKDIR"' EXIT
         cd "$WORKDIR"
         if [ -d {params.cache_dir} ]; then cp -r {params.cache_dir} cache; fi
@@ -706,11 +866,21 @@ rule run_repeatmasker:
         {input.repeatmasker} tmp_hashed.fasta -species "{params.species}" {params.uncurated} -famdb_data_dir {params.dfam_dir} \
             -cache_dir cache -pa {params.parallel_jobs} -dir . &>> {log}
         {params.ids_script} restore --repeatmasker_file tmp_hashed.fasta.out --mapping id_mapping.tsv --output {output} &>> {log}
-        # Keep the species libraries for the next run
-        if [ -d cache ]; then mkdir -p {params.cache_dir} && cp -r cache/. {params.cache_dir}/; fi
+        # Keep the new species libraries for the next run. Other runs may be reading the folder, so a file that is
+        # already there is left alone, and a new one is copied under another name and moved when it is complete
+        if [ -d cache ]; then
+            (cd cache && find . -type f) | while read -r library; do
+                kept={params.cache_dir}/$library
+                if [ ! -e "$kept" ]; then
+                    mkdir -p "$(dirname "$kept")"
+                    cp "cache/$library" "$kept.$(hostname).$$.tmp"
+                    mv "$kept.$(hostname).$$.tmp" "$kept"
+                fi
+            done
+        fi
         """
 
-MIRBASE_FILES = {"high_confidence": "data/global/miRNA/miRNA_high_conf.dat", "all": "data/global/miRNA/miRNA.dat"}
+MIRBASE_FILES = {"high_confidence": os.path.join(install_dir, "data/global/miRNA/miRNA_high_conf.dat"), "all": os.path.join(install_dir, "data/global/miRNA/miRNA.dat")}
 MIRNA_SITE_TYPES = ["canonical", "canonical_6mer", "all"]
 
 def mirbase_file():
@@ -741,7 +911,7 @@ rule filter_interactions:
         os.path.join(path_output, "logs", prefix, "filter_interactions.log")
     shell:
         """
-        scripts/filter_mirna_bs.py --mirbase_file {params.mirbase} --mirwalk_file {input.mirwalk} --species {params.species_name:q} {params.score} --site_types {params.site_types} --mirwalk_output {output} &> {log}
+        {install_dir}/scripts/filter_mirna_bs.py --mirbase_file {params.mirbase} --mirwalk_file {input.mirwalk} --species {params.species_name:q} {params.score} --site_types {params.site_types} --mirwalk_output {output} &> {log}
         """
  
 rule run_mirwalk2gen:
@@ -758,7 +928,7 @@ rule run_mirwalk2gen:
         os.path.join(path_output, "logs", prefix, "{db}", "run_mirwalk2gen.log")
     shell:
         """
-        scripts/mirna_bs_genomic_coord.py --mirwalk_file {input.mirwalk} --refseq_fasta {input.fasta} --refseq_gtf {input.gtf} --mirna_output {output} --chr_ref {input.chr_ref} &> {log}
+        {install_dir}/scripts/mirna_bs_genomic_coord.py --mirwalk_file {input.mirwalk} --refseq_fasta {input.fasta} --refseq_gtf {input.gtf} --mirna_output {output} --chr_ref {input.chr_ref} &> {log}
         """
 
 
@@ -770,12 +940,18 @@ checkpoint run_interproscan:
     output:
         directory(os.path.join(path_output, "data", prefix, "output", "{db}", "interproscan", "splitProteins"))  
     params:
-        interproscan_path=config["interproscan_path"]
+        # A relative interproscan_path is taken from the install folder; an absolute one is kept
+        interproscan_path=os.path.join(install_dir, config["interproscan_path"]),
+        # Without -T, InterProScan writes its temporary files inside its own folder, which may be read-only.
+        # They go to the scratch folder when there is one, and to the run folder otherwise
+        temp_dir=os.path.join(config.get("scratch_dir") or os.path.join(path_output, "data", prefix, "output", "{db}", "interproscan"), "interproscan_temp")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "run_interproscan.log")
     shell:
         """
-        mkdir -p {output} && {params.interproscan_path} -i {input} -d {output} --disable-precalc  -appl Coils,Pfam,MobiDBLite,SignalP_EUK,TMHMM  -f XML -iprlookup &> {log}
+        mkdir -p {output} && {params.interproscan_path} -i {input} -d {output} -T {params.temp_dir} --disable-precalc  -appl Coils,Pfam,MobiDBLite,SignalP_EUK,TMHMM  -f XML -iprlookup &> {log}
+        # InterProScan removes its own files: the folder is removed only if nothing else is using it
+        rmdir {params.temp_dir} 2> /dev/null || true
         """
 
 def gather_interproscan(wildcards):
@@ -799,7 +975,7 @@ rule parse_interproscan:
         os.path.join(path_output, "logs", prefix, "{db}", "parse_interproscan.log")
     shell:
         """
-        scripts/parseInterproscanXml.py --interproscan_files {input} --output {output} &> {log}
+        {install_dir}/scripts/parseInterproscanXml.py --interproscan_files {input} --output {output} &> {log}
         """
 
 
@@ -834,7 +1010,7 @@ rule get_mirna_bs_annotation:
         os.path.join(path_output, "logs", prefix, "{db}", "get_mirna_bs_annotation.log")
     shell:
         """
-        scripts/get_mirna_bs_annotation.py --chr_ref {input.chr_ref} --genepred {input.gene_prediction} --isoform_fasta {input.fasta} --mirwalk_genomic {input.mirna_bs} --classification {input.classification} --regions {params.regions} --output {output} &> {log}
+        {install_dir}/scripts/get_mirna_bs_annotation.py --chr_ref {input.chr_ref} --genepred {input.gene_prediction} --isoform_fasta {input.fasta} --mirwalk_genomic {input.mirna_bs} --classification {input.classification} --regions {params.regions} --output {output} &> {log}
         """
 
 rule get_genomic_coordinates:
@@ -845,13 +1021,13 @@ rule get_genomic_coordinates:
         refseq_fasta = rules.prepare_refseq_proteins.output,
         ensembl_fasta = rules.get_ensembl_proteins.output.fa,
         phosphosite_files = [
-            "data/global/PSP_data/Acetylation_site_dataset",
-            "data/global/PSP_data/Methylation_site_dataset",
-            "data/global/PSP_data/O-GalNAc_site_dataset",
-            "data/global/PSP_data/O-GlcNAc_site_dataset",
-            "data/global/PSP_data/Phosphorylation_site_dataset",
-            "data/global/PSP_data/Sumoylation_site_dataset",
-            "data/global/PSP_data/Ubiquitination_site_dataset"],
+            os.path.join(install_dir, "data/global/PSP_data/Acetylation_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/Methylation_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/O-GalNAc_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/O-GlcNAc_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/Phosphorylation_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/Sumoylation_site_dataset"),
+            os.path.join(install_dir, "data/global/PSP_data/Ubiquitination_site_dataset")],
         refseq_gtf = rules.prepare_refseq_gtf.output if config.get("refseq_gtf") else [],
         ensembl_gtf = rules.prepare_ensembl_gtf.output,
         uniprot_parsed = rules.prepare_uniprot_data.output,
@@ -865,7 +1041,7 @@ rule get_genomic_coordinates:
         os.path.join(path_output, "logs", prefix, "get_genomic_coordinates.log")
     shell:
         """
-        scripts/uniprotPhosphosite_genomicCoordinates.py --uniprot_fasta {input.uniprot_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_fasta {input.ensembl_fasta} --uniprot_parsed {input.uniprot_parsed} --phosphosite_files {input.phosphosite_files} --refseq_gtf {input.refseq_gtf} --ensembl_gtf {input.ensembl_gtf}  --output_protein {output.protein} --output_domain {output.domain} --chr_ref {input.chr_ref} --biomart_host {params.biomart_host} &> {log}
+        {install_dir}/scripts/uniprotPhosphosite_genomicCoordinates.py --uniprot_fasta {input.uniprot_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_fasta {input.ensembl_fasta} --uniprot_parsed {input.uniprot_parsed} --phosphosite_files {input.phosphosite_files} --refseq_gtf {input.refseq_gtf} --ensembl_gtf {input.ensembl_gtf}  --output_protein {output.protein} --output_domain {output.domain} --chr_ref {input.chr_ref} --biomart_host {params.biomart_host} &> {log}
         """
         
 
@@ -890,7 +1066,7 @@ rule get_uniprot_phosphosite_annotation:
         os.path.join(path_output, "logs", prefix, "{db}", "get_uniprot_phosphosite_annotation.log")
     shell:           
         """
-        scripts/uniprotPhosphosite_annotation.py --orf_fasta {input.fasta_orf} --classification_file {input.classification} --genepred_file {input.gene_prediction} --uniprotmotif_file {input.motif_info} --chr_ref {input.chr_ref} --protein_association {input.protein_assoc} --keep_version {params.keep_version} --db {wildcards.db} --biomart_host {params.biomart_host} {params.both_sources} --output {output} &> {log}
+        {install_dir}/scripts/uniprotPhosphosite_annotation.py --orf_fasta {input.fasta_orf} --classification_file {input.classification} --genepred_file {input.gene_prediction} --uniprotmotif_file {input.motif_info} --chr_ref {input.chr_ref} --protein_association {input.protein_assoc} --keep_version {params.keep_version} --db {wildcards.db} --biomart_host {params.biomart_host} {params.both_sources} --output {output} &> {log}
         """
 
 
@@ -913,7 +1089,7 @@ rule parse_protein_databases:
         os.path.join(path_output, "logs", prefix, "parse_protein_databases.log")
     shell:
         """
-        scripts/parse_protein_databases.py --uniprot_fasta {input.uniprot_fasta} {params.ensembl_fasta_regex} {params.refseq_fasta_regex} --ensembl_fasta {input.ensembl_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_gtf {input.ensembl_gtf} --refseq_gtf {input.refseq_gtf} --output {output} &> {log}
+        {install_dir}/scripts/parse_protein_databases.py --uniprot_fasta {input.uniprot_fasta} {params.ensembl_fasta_regex} {params.refseq_fasta_regex} --ensembl_fasta {input.ensembl_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_gtf {input.ensembl_gtf} --refseq_gtf {input.refseq_gtf} --output {output} &> {log}
         """
 
 
@@ -932,7 +1108,7 @@ rule transcript_to_reference:
         os.path.join(path_output, "logs", prefix, "{db}", "transcript_to_reference.log")
     shell:
         """
-        scripts/transcript2reference.py --classification_file {input.classification_file} --corrected_gtf {input.corrected_gtf} \
+        {install_dir}/scripts/transcript2reference.py --classification_file {input.classification_file} --corrected_gtf {input.corrected_gtf} \
         --corrected_fasta_proteins {input.fasta_proteins} --output_assoc {output.protein_assoc} --output_nmd {output.nmd} \
         --database {wildcards.db} --species_db {input.species_db} &> {log}    
         """
@@ -951,15 +1127,15 @@ rule reference_protein_assoc:
         os.path.join(path_output, "logs", prefix, "{db}", "reference_protein_assoc.log")
     shell:
         """
-        scripts/reference_protein_assoc.py --classification_file {input.classification} --species_db {input.species_db} --database {wildcards.db} --output {output} &> {log}
+        {install_dir}/scripts/reference_protein_assoc.py --classification_file {input.classification} --species_db {input.species_db} --database {wildcards.db} --output {output} &> {log}
         """
 
 # NucImport always runs with the mouse model and ID=F (no ID lookups). Its result then depends only on the
-# protein sequence, so results are kept in a store shared by the runs of this output folder (nls_cache)
-nucimport_jar = os.path.abspath("software/NucImport/NucImportMay2012.jar")
+# protein sequence, so results are kept in a store that every run shares (nls_cache)
+nucimport_jar = os.path.join(install_dir, "software/NucImport/NucImportMay2012.jar")
 nucimport_organism = "Mouse"
 nucimport_id_flag = "ID=F"
-nls_cache_option = (f"--cache_dir {os.path.join(path_output, 'data', 'global', 'nucimport_cache')}"
+nls_cache_option = (f"--cache_dir {nucimport_cache_dir}"
                     if is_feature_enabled("nls_cache", True) else "--no_cache")
 nucimport_options = f"--model {nls_model} --organism {nucimport_organism} --id_flag {nucimport_id_flag} --jar {nucimport_jar} {nls_cache_option}"
 
@@ -974,7 +1150,7 @@ rule filter_nls:
         os.path.join(path_output, "logs", prefix, "{db}", "filter_nls.log")
     shell: 
         """
-        scripts/nls_filter.py --input {input} --output {output} &> {log}
+        {install_dir}/scripts/nls_filter.py --input {input} --output {output} &> {log}
         """
 
 rule nls_deduplicate:
@@ -989,7 +1165,7 @@ rule nls_deduplicate:
         os.path.join(path_output, "logs", prefix, "{db}", "nls_deduplicate.log")
     shell:
         """
-        scripts/deduplicate_proteins.py --input {input} \
+        {install_dir}/scripts/deduplicate_proteins.py --input {input} \
             --output_fasta {output.fasta} --output_mapping {output.mapping} &> {log}
         """
 
@@ -1005,7 +1181,7 @@ rule nls_cache_lookup:
         os.path.join(path_output, "logs", prefix, "{db}", "nls_cache_lookup.log")
     shell:
         """
-        scripts/nls_cache.py lookup --fasta {input} {nucimport_options} \
+        {install_dir}/scripts/nls_cache.py lookup --fasta {input} {nucimport_options} \
             --to_predict {output.to_predict} --cached {output.cached} &> {log}
         """
 
@@ -1087,7 +1263,7 @@ rule nls_cache_store:
         name = lambda wildcards: f"{prefix}_{wildcards.db}"
     shell:
         """
-        scripts/nls_cache.py store --fasta {input.fasta} {nucimport_options} \
+        {install_dir}/scripts/nls_cache.py store --fasta {input.fasta} {nucimport_options} \
             --results {input.results} --name {params.name} --missing {output.missing} &> {log}
         """
 
@@ -1105,7 +1281,7 @@ rule parse_nls:
         t_cnls = config.get("nls_threshold_cnls", 0.3)
     shell:
         """
-        scripts/parse_nls.py --input {input} \
+        {install_dir}/scripts/parse_nls.py --input {input} \
             --threshold_imp {params.t_imp} --threshold_cnls {params.t_cnls} \
             --output {output} &> {log}
         """
@@ -1124,7 +1300,7 @@ rule expand_nls:
        os.path.join(path_output, "logs", prefix, "{db}", "expand_nls.log")
     shell:
         """
-        scripts/expand_nls_annotation.py --parsed {input.parsed_tsv} \
+        {install_dir}/scripts/expand_nls_annotation.py --parsed {input.parsed_tsv} \
             --mapping {input.mapping} --output {output} &> {log}
         """
 
@@ -1138,16 +1314,19 @@ rule get_biomart_table:
     resources:
         n_downloads=1
     output:
-        os.path.join(path_output, "data", prefix, "config", "biomart", f"{config.get('biomart_dataset') or 'biomart'}_biomart.tsv")
+        os.path.join(biomart_dir, f"{config.get('biomart_dataset') or 'biomart'}_biomart.tsv")
     params:
-        biomart_host=config.get("biomart_host") or "www.ensembl.org",
+        biomart_host=biomart_host,
+        record=lambda wildcards, output: record_source(biomart_source, output[0]),
         biomart_dataset=config.get("biomart_dataset", []),
         ensembl_gtf_url=_optional_param("ensembl_gtf", "--ensembl_gtf_url")
     log:
         os.path.join(path_output, "logs", prefix, "get_biomart_table.log")
     shell:
         """
-        scripts/save_biomart_tables.py --biomart_host {params.biomart_host} --biomart_dataset {params.biomart_dataset} --output {output} {params.ensembl_gtf_url} &> {log}
+        {install_dir}/scripts/save_biomart_tables.py --biomart_host {params.biomart_host} --biomart_dataset {params.biomart_dataset} --output {output}.$(hostname).$$.tmp {params.ensembl_gtf_url} &> {log}
+        mv {output}.$(hostname).$$.tmp {output}
+        {params.record}
         # A BioMart release that is not the release of the files is shown in the run, not only in the log
         grep "WARNING" {log} >&2 || true
         """
@@ -1172,7 +1351,7 @@ rule layer_go:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_go.log")
     shell:
         """
-        scripts/layer_go.py --classification_file {input.classification_file} --output {output} --db {params.db} --biomart_table {input.biomart_table} &> {log}
+        {install_dir}/scripts/layer_go.py --classification_file {input.classification_file} --output {output} --db {params.db} --biomart_table {input.biomart_table} &> {log}
         """
 
 
@@ -1193,7 +1372,7 @@ rule layer_interproscan:
         """
         (echo {input.t}
         echo {input.pfam}
-        scripts/layer_interproscan.py --interproscan_file {input.interproscan_file} --pfam_file {input.pfam} --pfam_clan_desc {input.clan_desc} --classification_file {input.classification_file} --output {output}) &> {log}
+        {install_dir}/scripts/layer_interproscan.py --interproscan_file {input.interproscan_file} --pfam_file {input.pfam} --pfam_clan_desc {input.clan_desc} --classification_file {input.classification_file} --output {output}) &> {log}
         """
 
 
@@ -1209,7 +1388,7 @@ rule layer_exons:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_exons.log")
     shell:
         """
-        scripts/layer_exons.py --gtf_file {input.gtf_file} --chr_ref {input.chr_ref} --output {output} &> {log}
+        {install_dir}/scripts/layer_exons.py --gtf_file {input.gtf_file} --chr_ref {input.chr_ref} --output {output} &> {log}
         """
 
 
@@ -1225,7 +1404,7 @@ rule layer_junctions:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_junctions.log")
     shell:
         """
-        scripts/layer_junctions.py --junctions_file {input.junctions_file} --classification_file {input.classification_file} --output {output} &> {log}
+        {install_dir}/scripts/layer_junctions.py --junctions_file {input.junctions_file} --classification_file {input.classification_file} --output {output} &> {log}
         """
 
 rule layer_nmd:
@@ -1240,7 +1419,7 @@ rule layer_nmd:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_nmd.log")
     shell:
         """
-        scripts/layer_nmd.py --nmd_file {input.nmd_file} --classification_file {input.classification_file} --output {output} &> {log}
+        {install_dir}/scripts/layer_nmd.py --nmd_file {input.nmd_file} --classification_file {input.classification_file} --output {output} &> {log}
         """
 
 
@@ -1260,7 +1439,7 @@ rule layer_reactome:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_reactome.log")
     shell:
         """
-        scripts/layer_reactome.py --reactome_file {input.reactome_file} --classification_file {input.classification_file} --species {params.species:q} --db {params.db} --biomart_table {input.biomart_table} --output {output} &> {log}
+        {install_dir}/scripts/layer_reactome.py --reactome_file {input.reactome_file} --classification_file {input.classification_file} --species {params.species:q} --db {params.db} --biomart_table {input.biomart_table} --output {output} &> {log}
         """
 
 
@@ -1276,7 +1455,7 @@ rule layer_repeatmasker:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_repeatmasker.log")
     shell:
         """
-        scripts/layer_repeatmasker.py --repeatmasker_file {input.repeatmasker_file} --classification_file {input.classification_file} --output {output} &> {log}
+        {install_dir}/scripts/layer_repeatmasker.py --repeatmasker_file {input.repeatmasker_file} --classification_file {input.classification_file} --output {output} &> {log}
         """
 
 rule layer_mirna_bs:
@@ -1323,7 +1502,7 @@ rule layer_utrscan:
         skip_noncoding = "" if is_feature_enabled("utrscan_noncoding", default=True) else "--skip_noncoding"
     shell:
         """
-        scripts/layer_utrscan.py --utrscan_file {input.utrscan_file} --classification_file {input.classification_file} --utrsite_file {params.utrsite_cmd} {params.skip_noncoding} --output {output} &> {log}
+        {install_dir}/scripts/layer_utrscan.py --utrscan_file {input.utrscan_file} --classification_file {input.classification_file} --utrsite_file {params.utrsite_cmd} {params.skip_noncoding} --output {output} &> {log}
         """
 
 rule layer_nls:
@@ -1336,7 +1515,7 @@ rule layer_nls:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_nls.log")
     shell:
         """
-        scripts/layer_nls.py \
+        {install_dir}/scripts/layer_nls.py \
             --nls_file {input.nls} \
             --classification_file {input.classification} \
             --output {output}.tmp &> {log}
@@ -1379,7 +1558,7 @@ rule tappas_annotation:
     # protein lines before it. tappAS needs the transcript line first in each block.
     shell:
         """
-        scripts/t2goAnnotationFile.py --classification_file {input.classification_file}  \
+        {install_dir}/scripts/t2goAnnotationFile.py --classification_file {input.classification_file}  \
          --gene_desc_file {input.gene_desc} --input_transcripts {input.transcript_block} --input_genomic {input.genomic_block} \
          --input_protein  {input.protein_block} --output {output}.tmp --gene_desc_file {input.gene_desc} --protein_association {input.protein_assoc} &> {log}
         mv {output}.tmp {output}
@@ -1397,8 +1576,79 @@ rule renameFeatures:
         os.path.join(path_output, "logs", prefix, "{db}", "renameFeatures.log")
     shell:
         """
-        scripts/renameFeatures.py {input} &> {log}
+        {install_dir}/scripts/renameFeatures.py {input} &> {log}
         """
+
+def reference_files():
+    """The downloads of a run and the files given by the user, as (name, source, file). The name is the config key."""
+    references = []
+    for source_db, keys in [("ensembl", ["ensembl_reference", "ensembl_gtf", "ensembl_cdna", "ensembl_proteins"]),
+                            ("refseq", ["refseq_chr_accessions", "refseq_gtf", "refseq_cdna", "refseq_proteins"])]:
+        for key in keys:
+            if config.get(key):
+                references.append((key, config[key], download_file(key, source_db)))
+    for key in ["uniprot_dat", "uniprot_fasta"]:
+        references += [(key, url, uniprot_file) for url, uniprot_file in zip(config.get(key, []), _uniprot_files(key))]
+    for key in ["pfam_clan_url", "pfam_clan_desc_url"]:
+        if config.get(key):
+            references.append((key, config[key], download_file(key, "pfam")))
+    if is_feature_enabled("reactome", False):
+        references.append(("reactome", config["reactome"], rules.get_reactome.output[0]))
+    for region in mirwalk_regions():
+        references.append((f"mirwalk_{region}", config.get("mirwalk_urls", {}).get(region, ""), os.path.join(mirwalk_dir(), f"{region}.zip")))
+    for key, rule_output in [("rna_fasta_mirwalk", rules.get_rna_fasta_mirwalk.output), ("gtf_mirwalk", rules.get_gtf_mirwalk.output)]:
+        if config.get(key):
+            references.append((key, config[key], rule_output[0]))
+    if config.get("biomart_table"):
+        references.append(("biomart_table", "given by the user", config["biomart_table"]))
+    else:
+        references.append(("biomart_table", biomart_source, rules.get_biomart_table.output[0]))
+    for dfam_file in sorted(glob.glob(os.path.join(dfam_dir, "*.h5"))):
+        references.append(("dfam", f"{config.get('dfam_url')}/{os.path.basename(dfam_file)}.gz", dfam_file))
+    references.append(("repeatmasker", config.get("repeatmasker_url", ""), repeatmasker_dir))
+    for key in ["fasta_cdna", "gtf_cdna"]:
+        if config.get(key):
+            references.append((key, "given by the user", config[key]))
+    return references
+
+
+def check_download_sources():
+    """
+    A file that is already in the shared folder is not downloaded again. If it came from another address than
+    the one this run asks for, the run stops instead of using it: it would be the wrong file with the right name.
+    """
+    if not path_shared:
+        return
+    for name, source, path in reference_files():
+        table = os.path.join(os.path.dirname(path), "downloaded_from.tsv")
+        if not os.path.isfile(path) or not os.path.isfile(table):
+            continue
+        with open(table) as handle:
+            recorded = {fields[0]: fields[1] for fields in (line.rstrip("\n").split("\t") for line in handle) if len(fields) >= 2}
+        earlier_source = recorded.get(os.path.basename(path))
+        if earlier_source and earlier_source != str(source):
+            raise ValueError(f"{path} is in the shared folder, but it was downloaded from {earlier_source} and this run "
+                             f"asks for {source}. To download it again, delete the folder {os.path.dirname(path)}. "
+                             f"To keep both, give this run another shared folder with --shareddir.")
+
+check_download_sources()
+
+
+# The record of the run (isoannot_run.yaml) is written when the run starts, so a run that fails or is killed still
+# says how it was made. It is written again when the run ends, with its state and the references that were downloaded
+def record_run(status):
+    write_run_record(os.path.join(path_output, "isoannot_run.yaml"), install_dir, config, reference_files(),
+                     status, os.environ.get("ISOANNOT_COMMAND"))
+
+onstart:
+    record_run("running")
+
+onsuccess:
+    record_run("finished")
+
+onerror:
+    record_run("failed")
+
 
 # TODO ASK the user the directory where they want to store the final annotation. Connect with isoannot.sh script
 # rule copyToOutDIR:

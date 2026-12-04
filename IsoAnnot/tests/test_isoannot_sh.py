@@ -38,10 +38,13 @@ def launch(tmp_path):
 
 
 def config_tokens(argv):
-    """The key=value tokens isoannot.sh passed after --config, up to the next option."""
+    """
+    The key=value tokens isoannot.sh passed after --config, up to the next option. shared_dir is always passed
+    and has its own tests, so it is left out here.
+    """
     start = argv.index("--config") + 1
     end = argv.index("--directory")
-    return argv[start:end]
+    return [token for token in argv[start:end] if not token.startswith("shared_dir=")]
 
 
 @pytest.mark.parametrize("config_args", [
@@ -114,7 +117,7 @@ def test_version_option_prints_the_version_and_exits(launch):
 
 def test_version_is_the_first_line_of_a_run(launch):
     """Every run starts with the version, so the log of a job says which IsoAnnot made the output."""
-    argv = launch("--database", "ensembl", "--species", "hsapiens")
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out")
     assert argv[0] == f"IsoAnnot {read_version()}"
     assert "--snakefile" in argv
 
@@ -142,3 +145,51 @@ def test_no_scratch_no_scratch_dir(launch):
     """Without --scratch no scratch_dir is passed, so the rule uses the system's temporary folder."""
     argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out")
     assert config_tokens(argv) == ["db=ensembl", "path_output=/abs/out"]
+
+
+def test_outputdir_is_required(tmp_path):
+    """Without --outputdir the run would write in the install folder, so the launcher stops before snakemake."""
+    result = subprocess.run(["bash", LAUNCHER, "--database", "ensembl", "--species", "hsapiens"], cwd=tmp_path,
+                            capture_output=True, text=True)
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == ["You need to provide the folder of the run with --outputdir"]
+
+
+def test_snakemake_works_in_the_run_folder(launch):
+    """Snakemake's records (.snakemake) go to the run folder, which is locked while the run lasts."""
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out")
+    assert argv[argv.index("--directory") + 1] == "/abs/out"
+    assert "--nolock" not in argv
+
+
+def test_unlock_only_unlocks(launch):
+    """--unlock removes the lock a killed run left in its folder, and starts nothing."""
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out", "--unlock")
+    assert "--unlock" in argv
+    assert argv[argv.index("--directory") + 1] == "/abs/out"
+    assert "--use-conda" not in argv
+
+
+@pytest.mark.parametrize("args, env, expected", [
+    (["--shareddir", "/abs/shared"], {"ISOANNOT_SHARED": "/abs/other"}, "/abs/shared/conda"),
+    ([], {"ISOANNOT_SHARED": "/abs/other"}, "/abs/other/conda"),
+    ([], {"HOME": "/abs/home"}, "/abs/home/.isoannot/conda"),
+])
+def test_conda_environments_go_to_the_shared_folder(launch, args, env, expected):
+    """The shared folder is --shareddir, then ISOANNOT_SHARED, then ~/.isoannot. Runs share the conda environments."""
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out", *args, **env)
+    assert argv[argv.index("--conda-prefix") + 1] == expected
+
+
+def test_relative_shareddir_made_absolute(launch, tmp_path):
+    """A relative --shareddir is taken from the folder isoannot.sh is run in, like --outputdir."""
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out", "--shareddir", "shared")
+    assert argv[argv.index("--conda-prefix") + 1] == f"{tmp_path}/work/shared/conda"
+
+
+def test_shared_folder_is_passed_and_shown(launch, tmp_path):
+    """The downloads go to the shared folder, and the run says where it is: it can take tens of GB."""
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out", "--shareddir", "/big/disk/shared")
+    assert "shared_dir=/big/disk/shared" in argv
+    assert "Shared folder: /big/disk/shared" in argv
+
