@@ -5,12 +5,22 @@ Author: Pedro Salguero - psalguero@cipf.es
 Script to add a new field inside Description field that indicates the PosType for each annot (T, P, G or N)
 '''
 
-import logging, os, sys
+import logging, os, re, sys
 from collections import Counter
 
 #line + (T,P,G,N)
 def addPosType(res, line, posType):
     res.write(line[0:-1] + "; PosType=" + posType + "\n")
+
+
+# PosType written by the layer itself, as layer_custom_features.py does for the user's features
+POS_TYPE_REGEX = re.compile(r"(?:^|;)\s*PosType=([^;\s]*)")
+
+
+def getPosType(attributes):
+    """PosType already present in the attributes of a line, or None."""
+    match = POS_TYPE_REGEX.search(attributes)
+    return match.group(1) if match else None
 
 
 def addUnknown(res, line, fields, unknown_pairs):
@@ -33,7 +43,17 @@ def updateGTF(filepath):
                 if line and line[0] != "#":
                     fields = line.split("\t")
                     if len(fields) == 9:
-                        if fields[1] == "tappAS":
+                        posType = getPosType(fields[8])
+                        if posType is not None:
+                            # The table below only knows the features of IsoAnnot's own layers. A new kind of
+                            # feature got PosType=N and lost its position, so a PosType that comes with the
+                            # line is kept, and not written a second time.
+                            if posType not in ("T", "P", "G", "N"):
+                                os.remove(filepath + "_mod.tmp")
+                                raise ValueError(f"Invalid line {idx} (PosType={posType} instead of T, P, G or N): {line}")
+                            res.write(line.rstrip("\n") + "\n")
+
+                        elif fields[1] == "tappAS":
                             if fields[2] == 'transcript':
                                 addPosType(res, line, "T")
                             elif fields[2] == 'gene':
