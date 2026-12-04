@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from operator import itemgetter
 
 # isoannot.sh reads the version from this line: keep it as __version__ = "x.y.z"
-__version__ = "0.9.2"
+__version__ = "0.9.3"
 
 strand_table = {
     '+': +1,
