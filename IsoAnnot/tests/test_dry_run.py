@@ -529,3 +529,45 @@ def test_dry_run_stops_on_a_shared_file_from_another_address(dry_run, tmp_path, 
     else:
         assert result.returncode == 0, result.stdout + result.stderr
         assert "get_ensembl_gtf" not in job_counts(result.stdout)
+
+
+@pytest.mark.parametrize("database, exons_chr_ref", [
+    ("ensembl", False),
+    ("refseq", True),
+    ("mytranscripts", False),
+])
+def test_dry_run_sources_of_each_mode(dry_run, tmp_path, synthetic_dir, database, exons_chr_ref):
+    """
+    What the select functions of each mode answer: the Ensembl genome, NCBI's chr2acc, and the proteins and
+    GTFs of both databases. Only refseq mode gives chr2acc to the exons layer.
+    """
+    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    result = dry_run(database, *config)
+    assert result.returncode == 0, result.stdout + result.stderr
+    ensembl_dir = re.escape(str(tmp_path / "data" / "Hsapiens" / "config" / "ensembl"))
+    refseq_dir = re.escape(str(tmp_path / "data" / "Hsapiens" / "config" / "refseq"))
+    genome = rf"{ensembl_dir}/\S+\.dna\.primary_assembly\.fa"
+    chr2acc = f"{refseq_dir}/chr2acc"
+
+    if database == "mytranscripts":
+        # sqanti3_qc.py is not in scripts/, so planned_command does not find it
+        assert re.search(rf"--refGTF {ensembl_dir}/\S+\.gtf --refFasta {genome} ", " ".join(result.stdout.split()))
+        assert re.search(rf"--ref_fasta {genome} ", planned_command(result.stdout, "check_chromosomes.py"))
+    else:
+        assert re.search(rf"--reference_file {genome} --chr_ref {chr2acc} ", planned_command(result.stdout, "referenceSQANTI.py"))
+    if database == "refseq":
+        assert re.search(rf"--genome {genome} --chr_ref {chr2acc} ", planned_command(result.stdout, "transcripts_from_genome.py"))
+
+    assert re.search(rf"--chr_ref {chr2acc} --genepred ", planned_command(result.stdout, "get_mirna_bs_annotation.py"))
+    assert re.search(rf"--chr_ref {chr2acc} --protein_association ", planned_command(result.stdout, "uniprotPhosphosite_annotation.py"))
+    exons = planned_command(result.stdout, "layer_exons.py")
+    assert bool(re.search(rf"--chr_ref {chr2acc} --output ", exons)) == exons_chr_ref
+    assert ("--chr_ref --output " in exons) != exons_chr_ref
+
+    coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert re.search(rf"--refseq_fasta {refseq_dir}/\S+_protein\.faa --ensembl_fasta {ensembl_dir}/\S+\.pep\.all\.fa ", coordinates)
+    assert re.search(rf"--refseq_gtf {refseq_dir}/\S+_nopartial_nc\.gtf --ensembl_gtf {ensembl_dir}/\S+\.gtf --output_protein ", coordinates)
+    assert re.search(rf"--chr_ref {chr2acc} ", coordinates)
+    databases = planned_command(result.stdout, "parse_protein_databases.py")
+    assert re.search(rf"--ensembl_fasta {ensembl_dir}/\S+\.pep\.all\.fa --refseq_fasta {refseq_dir}/\S+_protein\.faa "
+                     rf"--ensembl_gtf {ensembl_dir}/\S+\.gtf\.gz --refseq_gtf {refseq_dir}/\S+_genomic\.gtf\.gz --output ", databases)
