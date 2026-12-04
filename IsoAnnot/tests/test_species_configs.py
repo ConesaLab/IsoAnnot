@@ -39,7 +39,9 @@ def test_drerio_refseq_is_grcz11():
     assert {assembly_folder(config[key]) for key in REFSEQ_KEYS} == {"GCF_000002035.6_GRCz11"}
 
 
-ALL_CONFIGS = sorted(glob.glob(os.path.join(CONFIG_DIR, "*", "*", "config.yaml")))
+# config/mytranscripts/custom is the configuration of a run with no database: it has no Ensembl files and no BioMart
+ALL_CONFIGS = sorted(config_file for config_file in glob.glob(os.path.join(CONFIG_DIR, "*", "*", "config.yaml"))
+                     if os.path.basename(os.path.dirname(config_file)) != "custom")
 
 
 @pytest.mark.parametrize("config_file", ALL_CONFIGS, ids=lambda p: "/".join(p.split(os.sep)[-3:-1]))
@@ -56,3 +58,10 @@ def test_biomart_host_is_the_release_of_the_files(config_file):
     assert config["biomart_host"] == (f"eg{release}-plants.ensembl.org" if plants else f"e{release}.ensembl.org")
     # The UniProt scripts tell a plant species by the word "plants" in biomart_host
     assert ("plants" in config["biomart_host"]) == plants
+
+
+def test_custom_config_has_no_database():
+    """The shipped configuration of a run with no database gives no Ensembl, RefSeq, BioMart or miRWalk address."""
+    config = read_config("mytranscripts", "custom")
+    assert not [key for key in config if key.startswith(("ensembl_", "refseq_", "biomart_", "mirwalk", "mirna_", "reactome", "layer_go"))]
+    assert config["db"] == "mytranscripts"

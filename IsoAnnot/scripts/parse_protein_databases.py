@@ -4,7 +4,7 @@
 # Modified by Fran Pardo-Palacios and Alessandra Martinez
 
 import argparse, csv, logging, sys, os, traceback, json
-from IsoAnnot import merge_fasta_dicts, read_gtf_protein_ids, annotation_id_forms
+from IsoAnnot import merge_fasta_dicts, read_gtf_protein_ids, annotation_id_forms, argparse_nullable
 from uniprotPhosphosite_genomicCoordinates import get_fasta_sequences
 
 
@@ -27,14 +27,17 @@ def get_native_sequences(fasta_files, matching_regex, gtf_file, database):
 def main():
     try: 
         parser = argparse.ArgumentParser(description="Parse Databases")
-        parser.add_argument("--uniprot_fasta", nargs="+", required=True)
-        parser.add_argument("--ensembl_fasta", nargs="+", required=True)
+        # Any of them can come empty from the rule, when the run does not have that set of proteins
+        parser.add_argument("--uniprot_fasta", nargs="*", default=[], required=False)
+        parser.add_argument("--ensembl_fasta", nargs="*", default=[], required=False)
         # The whole first word: (\w*) stopped at the dot and read AT1G01010.1 (Ensembl Plants) as its gene
         parser.add_argument("--ensembl_fasta_regex", default=r"(\S+)", required=False)
-        parser.add_argument("--ensembl_gtf", required=False, help="Ensembl annotation, for the form of its protein IDs")
-        parser.add_argument("--refseq_fasta", nargs="+", default=[], required=False)
+        parser.add_argument("--ensembl_gtf", required=False, nargs="?", default=None, type=argparse_nullable, help="Ensembl annotation, for the form of its protein IDs")
+        parser.add_argument("--refseq_fasta", nargs="*", default=[], required=False)
         parser.add_argument("--refseq_fasta_regex", default=r"(.*?)\s", required=False)
-        parser.add_argument("--refseq_gtf", required=False, help="RefSeq annotation, for the form of its protein IDs")
+        parser.add_argument("--refseq_gtf", required=False, nargs="?", default=None, type=argparse_nullable, help="RefSeq annotation, for the form of its protein IDs")
+        parser.add_argument("--custom_fasta", nargs="*", default=[], required=False,
+                            help="Proteins of the user's custom annotation (custom_gene_models.py). Their IDs are kept whole")
         parser.add_argument("--output", required=True)
         args = parser.parse_args()
 
@@ -54,12 +57,16 @@ def main():
         ensembl_proteins = get_native_sequences(args.ensembl_fasta, args.ensembl_fasta_regex, args.ensembl_gtf, "ensembl")
 
         
+        custom_proteins = get_fasta_sequences(fasta_files=args.custom_fasta, matching_regex=r"(\S+)",
+                                              keep_version="True", reversed=True)
+
         print('ENSEMBL finished. \n Merging...')
         all_proteins = dict(merge_fasta_dicts({
                 "swissprot": uniprot_swissprot,
                 "trembl": uniprot_trembl,
                 "refseq": refseq_sequences,
-                "ensembl": ensembl_proteins
+                "ensembl": ensembl_proteins,
+                "custom": custom_proteins
             }))
 
         with open(args.output, "w") as f :

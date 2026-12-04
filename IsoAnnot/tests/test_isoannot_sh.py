@@ -193,3 +193,18 @@ def test_shared_folder_is_passed_and_shown(launch, tmp_path):
     assert "shared_dir=/big/disk/shared" in argv
     assert "Shared folder: /big/disk/shared" in argv
 
+
+
+def test_run_with_no_database(launch):
+    """
+    --database mytranscripts --species custom is the run with no database: the launcher finds its
+    configuration, and passes the genome, the custom annotation and the isoforms of the user.
+    """
+    argv = launch("--database", "mytranscripts", "--species", "custom", "--outputdir", "/abs/out", "--config",
+                  "genome_fasta=/abs/genome.fa", "custom_annotation=/abs/my.gff3", "gtf_cdna=/abs/isoforms.gtf",
+                  "species_name=mybug")
+    custom_dir = os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "custom")
+    assert argv[argv.index("--snakefile") + 1] == os.path.join(custom_dir, "Snakefile.smk")
+    assert argv[argv.index("--configfile") + 1] == os.path.join(custom_dir, "config.yaml")
+    assert config_tokens(argv) == ["db=mytranscripts", "path_output=/abs/out", "genome_fasta=/abs/genome.fa",
+                                   "custom_annotation=/abs/my.gff3", "gtf_cdna=/abs/isoforms.gtf", "species_name=mybug"]

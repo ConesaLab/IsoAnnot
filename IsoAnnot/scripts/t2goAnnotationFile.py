@@ -12,13 +12,15 @@ and produces a GFF3 file that can be read by tappAS.
 import argparse, sys, os, logging, csv, traceback, gc, re
 import pandas as pd
 from functools import reduce
-from IsoAnnot import openfile, argparse_nullable, natural_key
+from IsoAnnot import openfile, argparse_nullable, natural_key, ORF_TYPES_WITH_STOP
 
 # Order in which protein databases are used for the protein ID of a transcript (GitHub #10).
 # SwissProt beats TrEMBL, which beats the native IDs. mytranscripts uses the Ensembl GTF as reference,
 # so Ensembl comes before RefSeq there; the reference modes only list their own native database.
+# "custom" are the proteins of the user's custom annotation: they name an isoform when no database has its
+# protein, so a run with the databases keeps their IDs.
 # "novel" is the Protein_<isoform> ID that transcript2reference.py gives to ORFs with no match.
-PROTEIN_DB_RANK = {"swissprot": 0, "trembl": 1, "ensembl": 2, "refseq": 3, "novel": 4}
+PROTEIN_DB_RANK = {"swissprot": 0, "trembl": 1, "ensembl": 2, "refseq": 3, "custom": 4, "novel": 5}
 
 
 def resolve_protein_id(proteins):
@@ -41,10 +43,6 @@ def resolve_protein_id(proteins):
 def _free_df(df):
     del df
     gc.collect()
-
-
-# TransDecoder ORF types that end in a stop codon. SQANTI3 counts the stop in protein_length.
-ORF_TYPES_WITH_STOP = ("complete", "5prime_partial")
 
 
 def get_protein_length(line):

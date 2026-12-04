@@ -234,3 +234,22 @@ def test_stops_when_the_table_does_not_know_the_chromosomes_of_the_transcripts(r
     result, output = run_ensembl(run_script, synthetic_dir, tmp_path, GENEPRED_ENST_1.replace("\t1\t+", "\tNW_999999.1\t+"))
     assert result.returncode != 0
     assert "Critical Error in uniprotPhosphosite_annotation.py: 1/1 chromosome lookups failed" in result.stderr
+
+
+@pytest.mark.parametrize("motif_protein, assoc_lines", [
+    # The UniProt entry was placed on the genome through the ORF of the isoform itself
+    ("PB.1.1", ["PB.1.1\tP0SYA1\tswissprot\tsequence\n"]),
+    # or through the protein of the custom annotation with the same sequence, whose ID keeps its dots
+    ("MYGENE1.t1.p1", ["PB.1.1\tP0SYA1\tswissprot\tsequence\n", "PB.1.1\tMYGENE1.t1.p1\tcustom\tsequence\n"]),
+])
+def test_matched_long_read_orf_without_ensembl_or_refseq(run_script, synthetic_dir, tmp_path, motif_protein, assoc_lines):
+    """
+    A run with no database: an ORF with the sequence of a UniProt entry has no Ensembl or RefSeq protein
+    to look its motifs up by. It gets the motifs placed through itself or through a protein of the custom
+    annotation, and not the motif of another protein at the same codon.
+    """
+    lines = run_long_read_isoform(run_script, synthetic_dir, tmp_path,
+                                  [motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", motif_protein),
+                                   motif_line("MOD_RES", "N-acetylserine", 1116, 1118, "S", "PB.9.1")],
+                                  assoc_lines)
+    assert lines == [PHOSPHOSERINE_6]

@@ -63,13 +63,88 @@ def normalize_id(identifier):
 
 # Feature types (column 3) of the lines that describe gene models in a GFF3 or a GTF. In the user's custom
 # annotation every other line is a feature to add to the isoforms (layer_custom_features.py).
-GENE_MODEL_TYPES = {"gene", "mrna", "transcript", "exon", "cds", "utr", "five_prime_utr", "three_prime_utr",
-                    "5utr", "3utr", "start_codon", "stop_codon"}
+# The first set are the parts of a transcript. The second are the names Ensembl, NCBI and the Sequence
+# Ontology give to genes and transcripts; a gene or transcript with another name is still found by
+# read_gene_model_parents, because exon or CDS lines point to it.
+GENE_MODEL_PART_TYPES = {"exon", "cds", "utr", "five_prime_utr", "three_prime_utr", "5utr", "3utr",
+                         "start_codon", "stop_codon", "selenocysteine"}
+GENE_MODEL_TYPES = GENE_MODEL_PART_TYPES | {
+    "gene", "mrna", "transcript", "ncrna_gene", "pseudogene", "transposable_element_gene", "primary_transcript",
+    "pseudogenic_transcript", "lnc_rna", "ncrna", "rrna", "trna", "snrna", "snorna", "scrna", "mirna",
+    "unconfirmed_transcript", "v_gene_segment", "d_gene_segment", "j_gene_segment", "c_gene_segment"}
+# Lines of a database GFF3 that say what a sequence is. They are not gene models and not features of the user
+LANDMARK_TYPES = {"chromosome", "scaffold", "supercontig", "contig", "region", "biological_region"}
+
+GTF_ATTRIBUTE_REGEX = re.compile(r'(\w+) "([^"]*)"')
+# Ensembl writes the kind of the feature before the ID in its GFF3 (ID=transcript:ENST00000456328)
+GFF3_ID_PREFIXES = ("transcript:", "gene:", "CDS:")
 
 
-def is_gene_model_line(feature_type):
-    """True when a GFF3 or GTF line with this feature type (column 3) is part of a gene model."""
-    return feature_type.strip().lower() in GENE_MODEL_TYPES
+def parse_annotation_attributes(attributes):
+    """
+    Column 9 of a GTF (gene_id "X"; transcript_id "Y";) or of a GFF3 (ID=Y; Parent=X) as a dictionary.
+
+    :return: the attributes and True when the line is written as a GTF
+    """
+    if 'gene_id "' in attributes or 'transcript_id "' in attributes:
+        return dict(GTF_ATTRIBUTE_REGEX.findall(attributes)), True
+    parsed = {}
+    for part in attributes.strip().split(";"):
+        if "=" in part:
+            key, value = part.split("=", 1)
+            parsed[key.strip()] = value.strip()
+    return parsed, False
+
+
+def clean_gff3_id(identifier):
+    """ID of a gene, transcript or protein without the prefix of an Ensembl GFF3."""
+    for prefix in GFF3_ID_PREFIXES:
+        if identifier.startswith(prefix):
+            return identifier[len(prefix):]
+    return identifier
+
+
+def read_gene_model_parents(annotation_filename):
+    """
+    IDs of the GFF3 lines that are the parent of exon, CDS, UTR or codon lines (transcripts), and of the
+    parents of those (genes). Such a line is part of a gene model whatever its feature type is.
+    """
+    transcript_ids, parents = set(), {}
+    with openfile(annotation_filename, "rt") as read_handler:
+        for line in read_handler:
+            if line.startswith("##FASTA"):
+                break
+            fields = line.rstrip("\r\n").split("\t")
+            if line.startswith("#") or len(fields) != 9:
+                continue
+            attributes, is_gtf = parse_annotation_attributes(fields[8])
+            if is_gtf or "Parent" not in attributes:
+                continue
+            line_parents = [parent.strip() for parent in attributes["Parent"].split(",")]
+            if fields[2].strip().lower() in GENE_MODEL_PART_TYPES:
+                transcript_ids.update(line_parents)
+            elif "ID" in attributes:
+                parents[attributes["ID"]] = line_parents
+    gene_ids = {gene_id for transcript_id in transcript_ids for gene_id in parents.get(transcript_id, [])}
+    return transcript_ids | gene_ids
+
+
+def is_gene_model_line(feature_type, attributes="", parent_ids=()):
+    """
+    True when a GFF3 or GTF line is part of a gene model: its feature type (column 3) is one of a gene
+    model, it is written as a GTF, or it is the parent of exon or CDS lines.
+
+    :param attributes: column 9 of the line
+    :param parent_ids: the IDs of read_gene_model_parents
+    """
+    if feature_type.strip().lower() in GENE_MODEL_TYPES:
+        return True
+    parsed, is_gtf = parse_annotation_attributes(attributes)
+    return is_gtf or parsed.get("ID") in parent_ids
+
+
+# TransDecoder ORF types that end in a stop codon. SQANTI3 counts the stop in protein_length and in CDS_end.
+ORF_TYPES_WITH_STOP = ("complete", "5prime_partial")
 
 
 TRAILING_NUMBER_REGEX = re.compile(r"\.\d+$")

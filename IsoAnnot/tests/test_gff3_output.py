@@ -141,6 +141,11 @@ def test_natural_key():
     # mytranscripts: Ensembl before RefSeq, and Protein_<isoform> only when nothing else matched
     ([("NP_000005", "refseq"), ("ENSP00000325785", "ensembl")], ("ENSP00000325785", ["NP_000005"])),
     ([("Protein_PB.1.1", "novel")], ("Protein_PB.1.1", [])),
+    # The proteins of the custom annotation come after UniProt and the databases
+    ([("MYGENE1.t1", "custom"), ("NP_000005", "refseq"), ("ENSP00000325785", "ensembl")],
+     ("ENSP00000325785", ["NP_000005", "MYGENE1.t1"])),
+    ([("MYGENE1.t1", "custom"), ("A0A024R1K6", "trembl")], ("A0A024R1K6", ["MYGENE1.t1"])),
+    ([("MYGENE1.t2", "custom"), ("MYGENE1.t1", "custom")], ("MYGENE1.t1", ["MYGENE1.t2"])),
     # Duplicated rows are reported once
     ([("P0SYA1", "swissprot"), ("P0SYA1", "swissprot")], ("P0SYA1", [])),
 ])
@@ -739,3 +744,25 @@ def test_end_to_end_gff3_with_custom_features(synthetic_dir, run_script, tmp_pat
     plain = read_tsv(tmp_path / "annotation.gff3")
     assert len(plain) == len(rows)
     assert all(("PosType=" in row[8]) == row[1].startswith("my_") for row in plain)
+
+
+def test_transcript2reference_names_orfs_after_the_custom_annotation(run_script, tmp_path):
+    """
+    A run with no database: parsed_databases.json only has the proteins of the custom annotation. An ORF
+    with the sequence of one of them is associated to it, and is not given a Protein_<isoform> ID.
+    """
+    species_db = tmp_path / "parsed_databases.json"
+    species_db.write_text(json.dumps({"MAAAK": {"custom": ["MYGENE1.t1"]}}))
+    corrected_gtf = tmp_path / "corrected.gtf"
+    corrected_gtf.write_text("".join(f'1\tPacBio\texon\t1001\t2000\t.\t+\t.\ttranscript_id "{isoform}"; gene_id "PB.1";\n'
+                                     for isoform in ("PB.1.1", "PB.1.2")))
+    orfs = tmp_path / "corrected.faa"
+    orfs.write_text(">PB.1.1 PB.1.1.p1|5_aa|0.9|complete|11|28\nMAAAK*\n>PB.1.2 PB.1.2.p1|4_aa|0.9|complete|11|25\nMKKK*\n")
+    protein_assoc = tmp_path / "protein_assoc_data.txt"
+    result = run_script("transcript2reference.py", "--corrected_gtf", corrected_gtf, "--corrected_fasta_proteins", orfs,
+                        "--database", "mytranscripts", "--species_db", species_db,
+                        "--output_assoc", protein_assoc, "--output_nmd", tmp_path / "nmd.txt")
+    assert result.returncode == 0, result.stderr
+    assert [line.split("\t") for line in protein_assoc.read_text().splitlines()] == [
+        ["PB.1.1", "MYGENE1.t1", "custom", "sequence"],
+        ["PB.1.2", "Protein_PB.1.2", "novel", "sequence"]]
