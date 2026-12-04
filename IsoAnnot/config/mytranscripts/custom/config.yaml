@@ -1,0 +1,26 @@
+# A run with no database: a species that is not in Ensembl or RefSeq, or a run that only uses your own annotation.
+# Launch it with --database mytranscripts --species custom, and give your files with --config:
+#   genome_fasta        the genome FASTA, not gzipped
+#   custom_annotation   your annotation of the species, a GFF3 or a GTF. It can also hold features of your own
+#   gtf_cdna            the isoforms as a GTF, or fasta_cdna as a FASTA
+# species_name and prefix name the output file and the folders of the run.
+# To add what the species has (its UniProt proteome, the addresses of one database), copy this file, fill it in
+# and give it with --configfile.
+
+# Scientific name, as Dfam knows it (Danio rerio). RepeatMasker needs it: without it, its layer is left out
+species:
+species_name: custom
+prefix: Custom
+db: mytranscripts
+transcript_versioned: True
+
+# The UniProt proteome of the species, for the UniProt and PhosphoSitePlus features and the UniProt protein IDs.
+# Without them that layer is left out
+# uniprot_fasta:
+#   - https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/reference_proteomes/Eukaryota/UP000000437/UP000000437_7955.fasta.gz
+# uniprot_dat:
+#   - https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/reference_proteomes/Eukaryota/UP000000437/UP000000437_7955.dat.gz
+
+nls_model: Model4
+nls_threshold_import: 0.7
+nls_threshold_cnls: 0.3

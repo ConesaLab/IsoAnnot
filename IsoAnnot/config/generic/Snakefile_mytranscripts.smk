@@ -35,17 +35,40 @@ def select_fasta_cdna(wildcards):
 def select_gtf(wildcards):
     return rules.run_sqanti.output.gtf
 
+# A long-read run uses the databases whose addresses are in the species config (has_database): both, one or
+# none. The user's custom annotation (custom_annotation) is one more reference, and the only one without them.
+def reference_gtf_parts(wildcards):
+    # The annotations SQANTI3 compares the isoforms with: Ensembl, or RefSeq when there is no Ensembl, and the
+    # gene models of the custom annotation
+    parts = []
+    if has_database("ensembl"):
+        parts.extend(rules.prepare_ensembl_gtf.output)
+    elif has_database("refseq"):
+        parts.extend(rules.prepare_refseq_gtf.output)
+    if config.get("custom_annotation"):
+        parts.append(rules.prepare_custom_annotation.output.gtf)
+    return parts
+
 def select_reference_gtf(wildcards):
-    return rules.prepare_ensembl_gtf.output
+    custom = config.get("custom_annotation")
+    if has_database("ensembl") and not custom:
+        return rules.prepare_ensembl_gtf.output
+    if not has_database("ensembl") and not has_database("refseq"):
+        if not custom:
+            sys.exit("ERROR: The configuration has no Ensembl or RefSeq addresses, so the run needs your annotation of "
+                     "the species as the reference: --config custom_annotation=/abs/annotation.gff3 (a GFF3 or a GTF)")
+        return rules.prepare_custom_annotation.output.gtf
+    # Two annotations in one GTF, or the RefSeq GTF with the chromosome names of the genome
+    return rules.merge_reference_gtfs.output
 
 def select_genome(wildcards):
-    # Always the Ensembl genome today, also in refseq mode
-    return rules.prepare_ensembl_reference.output
+    # The Ensembl genome, or the genome of the user (genome_fasta) in a run without Ensembl
+    return user_genome() or rules.prepare_ensembl_reference.output
 
 def select_chromosome_names(wildcards):
-    # The table that translates chromosome names to those of the genome: NCBI's chr2acc today.
-    # A source whose names already match the genome will return [].
-    return rules.get_refseq_acc.output
+    # The table that translates chromosome names to those of the genome: NCBI's chr2acc.
+    # Without it the names are used as they come.
+    return rules.get_refseq_acc.output if config.get("refseq_chr_accessions") else []
 
 def select_gtf_chromosome_names(wildcards):
     # The same table, only when the chromosomes of select_gtf are not named as in the genome
@@ -53,19 +76,22 @@ def select_gtf_chromosome_names(wildcards):
 
 # The next three answer with one entry per reference database, so a run can later have one, both or more.
 # A database that is left out gives the rule an empty input.
+def _of_the_databases(files):
+    return {database: database_files for database, database_files in files.items() if has_database(database)}
+
 def select_reference_proteins(wildcards):
-    return {"ensembl": rules.get_ensembl_proteins.output.fa,
-            "refseq": rules.prepare_refseq_proteins.output}
+    return _of_the_databases({"ensembl": rules.get_ensembl_proteins.output.fa,
+                              "refseq": rules.prepare_refseq_proteins.output})
 
 def select_reference_protein_gtfs(wildcards):
     # The annotations that place the reference proteins on the genome
-    return {"ensembl": rules.prepare_ensembl_gtf.output,
-            "refseq": rules.prepare_refseq_gtf.output if config.get("refseq_gtf") else []}
+    return _of_the_databases({"ensembl": rules.prepare_ensembl_gtf.output,
+                              "refseq": rules.prepare_refseq_gtf.output})
 
 def select_downloaded_gtfs(wildcards):
     # The annotations as downloaded: they give the form of the protein IDs of each database
-    return {"ensembl": rules.get_ensembl_gtf.output,
-            "refseq": rules.get_refseq_gtf.output}
+    return _of_the_databases({"ensembl": rules.get_ensembl_gtf.output,
+                              "refseq": rules.get_refseq_gtf.output})
 
 def select_sqanti_classification(wildcards):
     return rules.run_sqanti.output.classification

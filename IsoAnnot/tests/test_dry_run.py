@@ -657,3 +657,234 @@ def test_dry_run_plans_of_the_three_modes_are_unchanged(dry_run, tmp_path, synth
             handle.write(plan)
     with open(plan_file) as handle:
         assert plan == handle.read()
+
+
+def test_dry_run_custom_annotation_on_top_of_the_databases(dry_run, tmp_path, synthetic_dir):
+    """
+    A long-read run with the databases and a custom annotation: SQANTI3 compares the isoforms with the Ensembl
+    GTF and the gene models of the custom annotation in one GTF, the proteins of the custom annotation name
+    the isoforms and place UniProt entries by sequence, and the features layer reads the converted gene models.
+    The ORFs of SQANTI3 are not used to place UniProt entries, as in a run without the custom annotation.
+    """
+    custom = synthetic_dir / "ensembl.gtf"
+    result = dry_run("mytranscripts", f"gtf_cdna={custom}", f"custom_annotation={custom}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert jobs["prepare_custom_annotation"] == 1 and jobs["merge_reference_gtfs"] == 1
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    genome = f"{config_dir}/ensembl/Homo_sapiens.GRCh38.dna.primary_assembly.fa"
+    custom_gtf, custom_proteins = f"{config_dir}/custom/custom_gene_models.gtf", f"{config_dir}/custom/custom_proteins.faa"
+    assert (f"custom_gene_models.py --custom_annotation {custom} --genome_fasta {genome} --chr_ref {config_dir}/refseq/chr2acc "
+            f"--output_gtf {custom_gtf} --output_proteins {custom_proteins} ") in planned_command(result.stdout, "custom_gene_models.py")
+    assert (f"--gtfs {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf {custom_gtf} --chr_ref {config_dir}/refseq/chr2acc "
+            f"--output {config_dir}/custom/reference_annotation.gtf ") in planned_command(result.stdout, "merge_reference_gtfs.py")
+    commands = " ".join(result.stdout.split())
+    assert f"--refGTF {config_dir}/custom/reference_annotation.gtf --refFasta {genome} " in commands
+    assert f"--ref_gtf {config_dir}/custom/reference_annotation.gtf " in planned_command(result.stdout, "check_chromosomes.py")
+    assert f" --custom_fasta {custom_proteins} --output " in planned_command(result.stdout, "parse_protein_databases.py")
+    assert (f" --anchor links --extra_fasta {custom_proteins} --extra_gtf {custom_gtf} &> "
+            in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py"))
+    assert f" --gene_models {custom_gtf} --output_transcript " in planned_command(result.stdout, "layer_custom_features.py")
+
+
+def test_dry_run_sequence_anchor_uses_the_orfs(dry_run, tmp_path, synthetic_dir):
+    """With uniprot_anchor=both a long-read run also places UniProt entries through the ORFs that SQANTI3 predicts."""
+    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", "uniprot_anchor=both")
+    assert result.returncode == 0, result.stdout + result.stderr
+    output = f"{tmp_path}/data/Hsapiens/output/mytranscripts"
+    assert (f" --anchor both --extra_fasta {output}/sqanti_corrected.faa --extra_gtf {output}/sqanti_corrected.cds.gff3 &> "
+            in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py"))
+
+
+CUSTOM_CONFIG_DIR = os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "custom")
+
+
+@pytest.fixture
+def dry_run_no_database(dry_run, synthetic_dir):
+    """Dry run of --database mytranscripts --species custom, with the files of the synthetic dataset as the user's."""
+    def _run(*config, files=("genome_fasta", "custom_annotation", "gtf_cdna"), configfile=None):
+        given = {"genome_fasta": synthetic_dir / "genome.fa", "custom_annotation": synthetic_dir / "ensembl.gtf",
+                 "gtf_cdna": synthetic_dir / "ensembl.gtf"}
+        return dry_run("mytranscripts", *[f"{key}={given[key]}" for key in files], *config,
+                       snakefile=os.path.join(CUSTOM_CONFIG_DIR, "Snakefile.smk"),
+                       configfile=configfile or os.path.join(CUSTOM_CONFIG_DIR, "config.yaml"))
+    return _run
+
+
+def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
+    """
+    A run with no database: the genome and the annotation are the user's, nothing is downloaded from Ensembl,
+    RefSeq, UniProt, BioMart or miRWalk, and the layers that need them are left out with a warning.
+    """
+    result = dry_run_no_database("species_name=mybug", "prefix=Mybug")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    downloads = sorted(rule for rule in jobs if rule.startswith(("get_", "install_")))
+    assert downloads == ["get_pfam_clan", "get_pfam_clan_desc"]
+    for rule in ("layer_go", "layer_reactome", "layer_mirna_bs", "layer_uniprot", "layer_repeatmasker",
+                 "get_genomic_coordinates", "merge_reference_gtfs", "get_biomart_table"):
+        assert rule not in jobs, rule
+    for rule in ("prepare_custom_annotation", "run_sqanti", "transcript_to_reference", "parse_protein_databases",
+                 "layer_exons", "layer_junctions", "layer_nmd", "layer_utrscan", "layer_interproscan", "layer_nls",
+                 "layer_custom_features", "tappas_annotation", "renameFeatures"):
+        assert jobs[rule] == 1, rule
+
+    genome, annotation = synthetic_dir / "genome.fa", synthetic_dir / "ensembl.gtf"
+    custom_dir = f"{tmp_path}/data/Mybug/config/custom"
+    commands = " ".join(result.stdout.split())
+    assert (f"custom_gene_models.py --custom_annotation {annotation} --genome_fasta {genome} --chr_ref --require_gene_models "
+            f"--output_gtf {custom_dir}/custom_gene_models.gtf ") in commands
+    assert f"--refGTF {custom_dir}/custom_gene_models.gtf --refFasta {genome} " in commands
+    assert (f"parse_protein_databases.py --uniprot_fasta --ensembl_fasta --refseq_fasta --ensembl_gtf --refseq_gtf "
+            f"--custom_fasta {custom_dir}/custom_proteins.faa --output ") in commands
+    assert f"--chr_ref --genome_fasta {genome} --gene_models {custom_dir}/custom_gene_models.gtf " in commands
+    assert f"{tmp_path}/data/Mybug/mybug_tappas_mytranscripts_annotation_file.gff3_mod" in result.stdout
+
+    warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
+    assert warnings == [
+        "WARNING: The UniProt and PhosphoSitePlus layer is left out: the configuration has no uniprot_fasta and "
+        "uniprot_dat (the addresses of the UniProt proteome of the species).",
+        "WARNING: The RepeatMasker layer is left out: RepeatMasker needs the species (species: a name that Dfam "
+        "knows, such as Danio rerio)."]
+
+
+def test_dry_run_no_database_fasta_input(dry_run_no_database, tmp_path, synthetic_dir):
+    """Isoforms given as a FASTA: the GMAP index of the user's genome is not kept in the folder of the Ensembl files."""
+    result = dry_run_no_database(f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}", files=("genome_fasta", "custom_annotation"))
+    assert result.returncode == 0, result.stdout + result.stderr
+    commands = " ".join(result.stdout.split())
+    assert f"gmap_build -D {tmp_path}/data/Custom/config/genome -d gmap_index {synthetic_dir / 'genome.fa'} " in commands
+    assert f"-x {tmp_path}/data/Custom/config/genome/gmap_index/gmap_index --fasta " in commands
+
+
+def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, tmp_path, synthetic_dir):
+    """
+    With the UniProt addresses of the species, a run with no database has the UniProt layer: the entries are
+    placed through the proteins of the custom annotation and the ORFs of SQANTI3. GO, Reactome and the miRNA
+    sites cannot be made, so they are left out with one warning each when the configuration asks for them.
+    """
+    configfile = tmp_path / "my_species.yaml"
+    configfile.write_text("species: Danio rerio\n"
+                          "uniprot_fasta:\n  - https://host/p/UP1_7955.fasta.gz\n"
+                          "uniprot_dat:\n  - https://host/p/UP1_7955.dat.gz\n"
+                          "layer_go: si\nreactome: https://host/p/Ensembl2Reactome.txt\n"
+                          'mirna_regions_to_use: ["3UTR"]\n')
+    result = dry_run_no_database(configfile=str(configfile))
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert jobs["layer_uniprot"] == 1 and jobs["get_uniprot_data"] == 1 and jobs["layer_repeatmasker"] == 1
+    for rule in ("layer_go", "layer_reactome", "get_reactome", "layer_mirna_bs", "get_biomart_table", "get_mirwalk"):
+        assert rule not in jobs, rule
+    custom_dir, output = f"{tmp_path}/data/Custom/config/custom", f"{tmp_path}/data/Custom/output/mytranscripts"
+    coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert "--refseq_fasta --ensembl_fasta --uniprot_parsed " in coordinates
+    assert "--refseq_gtf --ensembl_gtf --output_protein " in coordinates
+    assert (f"--chr_ref --biomart_host --anchor links --extra_fasta {custom_dir}/custom_proteins.faa {output}/sqanti_corrected.faa "
+            f"--extra_gtf {custom_dir}/custom_gene_models.gtf {output}/sqanti_corrected.cds.gff3 &> ") in coordinates
+    assert "-species \"Danio rerio\" " in result.stdout
+    warnings = [line.split(":")[1].strip() for line in result.stderr.splitlines() if line.startswith("WARNING")]
+    assert warnings == ["The GO layer is left out", "The Reactome layer is left out", "The miRNA layer is left out"]
+
+
+def hsapiens_config_without(tmp_path, prefixes):
+    """The human long-read configuration without the keys that start with one of the prefixes."""
+    import yaml
+    with open(os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "hsapiens", "config.yaml")) as handle:
+        config = {key: value for key, value in yaml.safe_load(handle).items() if not key.startswith(prefixes)}
+    configfile = tmp_path / "config.yaml"
+    configfile.write_text(yaml.safe_dump(config))
+    snakefile = tmp_path / "Snakefile.smk"
+    snakefile.write_text(f'configfile: "{configfile}"\n\n'
+                         f'include: "{os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_mytranscripts.smk")}"\n')
+    return str(snakefile), str(configfile)
+
+
+def test_dry_run_only_ensembl(dry_run, tmp_path, synthetic_dir):
+    """
+    A long-read run with Ensembl and no RefSeq: no RefSeq file is downloaded, the scripts get no chromosome
+    table and no RefSeq proteins, and the ORFs of SQANTI3 also place the UniProt entries. The miRNA layer
+    needs the chromosome table of NCBI, so it is left out.
+    """
+    snakefile, configfile = hsapiens_config_without(tmp_path, ("refseq_",))
+    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", snakefile=snakefile, configfile=configfile)
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert not [rule for rule in jobs if "refseq" in rule or "mirwalk" in rule or "mirna" in rule]
+    assert jobs["layer_go"] == 1 and jobs["layer_reactome"] == 1 and jobs["layer_uniprot"] == 1
+    ensembl_dir, output = f"{tmp_path}/data/Hsapiens/config/ensembl", f"{tmp_path}/data/Hsapiens/output/mytranscripts"
+    commands = " ".join(result.stdout.split())
+    assert f"--refGTF {ensembl_dir}/Homo_sapiens.GRCh38.115.chr.gtf --refFasta {ensembl_dir}/Homo_sapiens.GRCh38.dna.primary_assembly.fa " in commands
+    coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert f"--refseq_fasta --ensembl_fasta {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa " in coordinates
+    assert f"--refseq_gtf --ensembl_gtf {ensembl_dir}/Homo_sapiens.GRCh38.115.chr.gtf " in coordinates
+    assert (f"--chr_ref --biomart_host e115.ensembl.org --anchor links --extra_fasta {output}/sqanti_corrected.faa "
+            f"--extra_gtf {output}/sqanti_corrected.cds.gff3 &> ") in coordinates
+    assert f"--ensembl_fasta {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa --refseq_fasta --ensembl_gtf " in planned_command(result.stdout, "parse_protein_databases.py")
+    assert [line for line in result.stderr.splitlines() if line.startswith("WARNING")] == [
+        "WARNING: The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no refseq_chr_accessions."]
+
+
+def test_dry_run_only_refseq(dry_run, tmp_path, synthetic_dir):
+    """
+    A long-read run with RefSeq and no Ensembl: the user gives the genome, and the reference of SQANTI3 is the
+    RefSeq GTF with the chromosome names of the genome. GO and Reactome are left out.
+    """
+    snakefile, configfile = hsapiens_config_without(tmp_path, ("ensembl_",))
+    genome = synthetic_dir / "genome.fa"
+    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", f"genome_fasta={genome}",
+                     snakefile=snakefile, configfile=configfile)
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert not [rule for rule in jobs if "ensembl" in rule]
+    assert "layer_go" not in jobs and "layer_reactome" not in jobs and "get_biomart_table" not in jobs
+    assert jobs["layer_mirna_bs"] == 1 and jobs["layer_uniprot"] == 1
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    assert (f"--gtfs {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf --chr_ref {config_dir}/refseq/chr2acc "
+            f"--output {config_dir}/custom/reference_annotation.gtf ") in planned_command(result.stdout, "merge_reference_gtfs.py")
+    assert f"--refGTF {config_dir}/custom/reference_annotation.gtf --refFasta {genome} " in " ".join(result.stdout.split())
+    coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert f"--refseq_fasta {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_protein.faa --ensembl_fasta --uniprot_parsed " in coordinates
+    assert "--extra_fasta " in coordinates
+    warnings = [line.split(":")[1].strip() for line in result.stderr.splitlines() if line.startswith("WARNING")]
+    assert warnings == ["The GO layer is left out", "The Reactome layer is left out"]
+
+
+@pytest.mark.parametrize("files, config, message", [
+    (("custom_annotation", "gtf_cdna"), [],
+     "ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: --config genome_fasta=/abs/genome.fa"),
+    (("genome_fasta", "gtf_cdna"), [],
+     "ERROR: The configuration has no Ensembl or RefSeq addresses, so the run needs your annotation of the species as the reference"),
+    (("custom_annotation", "gtf_cdna"), ["genome_fasta=/data/genome.fa.gz"],
+     "ERROR: genome_fasta has to be a plain FASTA, because SQANTI3 does not read a gzipped genome."),
+    (("genome_fasta", "custom_annotation", "gtf_cdna"), ["ensembl_gtf=https://host/p/annotation.gtf.gz"],
+     "ERROR: The configuration has ensembl_gtf but not ensembl_reference, ensembl_proteins."),
+])
+def test_dry_run_no_database_missing_input(dry_run_no_database, files, config, message):
+    """What a run with no database needs is asked for while the job graph is built, before any job runs."""
+    result = dry_run_no_database(*config, files=files)
+    assert result.returncode != 0
+    assert message in " ".join((result.stdout + result.stderr).split())
+    assert "Job stats:" not in result.stdout
+
+
+def test_dry_run_genome_fasta_with_ensembl_stops(dry_run, synthetic_dir):
+    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", f"genome_fasta={synthetic_dir / 'genome.fa'}")
+    assert result.returncode != 0
+    assert "ERROR: genome_fasta is for runs without the Ensembl database." in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("database", ["ensembl", "refseq"])
+def test_dry_run_reference_modes_need_both_databases(dry_run, tmp_path, database):
+    """The reference modes still need the files of both databases, and say so instead of a KeyError."""
+    import yaml
+    with open(os.path.join(ISOANNOT_DIR, "config", database, "hsapiens", "config.yaml")) as handle:
+        config = {key: value for key, value in yaml.safe_load(handle).items() if not key.startswith("refseq_")}
+    configfile = tmp_path / "config.yaml"
+    configfile.write_text(yaml.safe_dump(config))
+    snakefile = tmp_path / "Snakefile.smk"
+    snakefile.write_text(f'configfile: "{configfile}"\n\n'
+                         f'include: "{os.path.join(ISOANNOT_DIR, "config", "generic", f"Snakefile_{database}.smk")}"\n')
+    result = dry_run(database, snakefile=str(snakefile), configfile=str(configfile))
+    assert result.returncode != 0
+    assert (f"ERROR: --database {database} needs the Ensembl and RefSeq addresses of the species, and the configuration has no "
+            f"refseq_chr_accessions, refseq_gtf, refseq_proteins.") in " ".join((result.stdout + result.stderr).split())
