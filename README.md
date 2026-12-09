@@ -266,7 +266,7 @@ A tab-separated GFF3 with nine columns. Lines that start with `#` are ignored.
 
 | Column | What to write |
 |---|---|
-| 1. seqid | Where the feature is: a chromosome, a transcript of your annotation, or one of your isoforms (see below). |
+| 1. seqid | Where the feature is: a chromosome, a transcript of your annotation or of Ensembl or RefSeq, or one of your isoforms (see below). |
 | 2. source | A name for the experiment or tool, for example `my_m6A_experiment`. tappAS groups the features by this name. `tappAS` itself cannot be used. |
 | 3. feature | The kind of feature, for example `m6A_site`. |
 | 4, 5. start, end | The first and last position, counted from 1. |
@@ -308,7 +308,7 @@ PB.12.2	my_proteomics	phosphosite	85	85	.	.	.	ID=pS_4; PosType=P
 - A protein feature is given as the genome positions of its codons. It covers every amino acid whose codon it touches. The stop codon is not an amino acid.
 - The chromosome names are those of the genome FASTA of the run (`22` for the Ensembl genome). Other names of the same chromosome (`chr22`, `NC_000022.11`) are accepted when the chromosome table of the run knows them.
 
-**2. On a transcript of your annotation.** Column 1 is the ID of a transcript of the gene models in the file, and start and end are positions on that transcript (`PosType=T`) or on its protein (`PosType=P`). Use it when what you know is tied to a gene model, for example "residues 160 to 180 of protein X".
+**2. On a transcript of an annotation.** Column 1 is the ID of a transcript, and start and end are positions on that transcript (`PosType=T`) or on its protein (`PosType=P`). The transcript can be one of the gene models of your annotation, or one of the Ensembl or RefSeq annotation that the run uses (`ENST00000249014`, `NM_152243.3`). Use it when what you know is tied to a gene model, for example "residues 160 to 180 of protein X".
 
 ```
 MYGENE1.t1	my_predictor	binding_domain	160	180	.	.	.	ID=dom_3; PosType=P
@@ -321,7 +321,8 @@ PB.12.1	my_predictor	binding_domain	160	180	.	.	.	ID=dom_3; PosType=P
 PB.12.2	my_predictor	binding_domain	60	80	.	.	.	ID=dom_3; PosType=P
 ```
 
-- The transcript must be in the file with its exons, and with its CDS for a protein feature.
+- A transcript of your annotation must be in your files with its exons, and with its CDS for a protein feature.
+- An Ensembl or RefSeq transcript must be in the annotation of the release that the run uses (the `ensembl_gtf` and `refseq_gtf` of the configuration). Its ID can be written with or without the version. With a version that is not the one of that release, the feature is still placed, on the transcript of the release, and the log of the layer says how many features are in that case.
 - A protein feature is written only for the isoforms that read those bases in the same frame as the transcript, so that the residues are the same.
 
 **3. On one of your isoforms.** Column 1 is the ID of an isoform of the run, and the positions are counted on it. The line is copied with its `ID`, `Name`, `Desc` and `PosType`.
@@ -339,11 +340,11 @@ PB.12.1	my_uORF_tool	uORF	10	40	.	.	.	ID=uORF_1; PosType=T
 - **A protein feature is not inside the CDS** of the isoform, or the isoform reads it in another frame (second way).
 - **The feature is on the other strand.** A feature with `+` or `-` is only written for isoforms of that strand. A feature with `.` is written for both.
 - **The feature is outside every exon**, such as a peak in a promoter or a variant in an intron.
-- **Its positions are outside the transcript or the isoform** of column 1, or outside its protein, or a protein feature is given on a transcript without a CDS.
+- **Its positions are outside the transcript or the isoform** of column 1, or outside its protein, or a protein feature is given on a transcript without a CDS. The protein of an Ensembl or RefSeq transcript does not count its stop codon.
 
 The features that no isoform gets are listed, with the reason and the line of your file, in `layer_custom_left_out.tsv` (in the `layers` folder of the run), and the log of the layer gives the number of features read, written and left out for each reason. With several files, the line is written with the name of its file (`my_m6A_sites.gff3:12`).
 
-The run stops, and names the lines, when a line has no 9 columns, a wrong start or end, no `ID` or one with spaces, a `PosType` other than `T` or `P`, `tappAS` as source, or a column 1 that is not a chromosome of the genome, a transcript of your annotation or an isoform of the run.
+The run stops, and names the lines, when a line has no 9 columns, a wrong start or end, no `ID` or one with spaces, a `PosType` other than `T` or `P`, `tappAS` as source, or a column 1 that is not a chromosome of the genome, a transcript of your annotation, a transcript of the Ensembl or RefSeq annotation of the run or an isoform of the run.
 
 ### Layers available for each species
 

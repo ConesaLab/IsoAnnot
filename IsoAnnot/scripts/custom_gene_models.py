@@ -7,17 +7,18 @@ The custom annotation is one more reference, next to Ensembl and RefSeq. Its oth
 features, which layer_custom_features.py reads.
 """
 
-import argparse, logging, os, sys
+import argparse, logging, os, re, sys
 from collections import Counter
 from Bio.Seq import Seq
 from IsoAnnot import (openfile, argparse_nullable, read_chr_ref_acc, parse_annotation_attributes, clean_gff3_id,
-                      annotation_files, GENE_MODEL_PART_TYPES)
+                      annotation_files, normalize_id, GENE_MODEL_PART_TYPES)
 from transcripts_from_genome import read_genome, COMPLEMENT, LINE_WIDTH
 
 UTR_TYPES = {"utr", "five_prime_utr", "three_prime_utr", "5utr", "3utr"}
+TRANSCRIPT_ID_REGEX = re.compile(r'transcript_id "([^"]+)"')
 
 
-def read_transcripts(annotation_filenames):
+def read_transcripts(annotation_filenames, wanted=None):
     """
     Transcripts of a GFF3 or a GTF, from its exon, CDS and UTR lines. In a GFF3 the transcript of a line
     is its Parent and the gene is the Parent of the transcript; in a GTF they are transcript_id and gene_id.
@@ -26,8 +27,10 @@ def read_transcripts(annotation_filenames):
     Several files are read as one. A transcript with lines in two files stops the run: it would be one
     transcript with the exons of both.
 
-    :return: {transcript ID: {"chrom", "strand", "source", "gene", "gene_name", "protein", "exons": [(start, end)],
-              "cds": [(start, end, phase)], "utr": [(start, end)]}}, in the order of the files
+    :param wanted: transcript IDs without version. With it, only those transcripts of a GTF are read: the
+                   GTF of a database has millions of lines, and its other lines are not parsed
+    :return: {transcript ID: {"chrom", "strand", "source", "gene", "gene_name", "protein", "version",
+              "exons": [(start, end)], "cds": [(start, end, phase)], "utr": [(start, end)]}}, in the order of the files
     """
     transcripts, parents, names, files = {}, {}, {}, {}
     for annotation_filename in annotation_files(annotation_filenames):
@@ -35,6 +38,10 @@ def read_transcripts(annotation_filenames):
             for line in read_handler:
                 if line.startswith("##FASTA"):
                     break
+                if wanted is not None:
+                    match = TRANSCRIPT_ID_REGEX.search(line)
+                    if not match or normalize_id(match.group(1)) not in wanted:
+                        continue
                 fields = line.rstrip("\r\n").split("\t")
                 if line.startswith("#") or len(fields) != 9:
                     continue
@@ -57,7 +64,8 @@ def read_transcripts(annotation_filenames):
                 for transcript_id in line_transcripts:
                     transcript = transcripts.setdefault(transcript_id, {
                         "chrom": fields[0], "strand": fields[6], "source": fields[1], "gene": attributes.get("gene_id"),
-                        "gene_name": attributes.get("gene_name"), "protein": None, "exons": [], "cds": [], "utr": []})
+                        "gene_name": attributes.get("gene_name"), "protein": None,
+                        "version": attributes.get("transcript_version"), "exons": [], "cds": [], "utr": []})
                     files.setdefault(clean_gff3_id(transcript_id), set()).add(annotation_filename)
                     block = (int(fields[3]), int(fields[4]))
                     if feature_type == "exon":

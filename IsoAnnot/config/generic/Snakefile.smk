@@ -1688,7 +1688,9 @@ rule layer_custom_features:
         gene_prediction=rules.run_gtftogenepred.output,
         classification=select_sqanti_classification,
         chr_ref=select_chromosome_names,
-        genome=select_genome
+        genome=select_genome,
+        # The annotations of the databases of the run, for the features given on their transcripts
+        database_gtfs=lambda wildcards: [gtf for gtfs in select_reference_protein_gtfs(wildcards).values() for gtf in gtfs]
     output:
         transcript=_output_custom_features("layer_custom_transcript.gtf"),
         protein=_output_custom_features("layer_custom_protein.gtf"),
@@ -1697,7 +1699,7 @@ rule layer_custom_features:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_custom_features.log")
     shell:
         """
-        {install_dir}/scripts/layer_custom_features.py --custom_annotation {input.custom_annotation} --genepred_file {input.gene_prediction} --classification_file {input.classification} --chr_ref {input.chr_ref} --genome_fasta {input.genome} --gene_models {input.gene_models} --output_transcript {output.transcript} --output_protein {output.protein} --output_left_out {output.left_out} &> {log}
+        {install_dir}/scripts/layer_custom_features.py --custom_annotation {input.custom_annotation} --genepred_file {input.gene_prediction} --classification_file {input.classification} --chr_ref {input.chr_ref} --genome_fasta {input.genome} --gene_models {input.gene_models} --output_transcript {output.transcript} --output_protein {output.protein} --output_left_out {output.left_out} --database_gtfs {input.database_gtfs} &> {log}
         """
 
 # GET EVERYTHING TOGETHER

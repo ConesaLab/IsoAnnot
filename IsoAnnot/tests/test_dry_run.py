@@ -606,6 +606,10 @@ def test_dry_run_custom_annotation(dry_run, tmp_path, database):
             f"{tmp_path}/data/Hsapiens/config/{database}/genePrediction.txt") in commands
     assert (f"--output_transcript {layers}/layer_custom_transcript.gtf --output_protein {layers}/layer_custom_protein.gtf "
             f"--output_left_out {layers}/layer_custom_left_out.tsv") in commands
+    # The annotations of both databases, for the features given on their transcripts
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    assert (f"--database_gtfs {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf "
+            f"{config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf &> ") in planned_command(result.stdout, "layer_custom_features.py")
     merge = commands[commands.index("t2goAnnotationFile.py"):]
     blocks = {option: merge.split(f"--{option} ")[1].split(" --")[0].split()
               for option in ("input_transcripts", "input_protein")}
@@ -759,6 +763,7 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
     assert (f"parse_protein_databases.py --uniprot_fasta --ensembl_fasta --refseq_fasta --ensembl_gtf --refseq_gtf "
             f"--custom_fasta {custom_dir}/custom_proteins.faa --output ") in commands
     assert f"--chr_ref --genome_fasta {genome} --gene_models {custom_dir}/custom_gene_models.gtf " in commands
+    assert "layer_custom_left_out.tsv --database_gtfs &> " in commands
     assert f"{tmp_path}/data/Mybug/mybug_tappas_mytranscripts_annotation_file.gff3_mod" in result.stdout
 
     warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]

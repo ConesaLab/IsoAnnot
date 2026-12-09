@@ -178,9 +178,130 @@ def test_several_files_with_lines_that_cannot_be_used(run_layer, tmp_path):
     assert (f"ERROR:root:1 lines of {tmp_path}/custom_1.gff3 cannot be used. Correct them and run IsoAnnot again:\n"
             f"- 1 lines have no ID in the attributes (lines 2)\n"
             f"2 lines of {tmp_path}/custom_2.gff3 cannot be used. Correct them and run IsoAnnot again:\n"
-            f"- 2 lines have a column 1 that is not a chromosome of the genome, a transcript of the custom annotation "
-            f"or an isoform of the run (lines 2, 3)") in result.stderr
+            f"- 2 lines have a column 1 that is not a chromosome of the genome, a transcript of the custom annotation, "
+            f"a transcript of the Ensembl or RefSeq annotation of the run or an isoform of the run (lines 2, 3)") in result.stderr
     assert transcript is None
+
+
+# The annotations of the databases of the run, as the pipeline prepares them. The Ensembl transcript has the
+# exons and the CDS of MYGENE1.t1 (PB.12.1), and its version apart from its ID. The RefSeq one is MGENE.t1
+# (M.1) on the chromosome name of NCBI. A GTF leaves the stop codon out of the CDS.
+ENSEMBL_GTF = "".join(
+    f'22\thavana\t{feature}\t{start}\t{end}\t.\t+\t{phase}\tgene_id "ENSG00000000101"; gene_version "7"; '
+    f'transcript_id "{transcript}"; transcript_version "2"; gene_name "MYGENE1";\n'
+    for transcript, lines in [
+        ("ENST00000000101", [("transcript", 1000, 3500, "."), ("exon", 1000, 1200, "."), ("exon", 2000, 2299, "."),
+                             ("exon", 3000, 3500, "."), ("CDS", 1049, 1200, "0"), ("CDS", 2000, 2299, "1"),
+                             ("CDS", 3000, 3444, "1"), ("stop_codon", 3445, 3447, "0")]),
+        ("ENST00000000999", [("exon", 1000, 1200, ".")])]
+    for feature, start, end, phase in lines)
+REFSEQ_GTF = "".join(
+    f'NC_000022.11\tBestRefSeq\t{feature}\t{start}\t{end}\t.\t-\t{phase}\tgene_id "MGENE"; transcript_id "NM_000101.3";\n'
+    for feature, start, end, phase in [("exon", 5000, 5099, "."), ("exon", 6000, 6199, "."), ("CDS", 5013, 5099, "0"),
+                                       ("CDS", 6000, 6179, "0")])
+
+
+@pytest.fixture
+def database_gtfs(tmp_path):
+    """--chr_ref and --database_gtfs with the two annotations above."""
+    ensembl, refseq, chr_ref = tmp_path / "ensembl.gtf", tmp_path / "refseq.gtf", tmp_path / "chr2acc"
+    ensembl.write_text(ENSEMBL_GTF)
+    refseq.write_text(REFSEQ_GTF)
+    chr_ref.write_text("#Chromosome\tAccession.version\n22\tNC_000022.11\n")
+    return ["--chr_ref", chr_ref, "--database_gtfs", ensembl, refseq]
+
+
+@pytest.mark.parametrize("ensembl_id, refseq_id", [("ENST00000000101", "NM_000101"), ("ENST00000000101.2", "NM_000101.3"),
+                                                   ("transcript:ENST00000000101", "NM_000101.3")])
+def test_features_on_database_transcripts(run_layer, database_gtfs, ensembl_id, refseq_id):
+    """
+    Column 1 can be a transcript of the Ensembl or RefSeq annotation of the run, with or without its
+    version. The numbers are those of the same features on MYGENE1.t1 and MGENE.t1 (test_documentation_example
+    and test_minus_strand): the positions go to the genome through the exons of the transcript, also from
+    the chromosome name of NCBI, and then to every isoform that contains them.
+    """
+    result, transcript, protein, left_out = run_layer(
+        f"{ensembl_id}\tmy_predictor\tbinding_domain\t160\t180\t.\t.\t.\tID=dom_3; PosType=P\n"
+        f"{ensembl_id}\tmy_predictor\tbinding_domain\t120\t180\t.\t.\t.\tID=dom_4; PosType=P\n"
+        f"{refseq_id}\tmy_exp\tmotif\t190\t210\t.\t.\t.\tID=d\n"
+        f"{refseq_id}\tmy_exp\tresidue\t27\t27\t.\t.\t.\tID=e; PosType=P\n", *database_gtfs)
+    assert result.returncode == 0, result.stderr
+    assert transcript == ["M.1\tmy_exp\tmotif\t190\t210\t.\t.\t.\tID=d; PosType=T"]
+    assert protein == ["M.1\tmy_exp\tresidue\t27\t27\t.\t.\t.\tID=e; PosType=P"] + DOCUMENTATION_PROTEIN[:2] + [DOCUMENTATION_PROTEIN[3]]
+    assert left_out == ["line\tID\tcolumn_1\tstart\tend\tPosType\treason"]
+    assert ("0 on transcripts of the custom annotation and 0 on isoforms of the run. 4 on transcripts of the Ensembl or "
+            "RefSeq annotation. 0 gene model lines are not features.") in result.stderr
+    assert "WARNING" not in result.stderr
+
+
+def test_database_transcript_follows_the_rules_of_the_custom_annotation(run_layer, database_gtfs):
+    """
+    A feature on a database transcript is left out for the reasons of one on a transcript of the custom
+    annotation: positions outside the transcript or its protein, a protein feature on a transcript without
+    CDS, and a piece no isoform has whole. The stop codon is not an amino acid: the protein has 299.
+    """
+    result, transcript, protein, left_out = run_layer(
+        "ENST00000000101\tmy_exp\tresidue\t299\t299\t.\t.\t.\tID=last; PosType=P\n"
+        "ENST00000000101\tmy_exp\tresidue\t300\t300\t.\t.\t.\tID=stop; PosType=P\n"
+        "ENST00000000101\tmy_exp\tsite\t1000\t1010\t.\t.\t.\tID=after_the_transcript\n"
+        "ENST00000000999\tmy_exp\tresidue\t5\t5\t.\t.\t.\tID=no_cds; PosType=P\n"
+        "NM_000101.3\tmy_exp\tsite\t1\t300\t.\t.\t.\tID=whole_transcript\n", *database_gtfs,
+        isoforms={name: ISOFORMS[name] for name in ("PB.12.1", "M.2", "M.3")})
+    assert result.returncode == 0, result.stderr
+    assert transcript == []
+    assert protein == ["PB.12.1\tmy_exp\tresidue\t299\t299\t.\t.\t.\tID=last; PosType=P"]
+    assert left_out[1:] == [
+        "2\tstop\tENST00000000101\t300\t300\tP\tpositions outside the transcript of the annotation, or outside its protein",
+        "3\tafter_the_transcript\tENST00000000101\t1000\t1010\tT\tpositions outside the transcript of the annotation, or outside its protein",
+        "4\tno_cds\tENST00000000999\t5\t5\tP\tprotein feature on a transcript of an annotation that has no CDS",
+        "5\twhole_transcript\tNM_000101.3\t1\t300\tT\tno isoform contains the whole feature in one piece"]
+
+
+def test_database_transcript_of_another_version(run_layer, database_gtfs):
+    """A version that is not the one of the annotation is used with one warning, with the number of features and an example."""
+    result, _, protein, _ = run_layer(
+        "ENST00000000101.1\tmy_predictor\tbinding_domain\t160\t180\t.\t.\t.\tID=dom_3; PosType=P\n"
+        "NM_000101.2\tmy_exp\tresidue\t27\t27\t.\t.\t.\tID=e; PosType=P\n"
+        "NM_000101.3\tmy_exp\tresidue\t27\t27\t.\t.\t.\tID=f; PosType=P\n", *database_gtfs)
+    assert result.returncode == 0, result.stderr
+    assert len(protein) == 4
+    assert [line for line in result.stderr.splitlines() if line.startswith("WARNING")] == [
+        "WARNING:root:2 features are on a version of a transcript that is not the one of the annotation of the run, for "
+        "example ENST00000000101.1 (line 1), which is ENST00000000101.2 there. Their positions were read on the transcript "
+        "of the annotation: check that they are the same in both versions."]
+
+
+def test_database_transcript_that_is_not_in_the_annotation_stops_the_run(run_layer, database_gtfs):
+    """A transcript that the annotations of the run do not have stops the run, as any unknown column 1. Without databases too."""
+    line = "ENST00000249014\tmy_exp\tsite\t5\t5\t.\t.\t.\tID=a\n"
+    for extra in (database_gtfs, []):
+        result, _, _, _ = run_layer(line, *extra)
+        assert result.returncode != 0
+        assert ("- 1 lines have a column 1 that is not a chromosome of the genome, a transcript of the custom annotation, a "
+                "transcript of the Ensembl or RefSeq annotation of the run or an isoform of the run (lines 1)") in result.stderr
+
+
+def test_isoform_and_custom_transcript_come_before_the_database(run_layer, database_gtfs, tmp_path):
+    """
+    In the ensembl and refseq modes the isoforms are the transcripts of the database: a line on one of
+    them is copied, as before. A transcript of the custom annotation is also used before the database one.
+    """
+    isoforms = {"ENST00000000101": ISOFORMS["PB.12.1"], "PB.12.2": ISOFORMS["PB.12.2"]}
+    result, transcript, _, _ = run_layer("ENST00000000101\tmy_exp\tsite\t500\t500\t.\t.\t.\tID=a\n", *database_gtfs, isoforms=isoforms)
+    assert result.returncode == 0, result.stderr
+    assert transcript == ["ENST00000000101\tmy_exp\tsite\t500\t500\t.\t.\t.\tID=a; PosType=T"]
+    assert "1 on isoforms of the run. 0 gene model lines" in result.stderr
+
+
+def test_only_the_named_database_transcripts_are_read(tmp_path):
+    """read_transcripts with the IDs wanted skips every other line of a database GTF without parsing it."""
+    from custom_gene_models import read_transcripts
+    gtf = tmp_path / "ensembl.gtf"
+    gtf.write_text(ENSEMBL_GTF + "this line is not a GTF line\n")
+    transcripts = read_transcripts(str(gtf), wanted={"ENST00000000999"})
+    assert list(transcripts) == ["ENST00000000999"]
+    assert transcripts["ENST00000000999"]["exons"] == [(1000, 1200)] and transcripts["ENST00000000999"]["version"] == "2"
+    assert read_transcripts(str(gtf), wanted={"NM_000101"}) == {}
 
 
 def test_gene_models_from_a_gtf(run_layer, tmp_path):
@@ -269,17 +390,17 @@ def test_features_left_out(run_layer):
         "17\tover_the_exon_end\t22\t1195\t1205\tT\tno isoform contains the whole feature in one piece",
         "18\tin_the_5UTR\t22\t1010\t1012\tP\tprotein feature inside the exons of an isoform but not inside its CDS",
         "19\tother_strand\t22\t2100\t2100\tT\tonly isoforms of the other strand have exons there",
-        "20\tafter_the_protein\tMYGENE1.t1\t400\t400\tP\tpositions outside the transcript of the custom annotation, or outside its protein",
-        "21\tafter_the_transcript\tMYGENE1.t1\t1000\t1010\tT\tpositions outside the transcript of the custom annotation, or outside its protein",
-        "22\tno_cds\tNOCDS.t1\t5\t5\tP\tprotein feature on a transcript of the custom annotation that has no CDS",
+        "20\tafter_the_protein\tMYGENE1.t1\t400\t400\tP\tpositions outside the transcript of the annotation, or outside its protein",
+        "21\tafter_the_transcript\tMYGENE1.t1\t1000\t1010\tT\tpositions outside the transcript of the annotation, or outside its protein",
+        "22\tno_cds\tNOCDS.t1\t5\t5\tP\tprotein feature on a transcript of an annotation that has no CDS",
         "23\tafter_the_isoform\tPB.12.2\t700\t710\tT\tpositions outside the isoform, or outside its protein",
         "24\tno_protein\tANTI.1\t1\t5\tP\tpositions outside the isoform, or outside its protein"]
     warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
     assert warnings == [
         "WARNING:root:10 features were left out (1: protein feature inside the exons of an isoform but not inside "
         "its CDS; 1: no isoform contains the whole feature in one piece; 1: only isoforms of the other strand have "
-        "exons there; 2: outside every exon; 1: protein feature on a transcript of the custom annotation that has no "
-        "CDS; 2: positions outside the transcript of the custom annotation, or outside its protein; 2: positions "
+        "exons there; 2: outside every exon; 1: protein feature on a transcript of an annotation that has no "
+        "CDS; 2: positions outside the transcript of the annotation, or outside its protein; 2: positions "
         f"outside the isoform, or outside its protein). They are listed in {result.args[-1]}"]
     assert "INFO:root:1 features were written, as 2 transcript lines and 0 protein lines." in result.stderr
 
@@ -293,8 +414,8 @@ def test_unknown_column_1_stops_the_run(run_layer):
         "PB.99.1\tmy_exp\tsite\t5\t5\t.\t.\t.\tID=not_in_the_run\n")
     assert result.returncode != 0
     assert (f"ERROR:root:2 lines of {result.args[3]} cannot be used. Correct them and run IsoAnnot again:\n"
-            "- 2 lines have a column 1 that is not a chromosome of the genome, a transcript of the custom annotation "
-            "or an isoform of the run (lines 2, 4)") in result.stderr
+            "- 2 lines have a column 1 that is not a chromosome of the genome, a transcript of the custom annotation, "
+            "a transcript of the Ensembl or RefSeq annotation of the run or an isoform of the run (lines 2, 4)") in result.stderr
     assert (transcript, protein, left_out) == (None, None, None)
 
 
@@ -442,7 +563,7 @@ def test_protein_feature_of_the_annotation_needs_the_same_frame(run_layer):
         "MYGENE1.t1\tmy_predictor\tbinding_domain\t160\t180\t.\t.\t.\tID=dom_3; PosType=P\n"), isoforms={"FRAME.1": isoforms["FRAME.1"]})
     assert result.returncode == 0, result.stderr
     assert protein == []
-    assert left_out[1:] == ["15\tdom_3\tMYGENE1.t1\t160\t180\tP\tprotein feature of a transcript of the custom annotation "
+    assert left_out[1:] == ["15\tdom_3\tMYGENE1.t1\t160\t180\tP\tprotein feature of a transcript of an annotation "
                             "that the isoforms read in another frame"]
 
 
