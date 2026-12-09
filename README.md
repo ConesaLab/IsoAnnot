@@ -229,6 +229,7 @@ What such a run writes:
 
 - A layer that the configuration asks for and the run cannot make is left out, with a `WARNING` line at the start of the run that says why.
 - To add the UniProt proteome, the species or the addresses of one database (only Ensembl, or only RefSeq), copy `config/mytranscripts/custom/config.yaml`, fill it in and give it with `--configfile`. A database is used when the configuration has all its addresses. With only some of them the run stops.
+- An annotation without `CDS` lines has no proteins, so the UniProt features are placed only through the ORFs that SQANTI3 predicts for your isoforms: an isoform gets them when its ORF, or the ORF of another isoform of the run, has exactly the sequence of the UniProt entry, and an isoform whose ORF differs from it gets fewer UniProt features than with the proteins of the annotation, or none.
 - With only RefSeq, the genome you give must use the chromosome names of Ensembl (`1`, `22`), as the RefSeq annotation is translated to them.
 - `--database ensembl` and `--database refseq` still need both databases.
 
