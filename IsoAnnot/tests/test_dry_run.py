@@ -979,7 +979,7 @@ def test_dry_run_only_refseq(dry_run, tmp_path, synthetic_dir):
 
 @pytest.mark.parametrize("files, config, message", [
     (("custom_annotation", "gtf_cdna"), [],
-     "ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: --config genome_fasta=/abs/genome.fa"),
+     "ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: --genome genome.fa, or --config genome_fasta=/abs/genome.fa"),
     (("genome_fasta", "gtf_cdna"), [],
      "ERROR: The configuration has no Ensembl or RefSeq addresses, so the run needs your annotation of the species as the reference"),
     (("custom_annotation", "gtf_cdna"), ["genome_fasta=/data/genome.fa.gz"],

@@ -1,12 +1,12 @@
 # A run with no database: a species that is not in Ensembl or RefSeq, or a run that only uses your own annotation.
-# Launch it with --database mytranscripts --species custom, and give your files with --config:
-#   genome_fasta        the genome FASTA, not gzipped
-#   custom_annotation   your annotation of the species, a GFF3 or a GTF. It can also hold features of your own.
-#                       Several files are separated by commas
-#   gtf_cdna            the isoforms as a GTF, or fasta_cdna as a FASTA
-# species_name and prefix name the output file and the folders of the run.
+# Launch it with --database mytranscripts and your files:
+#   --genome       the genome FASTA, not gzipped (config key genome_fasta)
+#   --annotation   your annotation of the species, a GFF3 or a GTF. It can also hold features of your own.
+#                  Repeat the option for several files (config key custom_annotation, files separated by commas)
+#   --isoforms     the isoforms, as a GTF or a FASTA (config keys gtf_cdna and fasta_cdna)
+#   --name         names the output file and the folders of the run (config keys species_name and prefix)
 # To add what the species has (its UniProt proteome, the addresses of one database), copy this file, fill it in
-# and give it with --configfile.
+# and give it with --species custom --configfile.
 
 # Scientific name, as Dfam knows it (Danio rerio). RepeatMasker needs it: without it, its layer is left out
 species:

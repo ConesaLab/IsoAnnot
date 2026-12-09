@@ -7,7 +7,7 @@ def select_user_cdna(wildcards):
     user_gtf = config.get("gtf_cdna", None)
     user_fasta = config.get("fasta_cdna", None)
     if not user_fasta and not user_gtf:
-        sys.exit("FOR 'mytranscripts' DATABASE YOU NEED TO PROVIDE A CUSTOM FASTA WITH --config fasta_cdna=myfasta.fasta OR A CUSTOM GTF WITH --config gtf_cdna=mygtf.gtf")
+        sys.exit("FOR 'mytranscripts' DATABASE YOU NEED TO PROVIDE YOUR ISOFORMS WITH --isoforms myisoforms.gtf (A GTF OR A FASTA), OR WITH --config fasta_cdna=myfasta.fasta OR --config gtf_cdna=mygtf.gtf")
     target = user_gtf if user_gtf else user_fasta
     try:
         import gzip
@@ -56,7 +56,7 @@ def select_reference_gtf(wildcards):
     if not has_database("ensembl") and not has_database("refseq"):
         if not custom:
             sys.exit("ERROR: The configuration has no Ensembl or RefSeq addresses, so the run needs your annotation of "
-                     "the species as the reference: --config custom_annotation=/abs/annotation.gff3 (a GFF3 or a GTF)")
+                     "the species as the reference: --annotation annotation.gff3 (a GFF3 or a GTF), or --config custom_annotation=/abs/annotation.gff3")
         return rules.prepare_custom_annotation.output.gtf
     # Two annotations in one GTF, or the RefSeq GTF with the chromosome names of the genome
     return rules.merge_reference_gtfs.output

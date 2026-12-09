@@ -80,7 +80,7 @@ def user_genome():
         return None
     if not genome:
         sys.exit("ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: "
-                 "--config genome_fasta=/abs/genome.fa")
+                 "--genome genome.fa, or --config genome_fasta=/abs/genome.fa")
     if str(genome).endswith(".gz"):
         sys.exit(f"ERROR: genome_fasta has to be a plain FASTA, because SQANTI3 does not read a gzipped genome. "
                  f"Decompress it first: gunzip -k {genome}")

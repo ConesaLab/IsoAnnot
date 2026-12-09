@@ -136,19 +136,27 @@ The basic command structure is:
 
 ```bash
 cd IsoAnnot
-./isoannot.sh --database <database_option> --species <species_name> [--config option1=value option2=value ...]
+./isoannot.sh --database <database_option> --species <species_name> --outputdir <folder> [options]
 ```
+
+`./isoannot.sh --help` lists every option.
 
 **Required parameters:**
 - `--database`: Database source (`ensembl`, `refseq`, or `mytranscripts`)
 - `--species`: Species code in lowercase (first letter of genus + species, e.g., `hsapiens` for *Homo sapiens*)
 - `--outputdir`: Folder of the run. The results, the logs and Snakemake's own records go there, and nothing is written in the IsoAnnot install folder. Use one folder per run. A relative path is taken from the folder you run `isoannot.sh` in.
 
+**Your own files** (a relative path is taken from the folder you run `isoannot.sh` in):
+- `--isoforms`: Your isoforms in `mytranscripts` mode, as a GTF (`.gtf`) or a FASTA (`.fa`, `.fasta`, `.fna`, `.fas`), not gzipped. IsoAnnot knows which one it is from the name of the file.
+- `--annotation`: Your own annotation, a GFF3 or a GTF with gene models, features of your own or both (see [Using your own annotation as a reference](#using-your-own-annotation-as-a-reference) and [Adding your own features](#adding-your-own-features)). Repeat the option to give several files.
+- `--genome`: The genome FASTA of a run without the Ensembl database (see [Running without Ensembl and RefSeq](#running-without-ensembl-and-refseq)). With `--database mytranscripts` and `--genome`, `--species` is not needed.
+- `--name`: A name for the species of a run without databases.
+
 **Optional parameter:**
 - `--shareddir`: Folder with what every run can reuse: the downloaded reference files, RepeatMasker, the NucImport cache and the conda environments. By default, the folder in the `ISOANNOT_SHARED` environment variable, or `~/.isoannot/`. See [The shared folder](#the-shared-folder).
 - `--unlock`: Remove the lock that a killed run left in its folder, and stop (see [Unlocking the Working Directory](#unlocking-the-working-directory)).
 - `--scratch`: Folder on a local disk where RepeatMasker works. By default, the system's temporary folder. On a cluster, give the local disk of the compute nodes (see note 5).
-- `--config`: Additional configuration options (required for `mytranscripts`)
+- `--config`: Additional configuration options, as `key=value` pairs. The four options above can also be given this way, with absolute paths: `--isoforms` is `gtf_cdna=` or `fasta_cdna=`, `--annotation` is `custom_annotation=` (several files separated by commas), `--genome` is `genome_fasta=`, and `--name mybug` is `species_name=mybug prefix=Mybug`.
 
 **Supported databases:**
 - `ensembl` - Ensembl database reference files
@@ -174,14 +182,14 @@ To annotate your own transcripts (e.g., from PacBio sequencing):
 
 ```bash
 cd IsoAnnot
-./isoannot.sh --database mytranscripts --species stuberosum --outputdir isoannot_results --config fasta_cdna=/path/to/my/fasta/potato.fasta
+./isoannot.sh --database mytranscripts --species stuberosum --outputdir isoannot_results --isoforms /path/to/my/fasta/potato.fasta
 ```
 
-This example annotates potato (*Solanum tuberosum*) transcripts from a custom FASTA file.
+This example annotates potato (*Solanum tuberosum*) transcripts from a custom FASTA file. `--isoforms potato.fasta` is the same as `--config fasta_cdna=/path/to/my/fasta/potato.fasta`, and a GTF given with `--isoforms` is the same as `--config gtf_cdna=...`.
 
 ### Using your own annotation as a reference
 
-In `mytranscripts` mode you can give an annotation of your own with `custom_annotation`: a GFF3 or a GTF with gene models (the genes of a species that is not in Ensembl or RefSeq, or genes you annotated yourself). IsoAnnot uses it as one more reference, next to Ensembl and RefSeq:
+In `mytranscripts` mode you can give an annotation of your own with `--annotation` (the config key `custom_annotation`): a GFF3 or a GTF with gene models (the genes of a species that is not in Ensembl or RefSeq, or genes you annotated yourself). IsoAnnot uses it as one more reference, next to Ensembl and RefSeq:
 
 - **SQANTI3 classifies your isoforms against it.** With a database, the reference of SQANTI3 is the database annotation and your gene models together. A transcript ID that is in both stops the run.
 - **Its proteins name the proteins of your isoforms.** IsoAnnot translates the CDS of each transcript from the genome. An isoform whose ORF has exactly the sequence of one of them gets its ID (see [Protein IDs](#understanding-the-gff3-annotation-file)).
@@ -191,14 +199,14 @@ In `mytranscripts` mode you can give an annotation of your own with `custom_anno
 ```bash
 cd IsoAnnot
 ./isoannot.sh --database mytranscripts --species hsapiens --outputdir isoannot_results \
-    --config gtf_cdna=/abs/isoforms.gtf custom_annotation=/abs/my_annotation.gff3
+    --isoforms isoforms.gtf --annotation my_annotation.gff3
 ```
 
-**Several files.** `custom_annotation` takes one file or several: for example your gene models in one file and the results of each experiment in another, or everything in one file. Each file can hold gene models, features or both, and the result is the one of a single file with all their lines. After `--config`, separate the files with commas and no spaces. In a config file, write a list.
+**Several files.** You can give one file or several: for example your gene models in one file and the results of each experiment in another, or everything in one file. Each file can hold gene models, features or both, and the result is the one of a single file with all their lines. Repeat `--annotation` for each file. With `--config`, separate the files with commas and no spaces (`custom_annotation=/abs/my_genes.gff3,/abs/my_m6A_sites.gff3`). In a config file, write a list.
 
 ```bash
 ./isoannot.sh --database mytranscripts --species hsapiens --outputdir isoannot_results \
-    --config gtf_cdna=/abs/isoforms.gtf custom_annotation=/abs/my_genes.gff3,/abs/my_m6A_sites.gff3
+    --isoforms isoforms.gtf --annotation my_genes.gff3 --annotation my_m6A_sites.gff3
 ```
 
 ```yaml
@@ -214,21 +222,28 @@ custom_annotation:
 
 #### Running without Ensembl and RefSeq
 
-For a species that is in no database, or to use only your own annotation, launch IsoAnnot with `--species custom`. You give the genome, the annotation and the isoforms:
+For a species that is in no database, or to use only your own annotation, give the genome, the annotation and the isoforms, and no `--species`:
 
 ```bash
 cd IsoAnnot
+./isoannot.sh --database mytranscripts --outputdir isoannot_results \
+    --genome genome.fa --annotation my_annotation.gff3 --isoforms isoforms.gtf --name mybug
+```
+
+| Option | Config key | What to give |
+|---|---|---|
+| `--genome` | `genome_fasta` | The genome FASTA, not gzipped. Your annotation and your isoforms use its chromosome names |
+| `--annotation` | `custom_annotation` | Your annotation, a GFF3 or a GTF. It must have gene models |
+| `--isoforms` | `gtf_cdna` or `fasta_cdna` | Your isoforms |
+| `--name` | `species_name`, `prefix` | A name for the output file and the folders of the run: `--name mybug` writes `mybug_tappas_mytranscripts_annotation_file.gff3` in `data/Mybug/`. Letters, numbers, `_`, `.` and `-`. Without it they are `custom` and `Custom` |
+
+This run is `--species custom`, which the launcher chooses when `--database mytranscripts` comes with `--genome` and without `--species`. The same run with the config keys, which stays valid:
+
+```bash
 ./isoannot.sh --database mytranscripts --species custom --outputdir isoannot_results \
     --config genome_fasta=/abs/genome.fa custom_annotation=/abs/my_annotation.gff3 \
              gtf_cdna=/abs/isoforms.gtf species_name=mybug prefix=Mybug
 ```
-
-| Key | What to give |
-|---|---|
-| `genome_fasta` | The genome FASTA, not gzipped. Your annotation and your isoforms use its chromosome names |
-| `custom_annotation` | Your annotation, a GFF3 or a GTF. It must have gene models |
-| `gtf_cdna` or `fasta_cdna` | Your isoforms |
-| `species_name`, `prefix` | Names for the output file and the folders of the run (`custom` and `Custom` by default) |
 
 What such a run writes:
 
@@ -244,7 +259,7 @@ What such a run writes:
 | miRNA binding sites | No: miRWalk gives them on RefSeq mRNAs |
 
 - A layer that the configuration asks for and the run cannot make is left out, with a `WARNING` line at the start of the run that says why.
-- To add the UniProt proteome, the species or the addresses of one database (only Ensembl, or only RefSeq), copy `config/mytranscripts/custom/config.yaml`, fill it in and give it with `--configfile`. A database is used when the configuration has all its addresses. With only some of them the run stops.
+- To add the UniProt proteome, the species or the addresses of one database (only Ensembl, or only RefSeq), copy `config/mytranscripts/custom/config.yaml`, fill it in and give it with `--configfile` (and `--species custom` when the run has no `--genome`). A database is used when the configuration has all its addresses. With only some of them the run stops.
 - With only RefSeq, the genome you give must use the chromosome names of Ensembl (`1`, `22`), as the RefSeq annotation is translated to them.
 - `--database ensembl` and `--database refseq` still need both databases.
 
@@ -255,10 +270,10 @@ IsoAnnot can add features of your own to the annotation: the results of an exper
 ```bash
 cd IsoAnnot
 ./isoannot.sh --database mytranscripts --species hsapiens --outputdir isoannot_results \
-    --config gtf_cdna=/abs/isoforms.gtf custom_annotation=/abs/my_features.gff3
+    --isoforms isoforms.gtf --annotation my_features.gff3
 ```
 
-The file is the one of `custom_annotation`, so it can hold gene models as well: every line that is not part of a gene model is a feature. Lines that describe a chromosome or a region (`chromosome`, `scaffold`, `region`...) are not read.
+The file is your annotation (`--annotation`, or the config key `custom_annotation`), so it can hold gene models as well: every line that is not part of a gene model is a feature. Lines that describe a chromosome or a region (`chromosome`, `scaffold`, `region`...) are not read.
 
 #### The file
 
@@ -368,17 +383,22 @@ Not every layer exists for every species. The table shows what the configuration
 | Parameter | Description | Required | Values |
 |-----------|-------------|----------|--------|
 | `--database` | Database source | Yes | `ensembl`, `refseq`, `mytranscripts` |
-| `--species` | Species identifier | Yes | Lowercase species code (e.g., `hsapiens`, `mmusculus`) |
+| `--species` | Species identifier | Yes, except with `--database mytranscripts` and `--genome` | Lowercase species code (e.g., `hsapiens`, `mmusculus`), or `custom` for a run without databases |
 | `--outputdir`| Folder of the run | Yes | Path to directory, one per run. A relative path is taken from the current folder |
 | `--shareddir` | Folder shared by the runs (downloads, tools, conda environments) | No | Path to directory (`$ISOANNOT_SHARED`, or `~/.isoannot/` by default) |
 | `--unlock` | Remove the lock of the run folder and stop | No | No value |
 | `--scratch` | Folder RepeatMasker works in | No | Path to a folder on a local disk (the system's temporary folder by default). See note 5 |
-| `--config` | Override config values | Conditional* | `key=value` pairs |
+| `--isoforms` | Your isoforms (`mytranscripts`). Sets `gtf_cdna` or `fasta_cdna` | With `mytranscripts`* | A GTF (`.gtf`) or a FASTA (`.fa`, `.fasta`, `.fna`, `.fas`), not gzipped |
+| `--annotation` | Your own annotation: gene models, features or both. Sets `custom_annotation` | No (yes without databases) | A GFF3 or a GTF. Repeat the option for several files |
+| `--genome` | Genome of a run without the Ensembl database. Sets `genome_fasta` | Without Ensembl | A FASTA, not gzipped |
+| `--name` | Name of the species of a run without databases. Sets `species_name` and `prefix` | No | Letters, numbers, `_`, `.` and `-` (`custom` by default) |
+| `--config` | Override config values | No | `key=value` pairs |
 | `--configfile` | Custom config file path | No | Path to YAML file |
 | `--snakefile` | Custom snakefile path | No | Path to Snakefile |
 | `--version` | Print the IsoAnnot version and exit. Every run also prints it as its first line | No | |
+| `--help` | Print the options and exit | No | |
 
-*Required when using `--database mytranscripts` with custom files
+*Or the same file with `--config gtf_cdna=...` or `--config fasta_cdna=...`
 
 **Species code format**: Write species codes in lowercase using only the first letter of the genus followed by the full species name. Examples:
 - *Homo sapiens* → `hsapiens`
