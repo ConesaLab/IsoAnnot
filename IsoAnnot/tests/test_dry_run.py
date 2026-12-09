@@ -860,6 +860,21 @@ def test_dry_run_only_refseq(dry_run, tmp_path, synthetic_dir, keys):
     assert warnings == ["The GO layer is left out", "The Reactome layer is left out"]
 
 
+def test_dry_run_only_refseq_fasta_input(dry_run, tmp_path, synthetic_dir):
+    """Isoforms given as a FASTA in a run with RefSeq only: the GMAP index is built from the user's genome, in its own folder."""
+    snakefile, configfile = hsapiens_config_without(tmp_path, ("ensembl_",), "empty")
+    genome = synthetic_dir / "genome.fa"
+    result = dry_run("mytranscripts", f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}", f"genome_fasta={genome}",
+                     snakefile=snakefile, configfile=configfile)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert job_counts(result.stdout)["run_gmap_index"] == 1
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    commands = " ".join(result.stdout.split())
+    assert f"gmap_build -D {config_dir}/genome -d gmap_index {genome} " in commands
+    assert (f"--refGTF {config_dir}/custom/reference_annotation.gtf --refFasta {genome} -d {tmp_path}/data/Hsapiens/output/mytranscripts "
+            f"-o sqanti --include_ORF -x {config_dir}/genome/gmap_index/gmap_index --fasta ") in commands
+
+
 @pytest.mark.parametrize("files, config, message", [
     (("custom_annotation", "gtf_cdna"), [],
      "ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: --config genome_fasta=/abs/genome.fa"),
