@@ -7,7 +7,7 @@ import pytest
 main_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
 sys.path.insert(0, main_path)
 
-from IsoAnnot import is_gene_model_line, read_gene_model_parents
+from IsoAnnot import has_feature_lines, is_gene_model_line, read_gene_model_parents
 from custom_gene_models import merge_blocks, read_transcripts, translate_cds
 
 
@@ -248,3 +248,33 @@ def test_read_transcripts_of_a_gff3_without_gene_lines(tmp_path):
     assert transcripts["T1"]["gene"] == "T1" and transcripts["T1"]["protein"] is None
     assert transcripts["T1"]["cds"] == [(10, 90, "0")]
     assert transcripts["T2"]["exons"] == [(1, 100)] and transcripts["T2"]["cds"] == []
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("", False),
+    ("##gff-version 3\n# nothing yet\n\n", False),
+    ("1\tSYNTH1\tchromosome\t1\t20000\t.\t.\t.\tID=chromosome:1\n", False),
+    ('1\tmy\texon\t100\t200\t.\t+\t.\tgene_id "G"; transcript_id "T";\n', False),
+    ("1\tmy\tmy_kind_of_rna\t100\t200\t.\t+\t.\tID=T\n1\tmy\texon\t100\t200\t.\t+\t.\tParent=T\n", False),
+    ("1\tmy\texon\t100\t200\t.\t+\t.\tParent=T\n1\tmy_exp\tm6A_site\t150\t150\t.\t+\t.\tID=m6A_1\n", True),
+    # A line that cannot be read counts, so that the layer runs and reports it
+    ("1 my_exp m6A_site 150 150 . + . ID=m6A_1\n", True),
+    ("1\tmy_exp\tm6A_site\t150\t150\t.\t+\t.\tID=m6A_1\n##FASTA\n>1\nACGT\n", True),
+    ("##FASTA\n1\tmy_exp\tm6A_site\t150\t150\t.\t+\t.\tID=m6A_1\n", False),
+])
+def test_has_feature_lines(tmp_path, text, expected):
+    """The features layer is planned only when a line of the custom annotation is not part of a gene model."""
+    annotation = tmp_path / "annotation.gff3"
+    annotation.write_text(text)
+    assert has_feature_lines(str(annotation)) == expected
+
+
+def test_has_feature_lines_in_several_files(tmp_path, synthetic_dir):
+    """One file with features is enough, and the parent of a line can be in another file."""
+    transcript, exon, feature = tmp_path / "transcript.gff3", tmp_path / "exon.gff3", tmp_path / "feature.gff3"
+    transcript.write_text("1\tmy\tmy_kind_of_rna\t100\t200\t.\t+\t.\tID=T\n")
+    exon.write_text("1\tmy\texon\t100\t200\t.\t+\t.\tParent=T\n")
+    feature.write_text("1\tmy_exp\tm6A_site\t150\t150\t.\t+\t.\tID=m6A_1\n")
+    assert has_feature_lines([transcript, exon, synthetic_dir / "ensembl.gtf"]) is False
+    assert has_feature_lines(str(transcript)) is True
+    assert has_feature_lines([transcript, exon, feature]) is True

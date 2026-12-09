@@ -123,6 +123,9 @@ def read_gene_model_parents(annotation_filenames):
             for line in read_handler:
                 if line.startswith("##FASTA"):
                     break
+                # Checked on the whole line first: a GTF has no Parent, and a whole annotation has millions of lines
+                if "Parent" not in line:
+                    continue
                 fields = line.rstrip("\r\n").split("\t")
                 if line.startswith("#") or len(fields) != 9:
                     continue
@@ -178,6 +181,11 @@ def classify_annotation_lines(annotation_filenames):
                 else:
                     kind = "feature"
                 yield annotation_filename, line_number, fields, kind
+
+
+def has_feature_lines(annotation_filenames):
+    """True when the custom annotation has features of the user: lines that are not part of a gene model."""
+    return any(kind == "feature" for *line, kind in classify_annotation_lines(annotation_filenames))
 
 
 # TransDecoder ORF types that end in a stop codon. SQANTI3 counts the stop in protein_length and in CDS_end.

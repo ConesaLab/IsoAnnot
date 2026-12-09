@@ -12,6 +12,7 @@ configfile: os.path.join(install_dir, "config", "generic", "config.yaml")
 
 sys.path.insert(0, os.path.join(install_dir, "scripts"))
 from run_record import write_run_record
+from IsoAnnot import has_feature_lines
 
 def is_fasta_input():
     db = config.get("db", "ensembl")
@@ -1672,10 +1673,22 @@ rule layer_nls:
         rm {output}.tmp
         """
 
-# The user's own features (custom_annotation: a GFF3 on the genome, on the transcripts of the custom
-# annotation or on the isoforms). Without the key the rule has no outputs, so it is skipped.
+# The user's own features (custom_annotation: a GFF3 on the genome, on the transcripts of an annotation or on
+# the isoforms). Without the key the rule has no outputs, so it is skipped. It is also skipped when the custom
+# annotation only has gene models: the layers would be empty files, which look like layers that failed.
+# The files are read here, while the Snakefile is loaded, because Snakemake needs the outputs of a rule then
+def custom_annotation_has_features():
+    annotation_files = config_list("custom_annotation")
+    missing = [annotation_file for annotation_file in annotation_files if not os.path.isfile(annotation_file)]
+    if missing:
+        sys.exit(f"ERROR: The custom annotation {', '.join(missing)} does not exist. Give the full path of each file "
+                 f"of custom_annotation.")
+    return bool(annotation_files) and has_feature_lines(annotation_files)
+
+custom_features_on = custom_annotation_has_features()
+
 def _output_custom_features(filename):
-    if not config.get("custom_annotation"):
+    if not custom_features_on:
         return []
     return os.path.join(path_output, "data", prefix, "output", "{db}", "layers", filename)
 
