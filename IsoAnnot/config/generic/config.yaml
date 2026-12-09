@@ -15,6 +15,9 @@ uniprot_anchor: links
 utrscan_chunks: 50
 # UTRscan motifs of transcripts without a CDS, written as ncRNAmotif. Leave them out with utrscan_noncoding=False
 utrscan_noncoding: True
+# Keep a UTRsite motif only when the species belongs to the group of organisms UTRsite describes it in (the
+# taxonomy_lineage of the species config). utrscan_taxon_filter=False keeps the motifs of every group
+utrscan_taxon_filter: True
 # RepeatMasker layer. Turn it off with repeat_masker=False
 repeat_masker: True
 # Folder RepeatMasker works in: it has to be on a local disk, never on a network filesystem. Empty: the system's

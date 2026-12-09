@@ -65,3 +65,30 @@ def test_custom_config_has_no_database():
     config = read_config("mytranscripts", "custom")
     assert not [key for key in config if key.startswith(("ensembl_", "refseq_", "biomart_", "mirwalk", "mirna_", "reactome", "layer_go"))]
     assert config["db"] == "mytranscripts"
+
+
+# Checked against the lineage NCBI Taxonomy gives for each species (taxonomy IDs 9606, 10090, 7955, 7227 and 3702)
+LINEAGES = {"hsapiens": [2759, 33208, 7742, 40674],      # Eukaryota, Metazoa, Vertebrata, Mammalia
+            "mmusculus": [2759, 33208, 7742, 40674],
+            "drerio": [2759, 33208, 7742],
+            "dmelanogaster": [2759, 33208, 6656, 50557],  # Arthropoda, Insecta
+            "athaliana": [2759, 33090]}                   # Viridiplantae
+
+
+@pytest.mark.parametrize("config_file", ALL_CONFIGS, ids=lambda p: "/".join(p.split(os.sep)[-3:-1]))
+def test_taxonomy_lineage_of_each_species(config_file):
+    """Every shipped species has the UTRsite groups it belongs to, so the motifs of other organisms are left out."""
+    with open(config_file) as h:
+        config = yaml.safe_load(h)
+    assert config["taxonomy_lineage"] == LINEAGES[os.path.basename(os.path.dirname(config_file))]
+
+
+def test_taxonomy_lineages_cover_the_utrsite_groups():
+    """Every group of the UTRsite catalogue is one the lineages were checked for: a new group needs a new check."""
+    from layer_utrscan import UTRSITE_FILE, read_utrsite_taxa
+    assert set(read_utrsite_taxa(UTRSITE_FILE).values()) == {"2759", "33090", "33208", "6656", "50557", "7742", "40674"}
+
+
+def test_custom_config_has_no_lineage():
+    """The species of a run with no database is not known: the user gives taxonomy_lineage."""
+    assert "taxonomy_lineage" not in read_config("mytranscripts", "custom")

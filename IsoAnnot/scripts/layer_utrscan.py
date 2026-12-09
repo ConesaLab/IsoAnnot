@@ -31,6 +31,36 @@ def read_utrsite_regions(filename):
     return regions
 
 
+# NCBI taxonomy IDs that include every organism: root and cellular organisms
+ALL_ORGANISMS = ("1", "131567")
+
+
+def read_utrsite_taxa(filename):
+    """
+    Group of organisms where each UTRsite motif is described: the NCBI taxonomy ID in the last field of the
+    catalogue headers ("*2759*" for Eukaryota, "*6656*" for Arthropoda). Empty when the header has none.
+    """
+    taxa = {}
+    with open(filename) as read_handler:
+        for line in read_handler:
+            if line.startswith("// Signal"):
+                fields = line.split(":", 1)[1].split("|")
+                taxa[fields[0].strip()] = fields[5].strip().strip("*") if len(fields) > 5 else ""
+    return taxa
+
+
+def is_motif_of_species(motif_taxon, lineage):
+    """
+    False when the motif is described in a group of organisms the species is not part of: the SXL binding
+    site of arthropods in a human transcript. Motifs without a group, or with one that includes every organism,
+    are always of the species, and so is every motif when the lineage of the species is not known.
+
+    :param motif_taxon: NCBI taxonomy ID of the group, "" for a motif without one or not in the catalogue
+    :param lineage: NCBI taxonomy IDs of the groups the species belongs to. Empty when it is not known
+    """
+    return not lineage or not motif_taxon or motif_taxon in ALL_ORGANISMS or motif_taxon in lineage
+
+
 def get_motif_feature(motif, motif_region, start, end, cds_start, cds_end, keep_noncoding):
     """
     Feature of a UtrScan hit, or None when it is not written. UtrScan searches every motif along the whole
@@ -98,6 +128,8 @@ def main():
         parser.add_argument('--output', nargs=None, required=True)
         parser.add_argument('--utrsite_file', default=UTRSITE_FILE, help="UTRsite catalogue UtrScan ran with (default: %(default)s)")
         parser.add_argument('--skip_noncoding', action="store_true", help="Leave out the motifs of transcripts without a CDS")
+        parser.add_argument('--lineage', nargs="*", default=[], help="NCBI taxonomy IDs of the groups the species belongs to (2759 33208 7742 40674 for human). "
+                            "The motifs UTRsite describes in other groups are left out. Without it every motif is kept")
 
         args = parser.parse_args()
 
@@ -105,7 +137,9 @@ def main():
         transcript_info = get_structural_classification_df(args.classification_file)
         utrscan_info = read_utrscan_files(args.utrscan_file)
         motif_regions = read_utrsite_regions(args.utrsite_file)
+        motif_taxa = read_utrsite_taxa(args.utrsite_file)
         n_features = Counter()
+        n_other_organisms = Counter()
 
         with open(args.output, "w") as output_file:
             logging.info(f"Starting UTRScan conversion to GTF {args.output}")
@@ -127,6 +161,11 @@ def main():
                                                 int(transcript_params["cds_start"]) if coding else None,
                                                 int(transcript_params["cds_end"]) if coding else None,
                                                 keep_noncoding=not args.skip_noncoding)
+                    # Counted after the UTR rule, so the summary gives the lines that this filter takes out of the layer
+                    motif_taxon = motif_taxa.get(transcript_utrscan["motif"], "")
+                    if feature and not is_motif_of_species(motif_taxon, args.lineage):
+                        n_other_organisms[motif_taxon] += 1
+                        continue
                     n_features[feature or ("left out, coding" if coding else "left out, non-coding")] += 1
                     if feature:
                         gtf_attributes = f"ID={transcript_utrscan['motif_id']}; Name={transcript_utrscan['motif']}; Desc={transcript_utrscan['motif_desc']}"
@@ -143,6 +182,12 @@ def main():
                         ])
 
         logging.info("UtrScan hits: " + ", ".join(f"{count} {name}" for name, count in sorted(n_features.items())))
+        if not args.lineage:
+            logging.info("UTRsite motifs of every group of organisms were kept: the lineage of the species was not given")
+        else:
+            logging.info(f"UTRsite motifs left out because they are described in groups of organisms the species is not part of "
+                         f"(lineage {' '.join(args.lineage)}): "
+                         + (", ".join(f"{count} of taxonomy ID {taxon}" for taxon, count in sorted(n_other_organisms.items())) or "none"))
 
     except Exception as ex:
         logging.error(str(ex), exc_info=True)

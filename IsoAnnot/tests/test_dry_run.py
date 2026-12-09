@@ -745,7 +745,9 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
         "WARNING: The UniProt and PhosphoSitePlus layer is left out: the configuration has no uniprot_fasta and "
         "uniprot_dat (the addresses of the UniProt proteome of the species).",
         "WARNING: The RepeatMasker layer is left out: RepeatMasker needs the species (species: a name that Dfam "
-        "knows, such as Danio rerio)."]
+        "knows, such as Danio rerio).",
+        "WARNING: The UTRsite motifs of every group of organisms are kept: the configuration has no taxonomy_lineage "
+        "(the NCBI taxonomy IDs of the groups the species belongs to, such as taxonomy_lineage=2759,33208,7742 for a fish)."]
 
 
 def test_dry_run_no_database_fasta_input(dry_run_no_database, tmp_path, synthetic_dir):
@@ -783,7 +785,8 @@ def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, 
             f"--extra_gtf {custom_dir}/custom_gene_models.gtf {output}/sqanti_corrected.cds.gff3 &> ") in coordinates
     assert "-species \"Danio rerio\" " in result.stdout
     warnings = [line.split(":")[1].strip() for line in result.stderr.splitlines() if line.startswith("WARNING")]
-    assert warnings == ["The GO layer is left out", "The Reactome layer is left out", "The miRNA layer is left out"]
+    assert warnings == ["The GO layer is left out", "The Reactome layer is left out", "The miRNA layer is left out",
+                        "The UTRsite motifs of every group of organisms are kept"]
 
 
 def hsapiens_config_without(tmp_path, prefixes):
@@ -865,6 +868,47 @@ def test_dry_run_no_database_missing_input(dry_run_no_database, files, config, m
     assert result.returncode != 0
     assert message in " ".join((result.stdout + result.stderr).split())
     assert "Job stats:" not in result.stdout
+
+
+LINEAGE_WARNING = "WARNING: The UTRsite motifs of every group of organisms are kept"
+
+
+@pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
+def test_dry_run_utrsite_lineage(dry_run, synthetic_dir, database):
+    """
+    layer_utrscan.py gets the lineage of the species config, so the UTRsite motifs of other organisms are left
+    out. utrscan_taxon_filter=False keeps them, with no warning, and --config can give another lineage.
+    """
+    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    result = dry_run(database, *config)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert " --lineage 2759 33208 7742 40674 --output " in planned_command(result.stdout, "layer_utrscan.py")
+    assert LINEAGE_WARNING not in result.stderr
+
+    result = dry_run(database, *config, "utrscan_taxon_filter=False")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "--lineage" not in planned_command(result.stdout, "layer_utrscan.py")
+    assert LINEAGE_WARNING not in result.stderr
+
+    result = dry_run(database, *config, "taxonomy_lineage=2759,33090")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert " --lineage 2759 33090 --output " in planned_command(result.stdout, "layer_utrscan.py")
+
+
+def test_dry_run_no_database_utrsite_lineage(dry_run_no_database):
+    """
+    The species of a run with no database is not known: every UTRsite motif is kept and one warning says so,
+    until the user gives taxonomy_lineage.
+    """
+    result = dry_run_no_database()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "--lineage" not in planned_command(result.stdout, "layer_utrscan.py")
+    assert result.stderr.count(LINEAGE_WARNING) == 1
+
+    result = dry_run_no_database("taxonomy_lineage=2759,33208,7742")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert " --lineage 2759 33208 7742 --output " in planned_command(result.stdout, "layer_utrscan.py")
+    assert LINEAGE_WARNING not in result.stderr
 
 
 def test_dry_run_genome_fasta_with_ensembl_stops(dry_run, synthetic_dir):

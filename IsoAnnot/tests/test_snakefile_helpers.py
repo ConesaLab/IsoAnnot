@@ -134,3 +134,24 @@ class TestSelectFunctions:
         for name in ["select_genome", "select_chromosome_names", "select_gtf_chromosome_names",
                      "select_reference_proteins", "select_reference_protein_gtfs", "select_downloaded_gtfs"]:
             assert name in defined["ensembl"]
+
+
+class TestSpeciesLineage:
+    """Test suite for species_lineage, the taxonomy IDs layer_utrscan gets."""
+
+    @pytest.mark.parametrize("config, expected", [
+        ({"taxonomy_lineage": [2759, 33208, 7742, 40674]}, ["2759", "33208", "7742", "40674"]),   # species config
+        ({"taxonomy_lineage": "2759,33208"}, ["2759", "33208"]),                                 # --config, several IDs
+        ({"taxonomy_lineage": "2759, 33090"}, ["2759", "33090"]),
+        ({"taxonomy_lineage": 2759}, ["2759"]),                                                  # --config, one ID
+        ({}, []),
+        ({"taxonomy_lineage": None}, []),
+        ({"taxonomy_lineage": ""}, []),
+        ({"taxonomy_lineage": [2759, 33208], "utrscan_taxon_filter": False}, []),
+        ({"taxonomy_lineage": [2759, 33208], "utrscan_taxon_filter": "False"}, []),
+        ({"taxonomy_lineage": [2759, 33208], "utrscan_taxon_filter": True}, ["2759", "33208"]),
+    ])
+    def test_lineage_of_the_configuration(self, config, expected):
+        """The lineage is read from a list or from the text of --config, and is empty when the filter is off."""
+        helpers = load_helpers("is_feature_enabled", "species_lineage", config=config)
+        assert helpers["species_lineage"]() == expected

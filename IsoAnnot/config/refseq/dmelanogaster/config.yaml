@@ -1,5 +1,7 @@
 species:  Drosophila melanogaster
 species_name: Drosophila
+# NCBI taxonomy IDs of the groups the species belongs to (Eukaryota, Metazoa, Arthropoda, Insecta), for the UTRsite motifs
+taxonomy_lineage: [2759, 33208, 6656, 50557]
 
 biomart_host: e115.ensembl.org
 biomart_dataset: dmelanogaster_gene_ensembl

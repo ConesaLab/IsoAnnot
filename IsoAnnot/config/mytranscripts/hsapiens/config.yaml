@@ -1,5 +1,7 @@
 species:  Homo sapiens
 species_name: human
+# NCBI taxonomy IDs of the groups the species belongs to (Eukaryota, Metazoa, Vertebrata, Mammalia), for the UTRsite motifs
+taxonomy_lineage: [2759, 33208, 7742, 40674]
 
 biomart_host: e115.ensembl.org
 biomart_dataset: hsapiens_gene_ensembl

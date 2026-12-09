@@ -111,6 +111,25 @@ skipped_layers = unavailable_layers()
 for reason in skipped_layers.values():
     print(f"WARNING: {reason}", file=sys.stderr)
 
+def species_lineage():
+    """
+    NCBI taxonomy IDs of the groups the species belongs to (taxonomy_lineage), which layer_utrscan uses to leave
+    out the UTRsite motifs described in other organisms. Empty when utrscan_taxon_filter is off or the
+    configuration has no lineage: every motif is kept then. --config gives one ID as a number and several
+    as "2759,33208".
+    """
+    lineage = config.get("taxonomy_lineage")
+    if not is_feature_enabled("utrscan_taxon_filter", True) or not lineage:
+        return []
+    if not isinstance(lineage, (list, tuple)):
+        lineage = str(lineage).replace(",", " ").split()
+    return [str(taxon).strip() for taxon in lineage]
+
+if is_feature_enabled("utrscan_taxon_filter", True) and not species_lineage():
+    print("WARNING: The UTRsite motifs of every group of organisms are kept: the configuration has no taxonomy_lineage "
+          "(the NCBI taxonomy IDs of the groups the species belongs to, such as taxonomy_lineage=2759,33208,7742 for a fish).",
+          file=sys.stderr)
+
 def repeatmasker_on():
     return is_feature_enabled("repeat_masker", is_feature_enabled("repeatmasker", True)) and "repeat_masker" not in skipped_layers
 
@@ -1638,10 +1657,11 @@ rule layer_utrscan:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_utrscan.log")
     params:
         utrsite_cmd = rules.run_utrscan.params.utrsite_cmd,
-        skip_noncoding = "" if is_feature_enabled("utrscan_noncoding", default=True) else "--skip_noncoding"
+        skip_noncoding = "" if is_feature_enabled("utrscan_noncoding", default=True) else "--skip_noncoding",
+        lineage = "--lineage " + " ".join(species_lineage()) if species_lineage() else ""
     shell:
         """
-        {install_dir}/scripts/layer_utrscan.py --utrscan_file {input.utrscan_file} --classification_file {input.classification_file} --utrsite_file {params.utrsite_cmd} {params.skip_noncoding} --output {output} &> {log}
+        {install_dir}/scripts/layer_utrscan.py --utrscan_file {input.utrscan_file} --classification_file {input.classification_file} --utrsite_file {params.utrsite_cmd} {params.skip_noncoding} {params.lineage} --output {output} &> {log}
         """
 
 rule layer_nls:
