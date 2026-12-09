@@ -786,11 +786,18 @@ def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, 
     assert warnings == ["The GO layer is left out", "The Reactome layer is left out", "The miRNA layer is left out"]
 
 
-def hsapiens_config_without(tmp_path, prefixes):
-    """The human long-read configuration without the keys that start with one of the prefixes."""
+def hsapiens_config_without(tmp_path, prefixes, keys="removed"):
+    """
+    The human long-read configuration without the keys that start with one of the prefixes. They are removed,
+    or kept without a value ("empty"), which is how a user switches off a database of a species config.
+    """
     import yaml
     with open(os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "hsapiens", "config.yaml")) as handle:
-        config = {key: value for key, value in yaml.safe_load(handle).items() if not key.startswith(prefixes)}
+        config = yaml.safe_load(handle)
+    if keys == "empty":
+        config = {key: None if key.startswith(prefixes) else value for key, value in config.items()}
+    else:
+        config = {key: value for key, value in config.items() if not key.startswith(prefixes)}
     configfile = tmp_path / "config.yaml"
     configfile.write_text(yaml.safe_dump(config))
     snakefile = tmp_path / "Snakefile.smk"
@@ -799,13 +806,15 @@ def hsapiens_config_without(tmp_path, prefixes):
     return str(snakefile), str(configfile)
 
 
-def test_dry_run_only_ensembl(dry_run, tmp_path, synthetic_dir):
+@pytest.mark.parametrize("keys", ["removed", "empty"])
+def test_dry_run_only_ensembl(dry_run, tmp_path, synthetic_dir, keys):
     """
     A long-read run with Ensembl and no RefSeq: no RefSeq file is downloaded, the scripts get no chromosome
     table and no RefSeq proteins, and the ORFs of SQANTI3 also place the UniProt entries. The miRNA layer
-    needs the chromosome table of NCBI, so it is left out.
+    needs the chromosome table of NCBI, so it is left out. RefSeq keys without a value (refseq_gtf:) plan
+    the same run as no RefSeq keys.
     """
-    snakefile, configfile = hsapiens_config_without(tmp_path, ("refseq_",))
+    snakefile, configfile = hsapiens_config_without(tmp_path, ("refseq_",), keys)
     result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", snakefile=snakefile, configfile=configfile)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
@@ -824,12 +833,14 @@ def test_dry_run_only_ensembl(dry_run, tmp_path, synthetic_dir):
         "WARNING: The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no refseq_chr_accessions."]
 
 
-def test_dry_run_only_refseq(dry_run, tmp_path, synthetic_dir):
+@pytest.mark.parametrize("keys", ["removed", "empty"])
+def test_dry_run_only_refseq(dry_run, tmp_path, synthetic_dir, keys):
     """
     A long-read run with RefSeq and no Ensembl: the user gives the genome, and the reference of SQANTI3 is the
-    RefSeq GTF with the chromosome names of the genome. GO and Reactome are left out.
+    RefSeq GTF with the chromosome names of the genome. GO and Reactome are left out. Ensembl keys without a
+    value plan the same run as no Ensembl keys.
     """
-    snakefile, configfile = hsapiens_config_without(tmp_path, ("ensembl_",))
+    snakefile, configfile = hsapiens_config_without(tmp_path, ("ensembl_",), keys)
     genome = synthetic_dir / "genome.fa"
     result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", f"genome_fasta={genome}",
                      snakefile=snakefile, configfile=configfile)
@@ -864,6 +875,25 @@ def test_dry_run_no_database_missing_input(dry_run_no_database, files, config, m
     result = dry_run_no_database(*config, files=files)
     assert result.returncode != 0
     assert message in " ".join((result.stdout + result.stderr).split())
+    assert "Job stats:" not in result.stdout
+
+
+def test_dry_run_empty_database_keys_on_the_command_line(dry_run, synthetic_dir):
+    """--config refseq_gtf= switches RefSeq off as the empty keys of a YAML do."""
+    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", "refseq_chr_accessions=", "refseq_gtf=",
+                     "refseq_proteins=")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert not [rule for rule in jobs if "refseq" in rule]
+    assert jobs["prepare_ensembl_gtf"] == 1 and jobs["renameFeatures"] == 1
+
+
+def test_dry_run_some_empty_database_keys_stop(dry_run, synthetic_dir):
+    """A database with only some of its keys empty is a mistake, and the message names the keys."""
+    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", "refseq_gtf=")
+    assert result.returncode != 0
+    assert ("ERROR: The configuration has refseq_chr_accessions, refseq_proteins but not refseq_gtf. Give all the refseq "
+            "addresses of the species, or none of them to run without that database.") in " ".join((result.stdout + result.stderr).split())
     assert "Job stats:" not in result.stdout
 
 

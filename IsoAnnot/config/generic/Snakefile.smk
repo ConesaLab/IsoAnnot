@@ -53,6 +53,12 @@ def is_feature_enabled(key, default=True):
 DATABASE_KEYS = {"ensembl": ["ensembl_reference", "ensembl_gtf", "ensembl_proteins"],
                  "refseq": ["refseq_chr_accessions", "refseq_gtf", "refseq_proteins"]}
 
+# A database is switched off by giving its keys without a value (refseq_gtf: in the YAML, or --config refseq_gtf=),
+# which is read as None. The download rules expect a text, so an address without a value becomes an empty text
+for key in DATABASE_KEYS["ensembl"] + DATABASE_KEYS["refseq"] + ["ensembl_cdna", "refseq_cdna"]:
+    if key in config and config[key] is None:
+        config[key] = ""
+
 def has_database(name):
     given = [key for key in DATABASE_KEYS[name] if config.get(key)]
     if given and len(given) < len(DATABASE_KEYS[name]):
