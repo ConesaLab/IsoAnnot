@@ -224,6 +224,7 @@ What such a run writes:
 | UniProt features and UniProt protein IDs | When the configuration has `uniprot_fasta` and `uniprot_dat` |
 | NLS (NucImport) | With an `nls_model`. The models are for human and mouse |
 | RepeatMasker | When the configuration has `species`, a name that Dfam knows |
+| UTR motifs (UTRscan) | Yes. Without `taxonomy_lineage` the motifs of every group of organisms are kept (see note 10) |
 | GO, Reactome | No: BioMart gives them by Ensembl gene |
 | miRNA binding sites | No: miRWalk gives them on RefSeq mRNAs |
 
@@ -498,6 +499,7 @@ Here's a complete template for creating a new species configuration. The example
 ```yaml
 species:  Homo sapiens
 species_name: human
+taxonomy_lineage: [2759, 33208, 7742, 40674]
 
 biomart_host: e108.ensembl.org
 biomart_dataset: hsapiens_gene_ensembl
@@ -537,6 +539,7 @@ Here's another example for *Solanum tuberosum* (potato):
 ```yaml
 species: Solanum tuberosum
 species_name: potato
+taxonomy_lineage: [2759, 33090]
 
 biomart_host: plants.ensembl.org
 biomart_dataset: stuberosum_eg_gene
@@ -572,6 +575,7 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 |-----------|-------------|---------|
 | `species` | Full scientific name | `Homo sapiens` |
 | `species_name` | Common name (lowercase) | `human` |
+| `taxonomy_lineage` | NCBI taxonomy IDs of the groups the species belongs to, among the ones of the UTRsite motifs (see note 10). Without it the motifs of every group are kept, with a warning | `[2759, 33208, 7742, 40674]` for a mammal |
 | `biomart_host` | BioMart host of the Ensembl release of your files (see note 6) | `e115.ensembl.org` |
 | `biomart_dataset` | BioMart dataset identifier | `hsapiens_gene_ensembl` |
 | `ensembl_cdna` | Ensembl cDNA FASTA file URL | URL to .fa.gz file |
@@ -594,6 +598,7 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 | `genome_fasta` | The genome FASTA of a run without the Ensembl database, not gzipped (see [Running without Ensembl and RefSeq](#running-without-ensembl-and-refseq)). Not accepted when the configuration has the Ensembl addresses | `/abs/path/genome.fa` |
 | `uniprot_anchor` | How the Ensembl and RefSeq proteins are associated to the UniProt entries whose features they get | `links` (default): the cross-references of UniProt; `sequence`: a protein with exactly the sequence of the entry or of one of its isoforms; `both`. In `mytranscripts` mode, `sequence` and `both` also use the ORFs of your isoforms, and a run without one of the databases always does |
 | `utrscan_noncoding` | Write the UTRscan motifs of transcripts without a CDS, as `ncRNAmotif` (see note 10) | `True` by default; `False` leaves them out |
+| `utrscan_taxon_filter` | Keep a UTRsite motif only when the species belongs to the group of organisms it is described in (see note 10) | `True` by default; `False` keeps the motifs of every group |
 | `repeat_masker` | Include the RepeatMasker layer | `True` by default; `False` to leave it out (see note 5) |
 | `repeatmasker_dfam` | Dfam repeat families RepeatMasker searches | `curated` (default) or `all` for curated and uncurated (see note 5) |
 | `biomart_table` | BioMart table saved before, read by the GO and Reactome layers instead of downloading it (optional, see note 6) | `/abs/path/hsapiens_e115_biomart.tsv` |
@@ -649,7 +654,19 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 
 9. **Nonsense-mediated decay (NMD)**: a coding isoform gets the `NMD` feature when its stop codon is more than 50 nt before the last exon-exon junction (the 50 nt rule, the same limit as `predicted_NMD` of SQANTI3), in the three modes. The distance is measured on the spliced transcript. SQANTI3 measures it on the genome, which also counts the introns between the stop codon and the last junction, so an isoform whose stop lies two or more exons before the last one is always a predicted target there. IsoAnnot does not follow it in that case, because the NMD feature is read as biology in tappAS: in human, 141 Ensembl and 99 RefSeq transcripts are not NMD targets on the spliced transcript, the main transcript of NRAS among them (its stop codon is 43 nt before the last junction on the transcript and more than 380 nt on the genome). For a long-read isoform, the `NMD` feature can therefore differ from the `predicted_NMD` column of its SQANTI3 classification.
 
-10. **UTR motifs (UTRscan)**: UTRscan searches the 59 motifs of UTRsite along each whole transcript, and its catalogue (`software/bin/UtrSite.Command`) says in which UTR each motif acts. IsoAnnot keeps a motif only there: an upstream ORF, an IRES or a TOP tract in the 5′UTR (`uORF`, `5UTRmotif`), a polyadenylation signal or a Musashi element in the 3′UTR (`PAS`, `3UTRmotif`), and the few motifs defined for both in either. A short ORF found after the CDS is therefore not reported as an upstream ORF. Transcripts without a CDS have no UTR: their motifs are written as `ncRNAmotif` (`PAS` for the polyadenylation signal), without the 5′UTR motifs, which act on the translation of a CDS. `utrscan_noncoding: False` leaves them out. The catalogue also gives the group of organisms of each motif, which IsoAnnot does not use yet, so a human annotation still has some motifs described in insects.
+10. **UTR motifs (UTRscan)**: UTRscan searches the 59 motifs of UTRsite along each whole transcript, and its catalogue (`software/bin/UtrSite.Command`) says in which UTR each motif acts. IsoAnnot keeps a motif only there: an upstream ORF, an IRES or a TOP tract in the 5′UTR (`uORF`, `5UTRmotif`), a polyadenylation signal or a Musashi element in the 3′UTR (`PAS`, `3UTRmotif`), and the few motifs defined for both in either. A short ORF found after the CDS is therefore not reported as an upstream ORF. Transcripts without a CDS have no UTR: their motifs are written as `ncRNAmotif` (`PAS` for the polyadenylation signal), without the 5′UTR motifs, which act on the translation of a CDS. `utrscan_noncoding: False` leaves them out. The catalogue also gives the group of organisms where each motif is described, as an NCBI taxonomy ID, and a motif is kept only when the species belongs to that group: the SXL binding site of arthropods is not written in a human annotation. The species config says which groups the species belongs to with `taxonomy_lineage`, and nothing is downloaded for it. `utrscan_taxon_filter: False` keeps the motifs of every group, and so does a configuration without `taxonomy_lineage` (a run without databases, until you give it), with one `WARNING` line at the start of the run. The log of `layer_utrscan` gives the number of motifs left out for each group. The groups of the catalogue are:
+
+    | Taxonomy ID | Group | Motifs | In the lineage of |
+    |-------------|-------|--------|-------------------|
+    | 2759 | Eukaryota | 7 | every shipped species |
+    | 33208 | Metazoa (animals) | 23 | human, mouse, zebrafish, fly |
+    | 7742 | Vertebrata | 16 | human, mouse, zebrafish |
+    | 40674 | Mammalia | 3 | human, mouse |
+    | 6656 | Arthropoda | 4 | fly |
+    | 50557 | Insecta | 4 | fly |
+    | 33090 | Viridiplantae (green plants) | 2 | arabidopsis |
+
+    For a new species, write the IDs of this table that are in its lineage at [NCBI Taxonomy](https://www.ncbi.nlm.nih.gov/taxonomy): `taxonomy_lineage: [2759, 33208, 7742]` for a fish, or `--config taxonomy_lineage=2759,33208,7742`.
 
 ---
 
