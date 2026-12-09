@@ -63,8 +63,6 @@ def has_database(name):
 
 if db in ("ensembl", "refseq"):
     missing_keys = [key for keys in DATABASE_KEYS.values() for key in keys if not config.get(key)]
-    if db == "ensembl" and not config.get("ensembl_cdna"):
-        missing_keys.append("ensembl_cdna")
     if missing_keys:
         sys.exit(f"ERROR: --database {db} needs the Ensembl and RefSeq addresses of the species, and the configuration "
                  f"has no {', '.join(missing_keys)}. Only --database mytranscripts runs with one database or with none.")
@@ -409,32 +407,6 @@ rule get_ensembl_proteins:
         """
      
 
-rule get_ensembl_cdna:
-    resources:
-        n_downloads=1
-    output:
-        download_file("ensembl_cdna", "ensembl")
-    params:
-        URL=config.get("ensembl_cdna", "")
-    log:
-        os.path.join(path_output, "logs", prefix, "get_ensembl_cdna.log")
-    shell:
-        DOWNLOAD
-
-
-rule prepare_ensembl_cdna:
-    conda:
-        "../../envs/isoannotpy.yaml"
-    input:
-        rules.get_ensembl_cdna.output
-    output:
-        fa=download_file("ensembl_cdna", "ensembl", decompressed=True)
-    log:
-        os.path.join(path_output, "logs", prefix, "prepare_ensembl_cdna.log")
-    shell:
-        DECOMPRESS
-
-
 rule get_ensembl_reference:
     resources:
         n_downloads=1
@@ -499,6 +471,24 @@ rule prepare_ensembl_gtf:
         os.path.join(path_output, "logs", prefix, "prepare_ensembl_gtf.log")
     shell:
         DECOMPRESS
+
+# Ensembl transcript sequences spliced from the genome and the Ensembl GTF, as in refseq mode. Ensembl's
+# cdna.all.fa has no lncRNAs or other non-coding RNAs, so UtrScan, RepeatMasker and the miRNA layer skipped them.
+# The GTF has the chromosome names of the genome, so no chr2acc
+rule prepare_ensembl_transcripts:
+    conda:
+        "../../envs/isoannotpy.yaml"
+    input:
+        gtf=rules.prepare_ensembl_gtf.output,
+        reference=select_genome
+    output:
+        fa=os.path.join(path_output, "data", prefix, "config", "ensembl", "ensembl_transcripts.fa")
+    log:
+        os.path.join(path_output, "logs", prefix, "prepare_ensembl_transcripts.log")
+    shell:
+        """
+        {install_dir}/scripts/transcripts_from_genome.py --gtf {input.gtf} --genome {input.reference} --output {output.fa} &> {log}
+        """
 
 # The gene models of the user's custom annotation, as a GTF, and their proteins. The custom annotation is one
 # more reference next to Ensembl and RefSeq
@@ -1751,7 +1741,7 @@ rule renameFeatures:
 def reference_files():
     """The downloads of a run and the files given by the user, as (name, source, file). The name is the config key."""
     references = []
-    for source_db, keys in [("ensembl", ["ensembl_reference", "ensembl_gtf", "ensembl_cdna", "ensembl_proteins"]),
+    for source_db, keys in [("ensembl", ["ensembl_reference", "ensembl_gtf", "ensembl_proteins"]),
                             ("refseq", ["refseq_chr_accessions", "refseq_gtf", "refseq_cdna", "refseq_proteins"])]:
         for key in keys:
             if config.get(key):

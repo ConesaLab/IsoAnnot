@@ -5,7 +5,8 @@ def select_user_cdna(wildcards):
     return []
 
 def select_fasta_cdna(wildcards):
-    return rules.prepare_ensembl_cdna.output.fa
+    # Spliced from the genome, not Ensembl's cdna.all.fa, which has no lncRNAs or other non-coding RNAs
+    return rules.prepare_ensembl_transcripts.output.fa
 
 def select_gtf(wildcards):
     return rules.prepare_ensembl_gtf.output
