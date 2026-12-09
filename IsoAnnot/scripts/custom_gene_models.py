@@ -11,57 +11,68 @@ import argparse, logging, os, sys
 from collections import Counter
 from Bio.Seq import Seq
 from IsoAnnot import (openfile, argparse_nullable, read_chr_ref_acc, parse_annotation_attributes, clean_gff3_id,
-                      GENE_MODEL_PART_TYPES)
+                      annotation_files, GENE_MODEL_PART_TYPES)
 from transcripts_from_genome import read_genome, COMPLEMENT, LINE_WIDTH
 
 UTR_TYPES = {"utr", "five_prime_utr", "three_prime_utr", "5utr", "3utr"}
 
 
-def read_transcripts(annotation_filename):
+def read_transcripts(annotation_filenames):
     """
     Transcripts of a GFF3 or a GTF, from its exon, CDS and UTR lines. In a GFF3 the transcript of a line
     is its Parent and the gene is the Parent of the transcript; in a GTF they are transcript_id and gene_id.
     The IDs lose the prefix of an Ensembl GFF3 (transcript:, gene:).
 
+    Several files are read as one. A transcript with lines in two files stops the run: it would be one
+    transcript with the exons of both.
+
     :return: {transcript ID: {"chrom", "strand", "source", "gene", "gene_name", "protein", "exons": [(start, end)],
-              "cds": [(start, end, phase)], "utr": [(start, end)]}}, in the order of the file
+              "cds": [(start, end, phase)], "utr": [(start, end)]}}, in the order of the files
     """
-    transcripts, parents, names = {}, {}, {}
-    with openfile(annotation_filename, "rt") as read_handler:
-        for line in read_handler:
-            if line.startswith("##FASTA"):
-                break
-            fields = line.rstrip("\r\n").split("\t")
-            if line.startswith("#") or len(fields) != 9:
-                continue
-            feature_type = fields[2].strip().lower()
-            attributes, is_gtf = parse_annotation_attributes(fields[8])
+    transcripts, parents, names, files = {}, {}, {}, {}
+    for annotation_filename in annotation_files(annotation_filenames):
+        with openfile(annotation_filename, "rt") as read_handler:
+            for line in read_handler:
+                if line.startswith("##FASTA"):
+                    break
+                fields = line.rstrip("\r\n").split("\t")
+                if line.startswith("#") or len(fields) != 9:
+                    continue
+                feature_type = fields[2].strip().lower()
+                attributes, is_gtf = parse_annotation_attributes(fields[8])
 
-            if feature_type not in GENE_MODEL_PART_TYPES:
-                # A gene or a transcript of a GFF3: kept for the gene and the name of its transcripts
-                if not is_gtf and "ID" in attributes:
-                    parents[attributes["ID"]] = attributes.get("Parent", "").split(",")[0].strip()
-                    names[attributes["ID"]] = attributes.get("Name")
-                continue
-            if feature_type not in ("exon", "cds") and feature_type not in UTR_TYPES:
-                continue
+                if feature_type not in GENE_MODEL_PART_TYPES:
+                    # A gene or a transcript of a GFF3: kept for the gene and the name of its transcripts
+                    if not is_gtf and "ID" in attributes:
+                        parents[attributes["ID"]] = attributes.get("Parent", "").split(",")[0].strip()
+                        names[attributes["ID"]] = attributes.get("Name")
+                    continue
+                if feature_type not in ("exon", "cds") and feature_type not in UTR_TYPES:
+                    continue
 
-            if is_gtf:
-                line_transcripts = [attributes["transcript_id"]] if attributes.get("transcript_id") else []
-            else:
-                line_transcripts = [parent.strip() for parent in attributes.get("Parent", "").split(",") if parent.strip()]
-            for transcript_id in line_transcripts:
-                transcript = transcripts.setdefault(transcript_id, {
-                    "chrom": fields[0], "strand": fields[6], "source": fields[1], "gene": attributes.get("gene_id"),
-                    "gene_name": attributes.get("gene_name"), "protein": None, "exons": [], "cds": [], "utr": []})
-                block = (int(fields[3]), int(fields[4]))
-                if feature_type == "exon":
-                    transcript["exons"].append(block)
-                elif feature_type == "cds":
-                    transcript["cds"].append(block + (fields[7],))
-                    transcript["protein"] = transcript["protein"] or attributes.get("protein_id")
+                if is_gtf:
+                    line_transcripts = [attributes["transcript_id"]] if attributes.get("transcript_id") else []
                 else:
-                    transcript["utr"].append(block)
+                    line_transcripts = [parent.strip() for parent in attributes.get("Parent", "").split(",") if parent.strip()]
+                for transcript_id in line_transcripts:
+                    transcript = transcripts.setdefault(transcript_id, {
+                        "chrom": fields[0], "strand": fields[6], "source": fields[1], "gene": attributes.get("gene_id"),
+                        "gene_name": attributes.get("gene_name"), "protein": None, "exons": [], "cds": [], "utr": []})
+                    files.setdefault(clean_gff3_id(transcript_id), set()).add(annotation_filename)
+                    block = (int(fields[3]), int(fields[4]))
+                    if feature_type == "exon":
+                        transcript["exons"].append(block)
+                    elif feature_type == "cds":
+                        transcript["cds"].append(block + (fields[7],))
+                        transcript["protein"] = transcript["protein"] or attributes.get("protein_id")
+                    else:
+                        transcript["utr"].append(block)
+
+    clashes = sorted(transcript_id for transcript_id, in_files in files.items() if len(in_files) > 1)
+    if clashes:
+        raise ValueError(f"{len(clashes)} transcript IDs are in more than one file of the custom annotation, for example "
+                         f"{', '.join(clashes[:5])} (in {' and '.join(sorted(files[clashes[0]]))}). A transcript has to be "
+                         f"in one file only: remove it from the other files, or rename it when they are different transcripts.")
 
     cleaned = {}
     for transcript_id, transcript in transcripts.items():
@@ -181,7 +192,8 @@ def read_genome_names(genome_filename):
 
 def main():
     parser = argparse.ArgumentParser(description="Gene models and proteins of the user's custom annotation")
-    parser.add_argument("--custom_annotation", required=True, help="GFF3 or GTF with gene models. Its other lines are not read.")
+    parser.add_argument("--custom_annotation", required=True, nargs="+",
+                        help="GFF3 or GTF with gene models, one file or several. Their other lines are not read.")
     parser.add_argument("--genome_fasta", required=True, help="Genome FASTA of the run")
     parser.add_argument("--chr_ref", required=False, nargs="?", const=None, type=argparse_nullable,
                         help="Table of Ensembl and RefSeq chromosome names (chr2acc)")
@@ -190,6 +202,8 @@ def main():
     parser.add_argument("--output_gtf", required=True, help="GTF with the exon and CDS lines of the gene models")
     parser.add_argument("--output_proteins", required=True, help="FASTA with the proteins of the transcripts with a CDS")
     args = parser.parse_args()
+
+    annotation_names = ", ".join(args.custom_annotation)
 
     try:
         transcripts = read_transcripts(args.custom_annotation)
@@ -201,11 +215,11 @@ def main():
         n_other_chromosome = sum(count for reason, count in n_left_out.items() if reason != "strand")
         if n_other_chromosome > len(transcripts) / 2:
             names = sorted(reason.split(" ", 1)[1] for reason in n_left_out if reason != "strand")
-            raise ValueError(f"{n_other_chromosome} of the {len(transcripts)} transcripts of {args.custom_annotation} are on "
+            raise ValueError(f"{n_other_chromosome} of the {len(transcripts)} transcripts of {annotation_names} are on "
                              f"chromosomes that are not in the genome {args.genome_fasta} ({', '.join(names[:10])}). "
                              f"The custom annotation has to use the chromosome names of the genome.")
         if args.require_gene_models and not kept:
-            raise ValueError(f"{args.custom_annotation} has no gene models (exon or CDS lines with their transcript). A run "
+            raise ValueError(f"{annotation_names} has no gene models (exon or CDS lines with their transcript). A run "
                              f"without Ensembl and RefSeq needs them as the reference annotation.")
 
         write_gtf(kept, args.output_gtf)

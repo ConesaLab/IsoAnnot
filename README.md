@@ -194,6 +194,22 @@ cd IsoAnnot
     --config gtf_cdna=/abs/isoforms.gtf custom_annotation=/abs/my_annotation.gff3
 ```
 
+**Several files.** `custom_annotation` takes one file or several: for example your gene models in one file and the results of each experiment in another, or everything in one file. Each file can hold gene models, features or both, and the result is the one of a single file with all their lines. After `--config`, separate the files with commas and no spaces. In a config file, write a list.
+
+```bash
+./isoannot.sh --database mytranscripts --species hsapiens --outputdir isoannot_results \
+    --config gtf_cdna=/abs/isoforms.gtf custom_annotation=/abs/my_genes.gff3,/abs/my_m6A_sites.gff3
+```
+
+```yaml
+custom_annotation:
+  - /abs/my_genes.gff3
+  - /abs/my_m6A_sites.gff3
+```
+
+- A transcript has all its `exon` and `CDS` lines in one file. A transcript ID with lines in two files stops the run.
+- A feature can be on a transcript whose gene model is in another file.
+
 **The gene models.** In a GFF3, the `exon` and `CDS` lines give their transcript in `Parent`, and the transcript line gives its gene in `Parent`. In a GTF, they are `transcript_id` and `gene_id`. A transcript with `CDS` lines and no `exon` lines takes its exons from its CDS and UTR lines. The prefixes of an Ensembl GFF3 (`transcript:`, `gene:`) are removed from the IDs. The protein of a transcript is named with the `protein_id` of its CDS lines, or with the transcript ID. The chromosome names have to be those of the genome; with a database, the names of the other database (`chr22`, `NC_000022.11`) are translated. Transcripts on other chromosomes are left out with a warning, and the run stops when they are more than half.
 
 #### Running without Ensembl and RefSeq
@@ -325,7 +341,7 @@ PB.12.1	my_uORF_tool	uORF	10	40	.	.	.	ID=uORF_1; PosType=T
 - **The feature is outside every exon**, such as a peak in a promoter or a variant in an intron.
 - **Its positions are outside the transcript or the isoform** of column 1, or outside its protein, or a protein feature is given on a transcript without a CDS.
 
-The features that no isoform gets are listed, with the reason, in `layer_custom_left_out.tsv` (in the `layers` folder of the run), and the log of the layer gives the number of features read, written and left out for each reason.
+The features that no isoform gets are listed, with the reason and the line of your file, in `layer_custom_left_out.tsv` (in the `layers` folder of the run), and the log of the layer gives the number of features read, written and left out for each reason. With several files, the line is written with the name of its file (`my_m6A_sites.gff3:12`).
 
 The run stops, and names the lines, when a line has no 9 columns, a wrong start or end, no `ID` or one with spaces, a `PosType` other than `T` or `P`, `tappAS` as source, or a column 1 that is not a chromosome of the genome, a transcript of your annotation or an isoform of the run.
 
@@ -590,7 +606,7 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 | `reactome` | Reactome pathway mapping file URL | URL or pathway-specific URL; `no` to skip the layer |
 | `layer_go` | Include Gene Ontology layer | `si`, `yes` or `true` to include; `no`, `false` or omit to skip |
 | `ptm_both_sources` | Write a modification reported by both Swiss-Prot and PhosphoSitePlus once for each source | `False` by default: one row, with Swiss-Prot as the source |
-| `custom_annotation` | Your own annotation, a GFF3 or a GTF (absolute path): gene models used as a reference in `mytranscripts` mode, and features of your own (see [Using your own annotation as a reference](#using-your-own-annotation-as-a-reference) and [Adding your own features](#adding-your-own-features)) | `/abs/path/my_annotation.gff3` |
+| `custom_annotation` | Your own annotation, a GFF3 or a GTF (absolute path), or several files (a list, or separated by commas after `--config`): gene models used as a reference in `mytranscripts` mode, and features of your own (see [Using your own annotation as a reference](#using-your-own-annotation-as-a-reference) and [Adding your own features](#adding-your-own-features)) | `/abs/path/my_annotation.gff3` |
 | `genome_fasta` | The genome FASTA of a run without the Ensembl database, not gzipped (see [Running without Ensembl and RefSeq](#running-without-ensembl-and-refseq)). Not accepted when the configuration has the Ensembl addresses | `/abs/path/genome.fa` |
 | `uniprot_anchor` | How the Ensembl and RefSeq proteins are associated to the UniProt entries whose features they get | `links` (default): the cross-references of UniProt; `sequence`: a protein with exactly the sequence of the entry or of one of its isoforms; `both`. In `mytranscripts` mode, `sequence` and `both` also use the ORFs of your isoforms, and a run without one of the databases always does |
 | `utrscan_noncoding` | Write the UTRscan motifs of transcripts without a CDS, as `ncRNAmotif` (see note 10) | `True` by default; `False` leaves them out |

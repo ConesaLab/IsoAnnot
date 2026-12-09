@@ -79,18 +79,22 @@ def run_layer(run_script, tmp_path):
     """
     Runs layer_custom_features.py on a GFF3 text and the isoforms above. Returns the CompletedProcess and
     the lines of the transcript layer, the protein layer and the table of left out features.
+    A list of texts is given as several files: custom_1.gff3, custom_2.gff3...
     """
     def _run(gff3_text, *extra, filename="custom.gff3", **isoform_options):
         genepred, classification = write_isoforms(tmp_path, **isoform_options)
-        custom = tmp_path / filename
-        if filename.endswith(".gz"):
-            with gzip.open(custom, "wt") as handle:
-                handle.write(gff3_text)
-        else:
-            custom.write_text(gff3_text)
+        custom = [tmp_path / filename]
+        if not isinstance(gff3_text, str):
+            custom = [tmp_path / f"custom_{number}.gff3" for number in range(1, len(gff3_text) + 1)]
+        for custom_file, text in zip(custom, [gff3_text] if isinstance(gff3_text, str) else gff3_text):
+            if filename.endswith(".gz"):
+                with gzip.open(custom_file, "wt") as handle:
+                    handle.write(text)
+            else:
+                custom_file.write_text(text)
         outputs = [tmp_path / "layer_custom_transcript.gtf", tmp_path / "layer_custom_protein.gtf",
                    tmp_path / "layer_custom_left_out.tsv"]
-        result = run_script("layer_custom_features.py", "--custom_annotation", custom, "--genepred_file", genepred,
+        result = run_script("layer_custom_features.py", "--custom_annotation", *custom, "--genepred_file", genepred,
                             "--classification_file", classification, "--output_transcript", outputs[0],
                             "--output_protein", outputs[1], "--output_left_out", outputs[2], *extra)
         return (result, *[output.read_text().splitlines() if output.exists() else None for output in outputs])
@@ -136,6 +140,47 @@ def test_documentation_example(run_layer, filename):
     assert summary == [f"INFO:root:5 features read from {result.args[3]}: 2 on the genome, 2 on transcripts of the "
                        f"custom annotation and 1 on isoforms of the run. 14 gene model lines are not features.",
                        "INFO:root:5 features were written, as 2 transcript lines and 5 protein lines."]
+
+
+def test_several_files_give_the_result_of_one(run_layer, tmp_path):
+    """
+    The custom annotation in three files gives the layers of the same lines in one file. The features of
+    the second file are on a transcript whose gene model is in the first, and the mRNA line of MYGENE1.t1
+    is in another file than its exons.
+    """
+    lines = DOCUMENTATION_EXAMPLE.splitlines(keepends=True)
+    files = ["".join(lines[2:14]), "".join(lines[14:18]), "".join(lines[:2] + lines[18:])]
+    result, transcript, protein, left_out = run_layer(files)
+    assert result.returncode == 0, result.stderr
+    assert transcript == DOCUMENTATION_TRANSCRIPT
+    assert protein == DOCUMENTATION_PROTEIN
+    assert left_out == ["line\tID\tcolumn_1\tstart\tend\tPosType\treason"]
+    names = ", ".join(str(tmp_path / f"custom_{number}.gff3") for number in (1, 2, 3))
+    assert (f"INFO:root:5 features read from {names}: 2 on the genome, 2 on transcripts of the custom annotation and "
+            f"1 on isoforms of the run. 14 gene model lines are not features.") in result.stderr
+
+
+def test_several_files_name_the_file_of_each_line(run_layer):
+    """With several files, the table of left out features says which file a line is in."""
+    intron = "22\tmy_exp\tpeak\t2500\t2600\t.\t+\t.\tID=intron\n"
+    result, transcript, _, left_out = run_layer([GENE_MODELS_GFF3, "# my peaks\n" + intron])
+    assert result.returncode == 0, result.stderr
+    assert transcript == []
+    assert left_out[1:] == ["custom_2.gff3:2\tintron\t22\t2500\t2600\tT\toutside every exon"]
+
+
+def test_several_files_with_lines_that_cannot_be_used(run_layer, tmp_path):
+    """The message that stops the run gives the lines of each file."""
+    intron = "22\tmy_exp\tpeak\t2500\t2600\t.\t+\t.\tID=intron\n"
+    result, transcript, _, _ = run_layer([intron + "22\tmy_exp\tpeak\t2500\t2600\t.\t+\t.\tName=no_id\n",
+                                          intron + "nowhere\tmy_exp\tpeak\t1\t2\t.\t+\t.\tID=x\n" * 2])
+    assert result.returncode != 0
+    assert (f"ERROR:root:1 lines of {tmp_path}/custom_1.gff3 cannot be used. Correct them and run IsoAnnot again:\n"
+            f"- 1 lines have no ID in the attributes (lines 2)\n"
+            f"2 lines of {tmp_path}/custom_2.gff3 cannot be used. Correct them and run IsoAnnot again:\n"
+            f"- 2 lines have a column 1 that is not a chromosome of the genome, a transcript of the custom annotation "
+            f"or an isoform of the run (lines 2, 3)") in result.stderr
+    assert transcript is None
 
 
 def test_gene_models_from_a_gtf(run_layer, tmp_path):

@@ -1,7 +1,8 @@
 # A run with no database: a species that is not in Ensembl or RefSeq, or a run that only uses your own annotation.
 # Launch it with --database mytranscripts --species custom, and give your files with --config:
 #   genome_fasta        the genome FASTA, not gzipped
-#   custom_annotation   your annotation of the species, a GFF3 or a GTF. It can also hold features of your own
+#   custom_annotation   your annotation of the species, a GFF3 or a GTF. It can also hold features of your own.
+#                       Several files are separated by commas
 #   gtf_cdna            the isoforms as a GTF, or fasta_cdna as a FASTA
 # species_name and prefix name the output file and the folders of the run.
 # To add what the species has (its UniProt proteome, the addresses of one database), copy this file, fill it in

@@ -65,7 +65,8 @@ def ensembl_gff3(gtf_file, stop_in_cds=True):
 def run_gene_models(run_script, tmp_path):
     def _run(annotation, genome, *extra):
         gtf, proteins = tmp_path / "custom_gene_models.gtf", tmp_path / "custom_proteins.faa"
-        result = run_script("custom_gene_models.py", "--custom_annotation", annotation, "--genome_fasta", genome,
+        annotations = [annotation] if isinstance(annotation, (str, os.PathLike)) else annotation
+        result = run_script("custom_gene_models.py", "--custom_annotation", *annotations, "--genome_fasta", genome,
                             "--output_gtf", gtf, "--output_proteins", proteins, *extra)
         return result, gtf, proteins
     return _run
@@ -162,6 +163,42 @@ def test_file_with_features_only(run_gene_models, synthetic_dir, tmp_path):
     result, gtf, proteins = run_gene_models(features, synthetic_dir / "genome.fa", "--require_gene_models")
     assert result.returncode != 0
     assert "has no gene models" in result.stderr
+
+
+def split_by_gene(gtf_file, tmp_path):
+    """The synthetic Ensembl GTF in two files: the first gene, and the others."""
+    lines = [line for line in open(gtf_file) if not line.startswith("#")]
+    first, others = tmp_path / "first_gene.gtf", tmp_path / "other_genes.gtf"
+    first.write_text("".join(line for line in lines if 'gene_id "ENSG00000000001"' in line))
+    others.write_text("".join(line for line in lines if 'gene_id "ENSG00000000001"' not in line))
+    return first, others
+
+
+def test_several_files_give_the_gene_models_of_one(run_gene_models, synthetic_dir, tmp_path):
+    """The annotation in two files, one of them an Ensembl-style GFF3, gives the GTF and the proteins of the whole file."""
+    first, others = split_by_gene(synthetic_dir / "ensembl.gtf", tmp_path)
+    others_gff3 = tmp_path / "other_genes.gff3"
+    others_gff3.write_text(ensembl_gff3(others))
+    result, gtf, proteins = run_gene_models([first, others_gff3], synthetic_dir / "genome.fa")
+    assert result.returncode == 0, result.stderr
+    assert gtf_lines(gtf, "exon") == gtf_lines(synthetic_dir / "ensembl.gtf", "exon")
+    ensembl = {protein_id.split(".")[0]: seq for protein_id, seq in read_fasta(synthetic_dir / "ensembl_pep.fa").items()}
+    assert read_fasta(proteins) == ensembl
+    assert "6 transcripts of 4 genes written" in result.stderr
+
+
+def test_transcript_in_two_files_stops_the_run(run_gene_models, synthetic_dir, tmp_path):
+    """A transcript with lines in two files would get the exons of both, so the run stops and names it."""
+    first, others = split_by_gene(synthetic_dir / "ensembl.gtf", tmp_path)
+    whole_gff3 = tmp_path / "whole.gff3"
+    whole_gff3.write_text(ensembl_gff3(synthetic_dir / "ensembl.gtf"))
+    result, gtf, proteins = run_gene_models([first, whole_gff3], synthetic_dir / "genome.fa")
+    assert result.returncode != 0
+    first_gene = sorted({transcript for *_, transcript in gtf_lines(first, "exon")})
+    assert (f"ERROR:root:{len(first_gene)} transcript IDs are in more than one file of the custom annotation, for example "
+            f"{', '.join(first_gene)} (in {first} and {whole_gff3}). A transcript has to be in one file only: remove it "
+            f"from the other files, or rename it when they are different transcripts.") in result.stderr
+    assert not gtf.exists() and not proteins.exists()
 
 
 def test_merge_blocks():

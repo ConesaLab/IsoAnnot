@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Layer with the user's own features (config key custom_annotation: a GFF3).
+Layer with the user's own features (config key custom_annotation: one GFF3 or several).
 
 Column 1 of each feature says where it is:
   1. a chromosome of the genome: the feature is written on every isoform that contains it;
@@ -16,8 +16,8 @@ renameFeatures.py leaves as it is.
 
 import argparse, bisect, csv, logging, os, sys
 from collections import Counter, defaultdict
-from IsoAnnot import (openfile, argparse_nullable, read_chr_ref_acc, normalize_id, is_gene_model_line, clean_gff3_id,
-                      read_gene_model_parents, LANDMARK_TYPES, ORF_TYPES_WITH_STOP)
+from IsoAnnot import (openfile, argparse_nullable, read_chr_ref_acc, normalize_id, clean_gff3_id,
+                      classify_annotation_lines, ORF_TYPES_WITH_STOP)
 from custom_gene_models import read_transcripts
 
 # Size of the genomic bins used to find the isoforms with an exon near a feature
@@ -200,13 +200,13 @@ def parse_attributes(attributes):
     return parsed
 
 
-def read_gene_models(annotation_filename, chrom_map):
+def read_gene_models(annotation_filenames, chrom_map):
     """
     Structure of the transcripts of the custom annotation, from the gene model lines of a GTF or a GFF3
     (custom_gene_models.py reads them, so both scripts see the same transcripts).
     """
     models = {}
-    for transcript_id, transcript in read_transcripts(annotation_filename).items():
+    for transcript_id, transcript in read_transcripts(annotation_filenames).items():
         if transcript["strand"] not in ("+", "-"):
             continue
         model = make_structure(chrom_map.get(transcript["chrom"], transcript["chrom"]), transcript["strand"], transcript["exons"])
@@ -220,57 +220,50 @@ def read_gene_models(annotation_filename, chrom_map):
     return models
 
 
-def read_features(annotation_filename):
+def read_features(annotation_filenames):
     """
     Features of the custom annotation: every line that is not a comment or part of a gene model.
 
-    :return: list of features, {problem: [line numbers]} for the lines that cannot be used, the number
-             of gene model lines and the number of lines that describe a chromosome or a region
+    :return: list of features, {file: {problem: [line numbers]}} for the lines that cannot be used, the
+             number of gene model lines and the number of lines that describe a chromosome or a region
     """
-    features, problems, n_gene_model, n_landmark = [], defaultdict(list), 0, 0
-    parent_ids = read_gene_model_parents(annotation_filename)
-    with openfile(annotation_filename, "rt") as read_handler:
-        for line_number, line in enumerate(read_handler, 1):
-            if line.startswith("##FASTA"):
-                break
-            if line.startswith("#") or not line.strip():
-                continue
-            fields = line.rstrip("\r\n").split("\t")
-            if len(fields) != 9:
-                problems["columns"].append(line_number)
-                continue
-            if is_gene_model_line(fields[2], fields[8], parent_ids):
-                n_gene_model += 1
-                continue
-            if fields[2].strip().lower() in LANDMARK_TYPES:
-                n_landmark += 1
-                continue
+    features, problems, n_gene_model, n_landmark = [], defaultdict(lambda: defaultdict(list)), 0, 0
+    for annotation_filename, line_number, fields, kind in classify_annotation_lines(annotation_filenames):
+        if len(fields) != 9:
+            problems[annotation_filename]["columns"].append(line_number)
+            continue
+        if kind == "gene_model":
+            n_gene_model += 1
+            continue
+        if kind == "landmark":
+            n_landmark += 1
+            continue
 
-            attributes = parse_attributes(fields[8])
-            feature = {"line": line_number, "fields": fields, "seqid": fields[0], "id": attributes.get("ID", ""),
-                       "name": attributes.get("Name"), "desc": attributes.get("Desc"),
-                       "level": attributes.get("PosType", "T")}
-            problem = None
-            try:
-                feature["start"], feature["end"] = int(fields[3]), int(fields[4])
-                if feature["start"] < 1 or feature["start"] > feature["end"]:
-                    problem = "positions"
-            except ValueError:
+        attributes = parse_attributes(fields[8])
+        feature = {"file": annotation_filename, "line": line_number, "fields": fields, "seqid": fields[0],
+                   "id": attributes.get("ID", ""), "name": attributes.get("Name"), "desc": attributes.get("Desc"),
+                   "level": attributes.get("PosType", "T")}
+        problem = None
+        try:
+            feature["start"], feature["end"] = int(fields[3]), int(fields[4])
+            if feature["start"] < 1 or feature["start"] > feature["end"]:
                 problem = "positions"
-            if problem is None:
-                if not feature["id"]:
-                    problem = "no_id"
-                elif len(feature["id"].split()) > 1:
-                    problem = "id_spaces"
-                elif feature["level"] not in ("T", "P"):
-                    problem = "postype"
-                elif fields[1] == "tappAS":
-                    problem = "source"
+        except ValueError:
+            problem = "positions"
+        if problem is None:
+            if not feature["id"]:
+                problem = "no_id"
+            elif len(feature["id"].split()) > 1:
+                problem = "id_spaces"
+            elif feature["level"] not in ("T", "P"):
+                problem = "postype"
+            elif fields[1] == "tappAS":
+                problem = "source"
 
-            if problem:
-                problems[problem].append(line_number)
-            else:
-                features.append(feature)
+        if problem:
+            problems[annotation_filename][problem].append(line_number)
+        else:
+            features.append(feature)
     return features, problems, n_gene_model, n_landmark
 
 
@@ -427,31 +420,39 @@ def write_layer(rows, output_filename):
     os.replace(f"{output_filename}.tmp", output_filename)
 
 
-def write_left_out(left_out, output_filename):
+def write_left_out(left_out, output_filename, several_files=False):
+    """
+    :param several_files: the custom annotation is more than one file, so the line of a feature is
+                          written with the name of its file (my_features.gff3:12)
+    """
     with open(f"{output_filename}.tmp", "w") as output_file:
         output_file.write("line\tID\tcolumn_1\tstart\tend\tPosType\treason\n")
         for feature, reason in left_out:
-            output_file.write(f"{feature['line']}\t{feature['id']}\t{feature['seqid']}\t{feature['start']}\t"
+            line = f"{os.path.basename(feature['file'])}:{feature['line']}" if several_files else feature["line"]
+            output_file.write(f"{line}\t{feature['id']}\t{feature['seqid']}\t{feature['start']}\t"
                               f"{feature['end']}\t{feature['level']}\t{REASONS[reason]}\n")
     os.replace(f"{output_filename}.tmp", output_filename)
 
 
-def describe_problems(problems, annotation_filename):
-    """One message for all the lines that cannot be used, with the first line numbers of each problem."""
-    message = [f"{sum(len(lines) for lines in problems.values())} lines of {annotation_filename} cannot be used. "
-               f"Correct them and run IsoAnnot again:"]
-    for problem, description in PROBLEMS.items():
-        lines = problems.get(problem)
-        if lines:
-            shown = ", ".join(str(line) for line in lines[:10]) + (", ..." if len(lines) > 10 else "")
-            message.append(f"- {len(lines)} lines {description} (lines {shown})")
+def describe_problems(problems):
+    """One message for all the lines that cannot be used, with the first line numbers of each problem in each file."""
+    message = []
+    for annotation_filename, file_problems in problems.items():
+        message.append(f"{sum(len(lines) for lines in file_problems.values())} lines of {annotation_filename} cannot be "
+                       f"used. Correct them and run IsoAnnot again:")
+        for problem, description in PROBLEMS.items():
+            lines = file_problems.get(problem)
+            if lines:
+                shown = ", ".join(str(line) for line in lines[:10]) + (", ..." if len(lines) > 10 else "")
+                message.append(f"- {len(lines)} lines {description} (lines {shown})")
     return "\n".join(message)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Layer with the features of the user's custom annotation")
-    parser.add_argument("--custom_annotation", required=True,
-                        help="GFF3 with the features. Gene model lines (gene, mRNA, exon, CDS...) are not features.")
+    parser.add_argument("--custom_annotation", required=True, nargs="+",
+                        help="GFF3 with the features, one file or several. Gene model lines (gene, mRNA, exon, CDS...) "
+                             "are not features.")
     parser.add_argument("--genepred_file", required=True, help="genePred file of the isoforms of the run")
     parser.add_argument("--classification_file", required=True, help="SQANTI classification file of the isoforms")
     parser.add_argument("--chr_ref", required=False, nargs="?", const=None, type=argparse_nullable,
@@ -485,16 +486,16 @@ def main():
 
         features, problems, n_gene_model, n_landmark = read_features(args.custom_annotation)
         rows, left_out, n_where, unknown = place_features(features, isoforms, isoform_cds, models, chromosomes, chrom_map)
-        if unknown:
-            problems["seqid"] = [feature["line"] for feature in unknown]
+        for feature in unknown:
+            problems[feature["file"]]["seqid"].append(feature["line"])
         if problems:
-            raise ValueError(describe_problems(problems, args.custom_annotation))
+            raise ValueError(describe_problems(problems))
 
         write_layer(rows["T"], args.output_transcript)
         write_layer(rows["P"], args.output_protein)
-        write_left_out(left_out, args.output_left_out)
+        write_left_out(left_out, args.output_left_out, several_files=len(args.custom_annotation) > 1)
 
-        logging.info(f"{len(features)} features read from {args.custom_annotation}: {n_where['genome']} on the genome, "
+        logging.info(f"{len(features)} features read from {', '.join(args.custom_annotation)}: {n_where['genome']} on the genome, "
                      f"{n_where['annotation']} on transcripts of the custom annotation and {n_where['isoform']} on "
                      f"isoforms of the run. {n_gene_model} gene model lines are not features."
                      + (f" {n_landmark} lines that describe a chromosome or a region were not read." if n_landmark else ""))

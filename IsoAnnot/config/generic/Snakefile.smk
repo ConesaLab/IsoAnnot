@@ -85,6 +85,16 @@ def user_genome():
                  f"Decompress it first: gunzip -k {genome}")
     return genome
 
+def config_list(key):
+    """
+    A configuration value that can be one file or several: a YAML list in a config file, or the files separated
+    by commas after --config (custom_annotation=/abs/a.gff3,/abs/b.gff3). Always returned as a list.
+    """
+    value = config.get(key) or []
+    if isinstance(value, str):
+        value = value.split(",")
+    return [str(item).strip() for item in value if str(item).strip()]
+
 def unavailable_layers():
     """
     The layers that the configuration asks for but the run cannot make, with the reason. They are left out
@@ -506,7 +516,7 @@ rule prepare_custom_annotation:
     conda:
         "../../envs/isoannotpy.yaml"
     input:
-        custom_annotation=config.get("custom_annotation") or [],
+        custom_annotation=config_list("custom_annotation"),
         genome=select_genome,
         chr_ref=select_chromosome_names
     output:
@@ -1673,7 +1683,7 @@ rule layer_custom_features:
     conda:
         "../../envs/isoannotpy.yaml"
     input:
-        custom_annotation=config.get("custom_annotation") or [],
+        custom_annotation=config_list("custom_annotation"),
         gene_models=rules.prepare_custom_annotation.output.gtf,
         gene_prediction=rules.run_gtftogenepred.output,
         classification=select_sqanti_classification,
@@ -1776,8 +1786,10 @@ def reference_files():
         references.append(("dfam", f"{config.get('dfam_url')}/{os.path.basename(dfam_file)}.gz", dfam_file))
     references.append(("repeatmasker", config.get("repeatmasker_url", ""), repeatmasker_dir))
     for key in ["fasta_cdna", "gtf_cdna", "custom_annotation", "genome_fasta"]:
-        if config.get(key):
-            references.append((key, "given by the user", config[key]))
+        # The custom annotation can be several files
+        for user_file in config_list(key) if key == "custom_annotation" else [config.get(key)]:
+            if user_file:
+                references.append((key, "given by the user", user_file))
     return references
 
 

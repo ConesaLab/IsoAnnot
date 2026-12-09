@@ -614,6 +614,27 @@ def test_dry_run_custom_annotation(dry_run, tmp_path, database):
     assert sum(merge.split(" &>")[0].count(name) for name in ("layer_custom_transcript", "layer_custom_protein")) == 2
 
 
+@pytest.mark.parametrize("form", ["commas", "yaml_list"])
+def test_dry_run_several_custom_annotation_files(dry_run, tmp_path, synthetic_dir, form):
+    """
+    custom_annotation takes several files: separated by commas after --config, or as a list in a config file.
+    Both scripts that read the custom annotation get all of them, and the record of the run lists each one.
+    """
+    genes, features = synthetic_dir / "ensembl.gtf", tmp_path / "my_features.gff3"
+    features.write_text("1\tmy_exp\tm6A_site\t1100\t1100\t.\t+\t.\tID=m6A_1\n")
+    config = [f"gtf_cdna={genes}"]
+    if form == "commas":
+        result = dry_run("mytranscripts", *config, f"custom_annotation={genes},{features}")
+    else:
+        configfile = tmp_path / "config.yaml"
+        with open(os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "hsapiens", "config.yaml")) as handle:
+            configfile.write_text(handle.read() + f"\ncustom_annotation:\n  - {genes}\n  - {features}\n")
+        result = dry_run("mytranscripts", *config, configfile=str(configfile))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"custom_gene_models.py --custom_annotation {genes} {features} --genome_fasta " in planned_command(result.stdout, "custom_gene_models.py")
+    assert f"layer_custom_features.py --custom_annotation {genes} {features} --genepred_file " in planned_command(result.stdout, "layer_custom_features.py")
+
+
 PLANS_DIR = os.path.join(os.path.dirname(__file__), "fixtures", "dry_run_plans")
 
 
