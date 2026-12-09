@@ -29,6 +29,13 @@ def select_user_cdna(wildcards):
         sys.exit(f"ERROR: Could not read file '{target}': {e}")
     return target
 
+def select_sqanti_isoforms(wildcards):
+    # A GTF goes to SQANTI3 with the chromosome names of the genome, as check_chromosome_consistency writes it.
+    # A FASTA goes as the user gave it
+    if config.get("gtf_cdna"):
+        return rules.check_chromosome_consistency.output.gtf
+    return select_user_cdna(wildcards)
+
 def select_fasta_cdna(wildcards):
     return rules.run_sqanti.output.corrected_cdna
 

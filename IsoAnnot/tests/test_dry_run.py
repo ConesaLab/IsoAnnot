@@ -761,6 +761,28 @@ def test_dry_run_several_custom_annotation_files(dry_run, tmp_path, synthetic_di
     assert f"layer_custom_features.py --custom_annotation {genes} {features} --genepred_file " in planned_command(result.stdout, "layer_custom_features.py")
 
 
+def test_dry_run_isoform_gtf_gets_the_names_of_the_genome(dry_run, tmp_path, synthetic_dir):
+    """
+    Isoforms given as a GTF: the chromosome check writes them with the names of the genome and SQANTI3 reads
+    that file. Isoforms given as a FASTA have no chromosome names, so SQANTI3 reads the file of the user.
+    """
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    user_gtf = synthetic_dir / "ensembl.gtf"
+    result = dry_run("mytranscripts", f"gtf_cdna={user_gtf}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (f"--user_input {user_gtf} " in planned_command(result.stdout, "check_chromosomes.py")
+            and f"--chr_ref {config_dir}/refseq/chr2acc --output_gtf {config_dir}/isoforms_genome_names.gtf --output_left_out "
+                f"{config_dir}/isoforms_not_in_genome.tsv 2> " in planned_command(result.stdout, "check_chromosomes.py"))
+    assert f"sqanti3_qc.py --isoforms {config_dir}/isoforms_genome_names.gtf --refGTF " in " ".join(result.stdout.split())
+
+    user_fasta = synthetic_dir / "ensembl_cdna.fa"
+    result = dry_run("mytranscripts", f"fasta_cdna={user_fasta}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"--chr_ref {config_dir}/refseq/chr2acc 2> " in planned_command(result.stdout, "check_chromosomes.py")
+    assert "isoforms_genome_names" not in result.stdout
+    assert f"sqanti3_qc.py --isoforms {user_fasta} --refGTF " in " ".join(result.stdout.split())
+
+
 PLANS_DIR = os.path.join(os.path.dirname(__file__), "fixtures", "dry_run_plans")
 
 

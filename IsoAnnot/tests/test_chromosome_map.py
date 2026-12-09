@@ -137,3 +137,31 @@ def test_check_unmapped_accepts_a_few_unmapped_names(sample_chr2acc_file):
     chr_map.check_unmapped("test.py")
     assert (chr_map.total_queries, chr_map.unmapped_queries) == (2, 1)
 
+
+
+def test_add_target_names_translates_ucsc_names_to_the_genome(sample_chr2acc_file):
+    """
+    add_target_names also takes chr1, CHR1 and chrM to the names of the genome (1, MT), which the table of
+    NCBI does not have for the mitochondrion. A sequence that the genome does not have stays unmapped.
+    """
+    chrom_map = read_chr_ref_acc(sample_chr2acc_file, target_db="ensembl", target_names={"1", "2", "MT", "KI270734.1"})
+    assert "chrM" not in chrom_map
+    chrom_map.add_target_names()
+    assert [chrom_map[name] for name in ("chr1", "CHR1", "1", "NC_000001.11", "chrM", "chrMT", "M", "MT", "ki270734.1")] == [
+        "1", "1", "1", "1", "MT", "MT", "MT", "MT", "KI270734.1"]
+    for name in ("SIRV1", "chr22_KI270734v1_random", "chrUn_GL000195v1"):
+        assert name not in chrom_map
+
+
+def test_add_target_names_without_a_table_and_with_chr_names():
+    """Without a mapping file, and with a genome that has the chr names: every name goes to the one of the genome."""
+    chrom_map = read_chr_ref_acc(None, target_names={"chr1", "chrM"})
+    chrom_map.add_target_names()
+    assert [chrom_map[name] for name in ("1", "chr1", "MT", "M", "chrM")] == ["chr1", "chr1", "chrM", "chrM", "chrM"]
+    assert "2" not in chrom_map
+
+
+def test_target_names_alone_do_not_translate(sample_chr2acc_file):
+    """The other callers do not ask for it, so their lookups are the ones of the table, as before."""
+    chrom_map = read_chr_ref_acc(sample_chr2acc_file, target_db="ensembl", target_names={"1", "MT"})
+    assert "MT" not in chrom_map and "chrM" not in chrom_map

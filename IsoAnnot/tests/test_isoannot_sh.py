@@ -267,11 +267,12 @@ def test_relative_files_made_absolute(launch, tmp_path):
 
 @pytest.mark.parametrize("filename, key", [
     ("isoforms.gtf", "gtf_cdna"), ("isoforms.GTF", "gtf_cdna"), ("my.isoforms.gtf", "gtf_cdna"),
+    ("isoforms.gtf.gz", "gtf_cdna"),
     ("isoforms.fa", "fasta_cdna"), ("isoforms.fasta", "fasta_cdna"), ("isoforms.fna", "fasta_cdna"),
     ("isoforms.fas", "fasta_cdna"),
 ])
 def test_isoforms_key_from_the_file_name(launch, filename, key):
-    """--isoforms is gtf_cdna or fasta_cdna by the extension of the file."""
+    """--isoforms is gtf_cdna or fasta_cdna by the extension of the file. A GTF can be gzipped."""
     argv = launch("--database", "mytranscripts", "--species", "hsapiens", "--outputdir", "/abs/out", "--isoforms", f"/abs/{filename}")
     assert config_tokens(argv) == ["db=mytranscripts", "path_output=/abs/out", f"{key}=/abs/{filename}"]
 
@@ -291,13 +292,12 @@ def test_isoforms_of_an_unknown_type_stop(tmp_path):
         "which one it is. Rename it, or give it with --config gtf_cdna=<file> or --config fasta_cdna=<file>"]
 
 
-@pytest.mark.parametrize("filename", ["isoforms.gtf.gz", "isoforms.fasta.gz"])
-def test_gzipped_isoforms_stop(tmp_path, filename):
-    """SQANTI3 stops on gzipped isoforms (\"is not a FASTA file\"), so the launcher says it before the run starts."""
+def test_gzipped_fasta_isoforms_stop(tmp_path):
+    """SQANTI3 stops on a gzipped FASTA (\"is not a FASTA file\"), so the launcher says it before the run starts."""
     assert launch_stops(tmp_path, "--database", "mytranscripts", "--species", "hsapiens", "--outputdir", "out",
-                        "--isoforms", filename) == [
-        f"--isoforms has to be a plain file, because SQANTI3 does not read gzipped isoforms. Decompress it first: "
-        f"gunzip -k {filename}"]
+                        "--isoforms", "isoforms.fasta.gz") == [
+        "--isoforms takes a FASTA that is not gzipped, because SQANTI3 does not read a gzipped one. Decompress it first: "
+        "gunzip -k isoforms.fasta.gz"]
 
 
 def test_name_is_for_a_run_with_no_database(tmp_path):

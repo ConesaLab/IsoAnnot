@@ -3,6 +3,10 @@ def select_fasta_proteins(wildcards):
 
 def select_user_cdna(wildcards):
     return []
+
+def select_sqanti_isoforms(wildcards):
+    # SQANTI3 only runs on the isoforms of the user (mytranscripts)
+    return []
     
 def select_fasta_cdna(wildcards):
     # Spliced from the genome, not NCBI's rna.fna, so the transcript positions match the GFF3 exons

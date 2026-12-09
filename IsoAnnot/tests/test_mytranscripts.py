@@ -79,8 +79,11 @@ def test_check_chromosome_consistency_log(tmp_path):
     ref_dir.mkdir(parents=True)
     (ref_dir / "ref.gtf").write_text(exon_line("ENST1", 101, 200))
     (ref_dir / "genome.fa").write_text(">1\nACGT\n>2\nACGT\n")
+    (tmp_path / "data" / "Hsapiens" / "config" / "refseq").mkdir()
+    (tmp_path / "data" / "Hsapiens" / "config" / "refseq" / "chr2acc").write_text("#Chromosome\tAccession.version\n1\tNC_000001.11\n")
     user_gtf = tmp_path / "isoforms.gtf"
-    user_gtf.write_text(exon_line("PB.1.1", 101, 200) + exon_line("PB.2.1", 101, 200, chrom="2"))
+    user_gtf.write_text(exon_line("PB.1.1", 101, 200, chrom="NC_000001.11") + exon_line("PB.2.1", 101, 200, chrom="chr2")
+                        + exon_line("PB.3.1", 101, 200, chrom="SIRV1"))
     config_dir = os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "hsapiens")
     cmd = [SNAKEMAKE, "-p", "--snakefile", os.path.join(config_dir, "Snakefile.smk"),
            "--configfile", os.path.join(config_dir, "config.yaml"),
@@ -92,3 +95,91 @@ def test_check_chromosome_consistency_log(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     log = (tmp_path / "logs" / "Hsapiens" / "check_chromosomes.log").read_text()
     assert "WARNING: Only 50.00% of your transcriptome IDs are in the reference GTF." in log
+    # The rule also writes the isoforms with the chromosome names of the genome, which is what SQANTI3 gets
+    config_dir = tmp_path / "data" / "Hsapiens" / "config"
+    assert (config_dir / "isoforms_genome_names.gtf").read_text() == exon_line("PB.1.1", 101, 200) + exon_line("PB.2.1", 101, 200, chrom="2")
+    assert (config_dir / "isoforms_not_in_genome.tsv").read_text() == "transcript_id\tsequence\nPB.3.1\tSIRV1\n"
+    assert (f"WARNING: 1 of the 3 transcripts of {user_gtf} were left out, because they are on 1 sequences that the genome "
+            f"does not have (spike-ins, scaffolds). They are listed in {config_dir}/isoforms_not_in_genome.tsv") in log
+
+
+@pytest.fixture
+def check_chromosomes(run_script, tmp_path):
+    """
+    Runs check_chromosomes.py as the rule does for a GTF: with the genome, the reference GTF and the two
+    outputs. Returns the CompletedProcess, the GTF written and the table of transcripts left out (None when
+    they were not written).
+    """
+    def _run(user_gtf_text, genome_names=("1", "2", "MT"), chr_ref_text=None, filename="user.gtf"):
+        user_gtf = tmp_path / filename
+        with (gzip.open if filename.endswith(".gz") else open)(user_gtf, "wt") as handle:
+            handle.write(user_gtf_text)
+        (tmp_path / "ref.gtf").write_text(exon_line("ENST1", 101, 200, chrom=genome_names[0]))
+        (tmp_path / "genome.fa").write_text("".join(f">{name} dna:chromosome\nACGT\n" for name in genome_names))
+        chr_ref = []
+        if chr_ref_text:
+            (tmp_path / "chr2acc").write_text(chr_ref_text)
+            chr_ref = [tmp_path / "chr2acc"]
+        outputs = [tmp_path / "isoforms_genome_names.gtf", tmp_path / "isoforms_not_in_genome.tsv"]
+        result = run_script("check_chromosomes.py", "--user_input", user_gtf, "--ref_gtf", tmp_path / "ref.gtf",
+                            "--ref_fasta", tmp_path / "genome.fa", "--chr_ref", *chr_ref,
+                            "--output_gtf", outputs[0], "--output_left_out", outputs[1])
+        return (result, *[output.read_text() if output.exists() else None for output in outputs])
+    return _run
+
+
+@pytest.mark.parametrize("filename", ["user.gtf", "user.gtf.gz"])
+def test_check_chromosomes_writes_the_names_of_the_genome(check_chromosomes, tmp_path, filename):
+    """
+    A GTF built on a UCSC genome with spike-ins, as the WTC11 set: chr1 and chrM become 1 and MT, the NCBI
+    name is translated with the table, and the transcripts on a spike-in and on a scaffold of UCSC are left
+    out with one warning and listed. The comment and the other columns are kept. A gzipped GTF is read too.
+    """
+    result, gtf, left_out = check_chromosomes(
+        "# made on hg38\n" + exon_line("PB.1.1", 101, 200, chrom="chr1") + exon_line("PB.1.1", 301, 400, chrom="chr1")
+        + exon_line("PB.2.1", 101, 200, "-", chrom="chrM") + exon_line("PB.3.1", 101, 200, chrom="NC_000002.12")
+        + exon_line("PB.4.1", 101, 200, chrom="SIRV1") + exon_line("PB.4.2", 101, 200, chrom="SIRV1")
+        + exon_line("PB.5.1", 101, 200, chrom="chr22_KI270734v1_random") + exon_line("PB.6.1", 101, 200, chrom="2"),
+        chr_ref_text="#Chromosome\tAccession.version\n1\tNC_000001.11\n2\tNC_000002.12\n", filename=filename)
+    assert result.returncode == 0, result.stderr
+    assert gtf == ("# made on hg38\n" + exon_line("PB.1.1", 101, 200) + exon_line("PB.1.1", 301, 400)
+                   + exon_line("PB.2.1", 101, 200, "-", chrom="MT") + exon_line("PB.3.1", 101, 200, chrom="2")
+                   + exon_line("PB.6.1", 101, 200, chrom="2"))
+    assert left_out == "transcript_id\tsequence\nPB.4.1\tSIRV1\nPB.4.2\tSIRV1\nPB.5.1\tchr22_KI270734v1_random\n"
+    assert [line for line in result.stderr.splitlines() if "left out" in line] == [
+        f"[!] WARNING: 3 of the 7 transcripts of {tmp_path / filename} were left out, because they are on 2 sequences "
+        f"that the genome does not have (spike-ins, scaffolds). They are listed in {tmp_path}/isoforms_not_in_genome.tsv"]
+
+
+def test_check_chromosomes_names_of_the_genome_are_copied(check_chromosomes):
+    """A GTF that already has the names of the genome is written as it is, with no warning and an empty table."""
+    text = exon_line("PB.1.1", 101, 200) + "\n" + exon_line("PB.2.1", 101, 200, chrom="MT")
+    result, gtf, left_out = check_chromosomes(text)
+    assert result.returncode == 0, result.stderr
+    assert gtf == text
+    assert left_out == "transcript_id\tsequence\n"
+    assert "left out" not in result.stderr
+
+
+def test_check_chromosomes_genome_with_chr_names(check_chromosomes):
+    """The names go to those of the genome whatever they are: a genome of the user with chr1 and chrM, and no table."""
+    result, gtf, left_out = check_chromosomes(exon_line("PB.1.1", 101, 200) + exon_line("PB.2.1", 101, 200, chrom="MT")
+                                              + exon_line("PB.3.1", 101, 200, chrom="Chr2"), genome_names=("chr1", "chr2", "chrM"))
+    assert result.returncode == 0, result.stderr
+    assert gtf == (exon_line("PB.1.1", 101, 200, chrom="chr1") + exon_line("PB.2.1", 101, 200, chrom="chrM")
+                   + exon_line("PB.3.1", 101, 200, chrom="chr2"))
+    assert left_out == "transcript_id\tsequence\n"
+
+
+def test_check_chromosomes_stops_when_most_transcripts_are_not_in_the_genome(check_chromosomes, tmp_path):
+    """More than half of the transcripts on sequences the genome does not have: the names do not match, so the run stops."""
+    half = exon_line("PB.1.1", 101, 200) + exon_line("PB.2.1", 101, 200, chrom="chrI")
+    result, gtf, left_out = check_chromosomes(half)
+    assert result.returncode == 0, result.stderr
+    assert left_out == "transcript_id\tsequence\nPB.2.1\tchrI\n"
+
+    result, gtf, left_out = check_chromosomes(half + exon_line("PB.3.1", 101, 200, chrom="chrII"))
+    assert result.returncode == 1
+    assert (f"CHROMOSOME CONSISTENCY ERROR: 2 of the 3 transcripts of {tmp_path}/user.gtf are on sequences that are not in "
+            f"the genome {tmp_path}/genome.fa: chrI, chrII ... The genome has: 1, 2, MT ...") in result.stderr
+    assert (gtf, left_out) == (None, None)

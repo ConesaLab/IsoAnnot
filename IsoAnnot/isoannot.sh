@@ -14,8 +14,8 @@ Usage: isoannot.sh --database <ensembl|refseq|mytranscripts> --species <species>
   --outputdir <folder>  Folder of the run, one per run
 
 Your own files. A relative path is taken from the folder you launch from:
-  --isoforms <file>     Your isoforms (mytranscripts), as a GTF (.gtf) or a FASTA (.fa, .fasta, .fna, .fas),
-                        not gzipped
+  --isoforms <file>     Your isoforms (mytranscripts), as a GTF (.gtf, .gtf.gz) or a FASTA (.fa, .fasta,
+                        .fna, .fas), not gzipped
   --annotation <file>   Your annotation, a GFF3 or a GTF with gene models, features of your own or both.
                         Repeat the option to give several files
   --genome <fasta>      Genome FASTA of a run without the Ensembl database, not gzipped
@@ -212,14 +212,15 @@ if [ -n "$ISOFORMS" ]
 then
     # A GTF or a FASTA, from the name of the file
     case "${ISOFORMS,,}" in
-        *.gtf)
+        # A gzipped GTF is fine: it is written again with the chromosome names of the genome before SQANTI3 reads it
+        *.gtf|*.gtf.gz)
         OPTION_CONFIG+=("gtf_cdna=$(absolute_path "$ISOFORMS")")
         ;;
         *.fa|*.fasta|*.fna|*.fas)
         OPTION_CONFIG+=("fasta_cdna=$(absolute_path "$ISOFORMS")")
         ;;
         *.gz)
-        echo "--isoforms has to be a plain file, because SQANTI3 does not read gzipped isoforms. Decompress it first: gunzip -k $ISOFORMS"
+        echo "--isoforms takes a FASTA that is not gzipped, because SQANTI3 does not read a gzipped one. Decompress it first: gunzip -k $ISOFORMS"
         exit 1
         ;;
         *)

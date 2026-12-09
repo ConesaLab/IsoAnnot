@@ -577,13 +577,26 @@ def extra_protein_sets():
         extras.append((expand(rules.run_sqanti.output.fasta_proteins, db=db)[0], expand(rules.run_sqanti.output.cds_gff3, db=db)[0]))
     return extras
 
+# The isoforms of the user given as a GTF go to SQANTI3 with the chromosome names of the genome (chr1 is 1 in the
+# Ensembl genome), and without the transcripts on sequences the genome does not have, which are listed in a table.
+# A FASTA has no chromosome names: the rule has none of these outputs
+def _output_isoforms_on_genome(filename):
+    if db != "mytranscripts" or not config.get("gtf_cdna"):
+        return []
+    return os.path.join(path_output, "data", prefix, "config", filename)
+
 rule check_chromosome_consistency:
     input:
         user_input = select_user_cdna,
         ref_gtf = select_reference_gtf,
-        ref_fasta = select_genome
+        ref_fasta = select_genome,
+        chr_ref = select_chromosome_names
     output:
-        touch(os.path.join(path_output, "data", prefix, "config", "check_chromosomes.done"))
+        touch(os.path.join(path_output, "data", prefix, "config", "check_chromosomes.done")),
+        gtf=_output_isoforms_on_genome("isoforms_genome_names.gtf"),
+        left_out=_output_isoforms_on_genome("isoforms_not_in_genome.tsv")
+    params:
+        outputs=lambda wildcards, output: f"--output_gtf {output.gtf} --output_left_out {output.left_out}" if output.gtf else ""
     log:
         os.path.join(path_output, "logs", prefix, "check_chromosomes.log")
     shell:
@@ -591,7 +604,8 @@ rule check_chromosome_consistency:
         python3 {install_dir}/scripts/check_chromosomes.py \
             --user_input {input.user_input} \
             --ref_gtf {input.ref_gtf} \
-            --ref_fasta {input.ref_fasta} 2> {log}
+            --ref_fasta {input.ref_fasta} \
+            --chr_ref {input.chr_ref} {params.outputs} 2> {log}
         """
 
 rule get_pfam_clan:
@@ -887,7 +901,7 @@ rule run_sqanti:
     conda:
         "../../envs/sqanti3.yaml"
     input:
-        user_cdna=select_cdna_with_warnings if "select_cdna_with_warnings" in globals() else select_user_cdna,
+        user_cdna=select_sqanti_isoforms,
         reference_gtf=select_reference_gtf,
         genome_fasta=select_genome,
         genome_fasta_index=select_gmap_index,

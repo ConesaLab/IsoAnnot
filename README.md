@@ -147,7 +147,7 @@ cd IsoAnnot
 - `--outputdir`: Folder of the run. The results, the logs and Snakemake's own records go there, and nothing is written in the IsoAnnot install folder. Use one folder per run. A relative path is taken from the folder you run `isoannot.sh` in.
 
 **Your own files** (a relative path is taken from the folder you run `isoannot.sh` in):
-- `--isoforms`: Your isoforms in `mytranscripts` mode, as a GTF (`.gtf`) or a FASTA (`.fa`, `.fasta`, `.fna`, `.fas`), not gzipped. IsoAnnot knows which one it is from the name of the file.
+- `--isoforms`: Your isoforms in `mytranscripts` mode, as a GTF (`.gtf`, also gzipped as `.gtf.gz`) or a FASTA (`.fa`, `.fasta`, `.fna`, `.fas`, not gzipped). IsoAnnot knows which one it is from the name of the file.
 - `--annotation`: Your own annotation, a GFF3 or a GTF with gene models, features of your own or both (see [Using your own annotation as a reference](#using-your-own-annotation-as-a-reference) and [Adding your own features](#adding-your-own-features)). Repeat the option to give several files.
 - `--genome`: The genome FASTA of a run without the Ensembl database (see [Running without Ensembl and RefSeq](#running-without-ensembl-and-refseq)). With `--database mytranscripts` and `--genome`, `--species` is not needed.
 - `--name`: A name for the species of a run without databases.
@@ -186,6 +186,12 @@ cd IsoAnnot
 ```
 
 This example annotates potato (*Solanum tuberosum*) transcripts from a custom FASTA file. `--isoforms potato.fasta` is the same as `--config fasta_cdna=/path/to/my/fasta/potato.fasta`, and a GTF given with `--isoforms` is the same as `--config gtf_cdna=...`.
+
+**Chromosome names of a GTF.** The isoforms of a GTF have to be on the genome of the run, but they do not need its chromosome names. Before SQANTI3 reads them, IsoAnnot writes the chromosomes with the names of the genome: on the Ensembl genome `chr1` becomes `1` and `chrM` becomes `MT`, and the NCBI names (`NC_000001.11`) are translated too. A gzipped GTF (`.gtf.gz`) is accepted.
+
+- Transcripts on sequences that the genome does not have, such as spike-ins (SIRV, ERCC) or scaffolds with the names of another source (`chrUn_GL000195v1`), are left out of the run. The log `logs/<Prefix>/check_chromosomes.log` has one warning with their number, and they are listed in `data/<Prefix>/config/isoforms_not_in_genome.tsv`.
+- The run stops when more than half of the transcripts are on such sequences: the GTF was then made on another genome.
+- The GTF that SQANTI3 reads is `data/<Prefix>/config/isoforms_genome_names.gtf`.
 
 ### Using your own annotation as a reference
 
@@ -390,7 +396,7 @@ Not every layer exists for every species. The table shows what the configuration
 | `--shareddir` | Folder shared by the runs (downloads, tools, conda environments) | No | Path to directory (`$ISOANNOT_SHARED`, or `~/.isoannot/` by default) |
 | `--unlock` | Remove the lock of the run folder and stop | No | No value |
 | `--scratch` | Folder RepeatMasker works in | No | Path to a folder on a local disk (the system's temporary folder by default). See note 5 |
-| `--isoforms` | Your isoforms (`mytranscripts`). Sets `gtf_cdna` or `fasta_cdna` | With `mytranscripts`* | A GTF (`.gtf`) or a FASTA (`.fa`, `.fasta`, `.fna`, `.fas`), not gzipped |
+| `--isoforms` | Your isoforms (`mytranscripts`). Sets `gtf_cdna` or `fasta_cdna` | With `mytranscripts`* | A GTF (`.gtf`, `.gtf.gz`) or a FASTA (`.fa`, `.fasta`, `.fna`, `.fas`, not gzipped) |
 | `--annotation` | Your own annotation: gene models, features or both. Sets `custom_annotation` | No (yes without databases) | A GFF3 or a GTF. Repeat the option for several files |
 | `--genome` | Genome of a run without the Ensembl database. Sets `genome_fasta` | Without Ensembl | A FASTA, not gzipped |
 | `--name` | Name of the species of a run without databases. Sets `species_name` and `prefix` | No | Letters, numbers, `_`, `.` and `-` (`custom` by default) |
@@ -937,6 +943,9 @@ Add these to the last line of `isoannot.sh` after the existing parameters:
 
 **Problem**: InterProScan not found
 - **Solution**: Run `./InterproScan_install.sh` or verify `interproscan_path` in `config/generic/config.yaml`
+
+**Problem**: "CHROMOSOME CONSISTENCY ERROR" in `logs/<Prefix>/check_chromosomes.log`
+- **Solution**: More than half of the transcripts of your GTF are on sequences that the genome of the run does not have. Build the isoforms on the genome of the run (see [Example: Using Custom Transcripts](#example-using-custom-transcripts))
 
 **Problem**: Out of memory errors
 - **Solution**: Increase available RAM or reduce the number of cores used

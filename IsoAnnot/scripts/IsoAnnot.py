@@ -300,6 +300,8 @@ class ChromosomeMap:
     instead of writing an empty output.
     """
     NCBI_ACCESSION_PREFIXES = ("NC_", "NW_", "NT_", "AC_", "NZ_")
+    # The mitochondrion is M in UCSC and GENCODE genomes (chrM) and MT in Ensembl
+    MITOCHONDRION_KEYS = ("m", "mt")
 
     def __init__(self, mapping_file=None, target_db="ensembl", target_names=None):
         self.target_db = (target_db or "ensembl").lower()
@@ -345,6 +347,18 @@ class ChromosomeMap:
                     for val in (ensembl, refseq):
                         self.norm_map[self._normalize_key(val)] = target
                         self.norm_map[self._normalize_key(self._strip_version(val))] = target
+
+    def add_target_names(self):
+        """
+        Also translates the other ways of writing the names of the genome (target_names): chr1 for 1, or 1 for
+        chr1, in any case, and chrM, M or MT for the mitochondrion. It is for an input made on another copy of
+        the same genome, such as isoforms built on a UCSC or GENCODE genome in a run on the Ensembl one. The
+        names of the genome replace those of the mapping file, because they are the ones the output needs.
+        """
+        for name in self.target_names or ():
+            key = self._normalize_key(name)
+            for other_key in self.MITOCHONDRION_KEYS if key in self.MITOCHONDRION_KEYS else (key,):
+                self.norm_map[other_key] = name
 
     def get(self, query_chr, default=None):
         """Behaves like a dict.get() for seamless drop-in compatibility."""
