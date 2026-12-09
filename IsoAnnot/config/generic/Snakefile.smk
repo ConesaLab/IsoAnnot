@@ -330,28 +330,6 @@ rule prepare_refseq_proteins:
     shell:
         DECOMPRESS
 
-rule get_refseq_cdna:
-    resources:
-        n_downloads=1
-    output:
-        download_file("refseq_cdna", "refseq")
-    params:
-        URL=config.get("refseq_cdna", "")
-    log:
-        os.path.join(path_output, "logs", prefix, "get_refseq_cdna.log")
-    shell:
-        DOWNLOAD
-
-rule prepare_refseq_cdna:
-    input:
-        rules.get_refseq_cdna.output
-    output:
-        fa=download_file("refseq_cdna", "refseq", decompressed=True)
-    log:
-        os.path.join(path_output, "logs", prefix, "prepare_refseq_cdna.log")
-    shell:
-        DECOMPRESS
-
 rule get_refseq_gtf:
     resources:
         n_downloads=1
@@ -1742,7 +1720,7 @@ def reference_files():
     """The downloads of a run and the files given by the user, as (name, source, file). The name is the config key."""
     references = []
     for source_db, keys in [("ensembl", ["ensembl_reference", "ensembl_gtf", "ensembl_proteins"]),
-                            ("refseq", ["refseq_chr_accessions", "refseq_gtf", "refseq_cdna", "refseq_proteins"])]:
+                            ("refseq", ["refseq_chr_accessions", "refseq_gtf", "refseq_proteins"])]:
         for key in keys:
             if config.get(key):
                 references.append((key, config[key], download_file(key, source_db)))

@@ -695,7 +695,7 @@ The files that do not depend on the run are kept in the shared folder (`--shared
 ├── references/
 │   ├── <Prefix>/                         # One folder per species, e.g. Hsapiens/
 │   │   ├── ensembl-115/                  # Genome, GTF and proteins of Ensembl release 115
-│   │   ├── refseq-GCF_000001405.40/      # RefSeq GTF, cDNA, proteins and chromosome table
+│   │   ├── refseq-GCF_000001405.40/      # RefSeq GTF, proteins and chromosome table
 │   │   ├── uniprot/
 │   │   ├── mirwalk/
 │   │   └── biomart-e115/                 # BioMart table of Ensembl release 115

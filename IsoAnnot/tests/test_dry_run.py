@@ -70,7 +70,6 @@ def test_dry_run_plain_urls(dry_run, tmp_path, database):
                      "ensembl_proteins=https://host/p/Homo_sapiens.GRCh38.pep.all.fa",
                      "ensembl_gtf=https://host/p/Homo_sapiens.GRCh38.115.chr.gtf",
                      "refseq_proteins=https://host/p/GCF_1_protein.faa",
-                     "refseq_cdna=https://host/p/GCF_1_rna.fna",
                      "refseq_gtf=https://host/p/GCF_1_genomic.gtf")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
