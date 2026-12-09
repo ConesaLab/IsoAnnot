@@ -16,7 +16,7 @@ db: mytranscripts
 transcript_versioned: True
 
 # The UniProt proteome of the species, for the UniProt and PhosphoSitePlus features and the UniProt protein IDs.
-# Without them that layer is left out
+# Each one is a web address or the full path of a file on disk, gzipped or not. Without them that layer is left out
 # uniprot_fasta:
 #   - https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/reference_proteomes/Eukaryota/UP000000437/UP000000437_7955.fasta.gz
 # uniprot_dat:

@@ -112,7 +112,7 @@ def unavailable_layers():
             reasons["mirna"] = f"The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no {', '.join(missing)}."
     if not (config.get("uniprot_fasta") and config.get("uniprot_dat")):
         reasons["uniprot"] = ("The UniProt and PhosphoSitePlus layer is left out: the configuration has no uniprot_fasta and "
-                              "uniprot_dat (the addresses of the UniProt proteome of the species).")
+                              "uniprot_dat (the addresses or the files of the UniProt proteome of the species).")
     if is_feature_enabled("repeat_masker", is_feature_enabled("repeatmasker", True)) and not config.get("species"):
         reasons["repeat_masker"] = ("The RepeatMasker layer is left out: RepeatMasker needs the species (species: a name that "
                                     "Dfam knows, such as Danio rerio).")
@@ -258,9 +258,26 @@ DOWNLOAD = download_command("{params.URL}", "{output}", "{log}")
 # The same care for a decompressed copy
 DECOMPRESS = "gunzip -c {input} > {output}.$(hostname).$$.tmp 2> {log}; mv {output}.$(hostname).$$.tmp {output}"
 
+def is_address(value):
+    """A web address (https://..., ftp://...), and not the path of a file."""
+    return bool(urlparse(str(value)).netloc)
+
 def _uniprot_files(config_key):
-    # Chosen by config list, not by the .dat.gz/.fasta.gz ending, so plain (not gzipped) URLs are kept too
-    return [os.path.join(download_dir(url, "uniprot"), os.path.basename(url)) for url in config.get(config_key) or []]
+    # Chosen by config list, not by the .dat.gz/.fasta.gz ending, so plain (not gzipped) URLs are kept too.
+    # A value that is not an address is a file of the user, which is read where it is
+    return [os.path.join(download_dir(url, "uniprot"), os.path.basename(url)) if is_address(url) else url
+            for url in config_list(config_key)]
+
+def _uniprot_downloads():
+    """(address, file) of the UniProt files that are downloaded, the .dat ones first."""
+    return [(url, uniprot_file) for key in ("uniprot_dat", "uniprot_fasta")
+            for url, uniprot_file in zip(config_list(key), _uniprot_files(key)) if is_address(url)]
+
+for uniprot_key in ("uniprot_dat", "uniprot_fasta"):
+    for uniprot_file in config_list(uniprot_key):
+        if not is_address(uniprot_file) and not os.path.isfile(uniprot_file):
+            sys.exit(f"ERROR: The {uniprot_key} file {uniprot_file} does not exist. Give a web address, or the full path "
+                     f"of a file on disk.")
 
 def select_dfam_files(wildcards):
     # The root file holds the taxonomy and is always needed. The uncurated files (partitions 0 and 1 in Dfam 4.0)
@@ -688,11 +705,11 @@ rule get_uniprot_data:
     resources:
         n_downloads=1
     output:
-        _uniprot_files("uniprot_dat") + _uniprot_files("uniprot_fasta")
+        [uniprot_file for uniprot_url, uniprot_file in _uniprot_downloads()]
     log:
-        [os.path.join(path_output, "logs", prefix, "get_uniprot_data", f"{_remove_extension(uniprot_url)}.log") for uniprot_url in (config.get("uniprot_dat") or []) + (config.get("uniprot_fasta") or [])]
+        [os.path.join(path_output, "logs", prefix, "get_uniprot_data", f"{_remove_extension(uniprot_url)}.log") for uniprot_url, uniprot_file in _uniprot_downloads()]
     run:
-        for uniprot_url, out_file, log_file in zip((config.get("uniprot_dat") or []) + (config.get("uniprot_fasta") or []), output, log):
+        for (uniprot_url, uniprot_file), out_file, log_file in zip(_uniprot_downloads(), output, log):
             shell(download_command(uniprot_url, out_file, log_file))
 
 
@@ -1782,7 +1799,8 @@ def reference_files():
             if config.get(key):
                 references.append((key, config[key], download_file(key, source_db)))
     for key in ["uniprot_dat", "uniprot_fasta"]:
-        references += [(key, url, uniprot_file) for url, uniprot_file in zip(config.get(key) or [], _uniprot_files(key))]
+        references += [(key, url if is_address(url) else "given by the user", uniprot_file)
+                       for url, uniprot_file in zip(config_list(key), _uniprot_files(key))]
     for key in ["pfam_clan_url", "pfam_clan_desc_url"]:
         if config.get(key):
             references.append((key, config[key], download_file(key, "pfam")))
@@ -1822,7 +1840,8 @@ def check_download_sources():
         with open(table) as handle:
             recorded = {fields[0]: fields[1] for fields in (line.rstrip("\n").split("\t") for line in handle) if len(fields) >= 2}
         earlier_source = recorded.get(os.path.basename(path))
-        if earlier_source and earlier_source != str(source):
+        # A file the user gives by its path is used as it is, also when it is one of the shared folder
+        if earlier_source and earlier_source != str(source) and source != "given by the user":
             raise ValueError(f"{path} is in the shared folder, but it was downloaded from {earlier_source} and this run "
                              f"asks for {source}. To download it again, delete the folder {os.path.dirname(path)}. "
                              f"To keep both, give this run another shared folder with --shareddir.")

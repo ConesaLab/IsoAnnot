@@ -237,7 +237,7 @@ What such a run writes:
 | Exons, junctions, NMD, UTR motifs | Yes |
 | Protein domains (InterProScan) | Yes |
 | Your own features | Yes |
-| UniProt features and UniProt protein IDs | When the configuration has `uniprot_fasta` and `uniprot_dat` |
+| UniProt features and UniProt protein IDs | When the configuration has `uniprot_fasta` and `uniprot_dat` (web addresses, or files on disk) |
 | NLS (NucImport) | With an `nls_model`. The models are for human and mouse |
 | RepeatMasker | When the configuration has `species`, a name that Dfam knows |
 | GO, Reactome | No: BioMart gives them by Ensembl gene |
@@ -602,8 +602,8 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 | `refseq_protein_fasta` | RefSeq protein FASTA URL | URL to .faa.gz file |
 | `refseq_chr_accessions` | RefSeq chromosome accessions file | URL to accession mapping file |
 | `refseq_gtf` | RefSeq GTF annotation file URL | URL to .gtf.gz file |
-| `uniprot_fasta` | UniProt FASTA file URLs (list) | List of URLs |
-| `uniprot_dat` | UniProt DAT file URLs (list) | List of URLs |
+| `uniprot_fasta` | UniProt FASTA files (list) | List of URLs, or of files on disk (absolute path, gzipped or not) |
+| `uniprot_dat` | UniProt DAT files (list) | List of URLs, or of files on disk (absolute path, gzipped or not) |
 | `reactome` | Reactome pathway mapping file URL | URL or pathway-specific URL; `no` to skip the layer |
 | `layer_go` | Include Gene Ontology layer | `si`, `yes` or `true` to include; `no`, `false` or omit to skip |
 | `ptm_both_sources` | Write a modification reported by both Swiss-Prot and PhosphoSitePlus once for each source | `False` by default: one row, with Swiss-Prot as the source |
@@ -634,6 +634,7 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
    - Search for your species at https://www.uniprot.org/proteomes
    - Look for "reference proteome" entries
    - Use the proteome ID in the URLs (e.g., `UP000005640` for human)
+   - A proteome that you have on disk can be given instead of a URL, as the full path of its FASTA and `.dat` files, gzipped or not: `uniprot_fasta: [/abs/my_proteome.fasta.gz]` and `uniprot_dat: [/abs/my_proteome.dat.gz]`. It is read where it is, and nothing is downloaded from UniProt
 
 4. **Reactome URLs**:
    - Animals: `https://reactome.org/download/current/Ensembl2Reactome_All_Levels.txt`

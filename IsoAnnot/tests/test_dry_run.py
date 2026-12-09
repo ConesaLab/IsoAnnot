@@ -101,6 +101,59 @@ def test_dry_run_plain_uniprot_urls(dry_run, tmp_path, synthetic_dir):
     assert f"--uniprot_fasta {uniprot_dir}/UP1_9606.fasta --refseq_fasta " in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
 
 
+def uniprot_files_on_disk(folder):
+    """A UniProt proteome on disk, gzipped and plain as the downloads can be. The dry run only needs the files to exist."""
+    files = [folder / "my_proteome.fasta.gz", folder / "my_proteome.dat"]
+    for uniprot_file in files:
+        uniprot_file.write_text("")
+    return files
+
+
+@pytest.mark.parametrize("database", ["ensembl", "mytranscripts"])
+def test_dry_run_uniprot_files_from_disk(dry_run, tmp_path, synthetic_dir, database):
+    """
+    uniprot_fasta and uniprot_dat take the path of a file as well as an address: the file is read where it
+    is, gzipped or not, and nothing is downloaded from UniProt.
+    """
+    fasta, dat = uniprot_files_on_disk(tmp_path)
+    config = [f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}"] if database == "mytranscripts" else []
+    # One file can be given without the list, after --config
+    result = dry_run(database, *config, f"uniprot_fasta={fasta}", f"uniprot_dat={dat}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert "get_uniprot_data" not in jobs
+    assert jobs["prepare_uniprot_data"] == 1 and jobs["layer_uniprot"] == 1
+    assert f"--uniprot_files {dat} --output " in planned_command(result.stdout, "uniprot_parse.py")
+    assert f"--uniprot_fasta {fasta} --refseq_fasta " in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    if database == "mytranscripts":
+        assert f"--uniprot_fasta {fasta} --ensembl_fasta " in planned_command(result.stdout, "parse_protein_databases.py")
+
+
+def test_dry_run_uniprot_files_from_disk_and_addresses(dry_run, tmp_path):
+    """A list can mix addresses and files: the addresses are downloaded as before, and the files are used where they are."""
+    fasta, dat = uniprot_files_on_disk(tmp_path)
+    configfile = tmp_path / "mixed_uniprot.yaml"
+    configfile.write_text(f"uniprot_fasta:\n  - https://host/p/UP1_9606.fasta.gz\n  - {fasta}\n"
+                          f"uniprot_dat:\n  - {dat}\n  - https://host/p/UP1_9606.dat.gz\n")
+    result = dry_run("ensembl", configfile=str(configfile))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert job_counts(result.stdout)["get_uniprot_data"] == 1
+    uniprot_dir = tmp_path / "data" / "Hsapiens" / "config" / "uniprot"
+    download = next(job for rule, job in planned_jobs(result.stdout) if rule == "get_uniprot_data")
+    assert re.search(rf"output: {uniprot_dir}/UP1_9606.dat.gz, {uniprot_dir}/UP1_9606.fasta.gz\n", download)
+    assert str(tmp_path / "my_proteome") not in download
+    assert f"--uniprot_files {dat} {uniprot_dir}/UP1_9606.dat.gz --output " in planned_command(result.stdout, "uniprot_parse.py")
+    assert (f"--uniprot_fasta {uniprot_dir}/UP1_9606.fasta.gz {fasta} --refseq_fasta "
+            in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py"))
+
+
+def test_dry_run_uniprot_file_that_does_not_exist(dry_run, tmp_path):
+    result = dry_run("ensembl", f"uniprot_dat={tmp_path}/typo.dat.gz")
+    assert result.returncode != 0
+    assert (f"ERROR: The uniprot_dat file {tmp_path}/typo.dat.gz does not exist. Give a web address, or the full path of "
+            f"a file on disk.") in " ".join((result.stdout + result.stderr).split())
+
+
 @pytest.mark.parametrize("config, anchor", [([], "links"), (["uniprot_anchor=both"], "both")])
 def test_dry_run_uniprot_anchor(dry_run, config, anchor):
     """uniprot_anchor reaches the script, and the default keeps the cross-references of UniProt."""
@@ -805,7 +858,7 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
     warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
     assert warnings == [
         "WARNING: The UniProt and PhosphoSitePlus layer is left out: the configuration has no uniprot_fasta and "
-        "uniprot_dat (the addresses of the UniProt proteome of the species).",
+        "uniprot_dat (the addresses or the files of the UniProt proteome of the species).",
         "WARNING: The RepeatMasker layer is left out: RepeatMasker needs the species (species: a name that Dfam "
         "knows, such as Danio rerio)."]
 
