@@ -4,7 +4,6 @@ species_name: mouse
 biomart_host: e115.ensembl.org
 biomart_dataset: mmusculus_gene_ensembl
 
-ensembl_cdna: https://ftp.ensembl.org/pub/release-115/fasta/mus_musculus/cdna/Mus_musculus.GRCm39.cdna.all.fa.gz
 ensembl_proteins: https://ftp.ensembl.org/pub/release-115/fasta/mus_musculus/pep/Mus_musculus.GRCm39.pep.all.fa.gz
 ensembl_gtf: https://ftp.ensembl.org/pub/release-115/gtf/mus_musculus/Mus_musculus.GRCm39.115.chr.gtf.gz
 ensembl_reference: https://ftp.ensembl.org/pub/release-115/fasta/mus_musculus/dna/Mus_musculus.GRCm39.dna.primary_assembly.fa.gz

@@ -502,7 +502,6 @@ species_name: human
 biomart_host: e108.ensembl.org
 biomart_dataset: hsapiens_gene_ensembl
 
-ensembl_cdna: ftp://ftp.ensembl.org/pub/release-108/fasta/homo_sapiens/cdna/Homo_sapiens.GRCh38.cdna.all.fa.gz
 ensembl_proteins: ftp://ftp.ensembl.org/pub/release-108/fasta/homo_sapiens/pep/Homo_sapiens.GRCh38.pep.all.fa.gz
 ensembl_gtf:  ftp://ftp.ensembl.org/pub/release-108/gtf/homo_sapiens/Homo_sapiens.GRCh38.108.chr.gtf.gz
 ensembl_reference: ftp://ftp.ensembl.org/pub/release-108/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz 
@@ -541,7 +540,6 @@ species_name: potato
 biomart_host: plants.ensembl.org
 biomart_dataset: stuberosum_eg_gene
 
-ensembl_cdna: ftp://ftp.ensemblgenomes.org/pub/release-45/plants/fasta/solanum_tuberosum/cdna/Solanum_tuberosum.Assembly.cdna.all.fa.gz
 ensembl_proteins: ftp://ftp.ensemblgenomes.org/pub/release-45/plants/fasta/solanum_tuberosum/pep/Solanum_tuberosum.Assembly.pep.all.fa.gz
 ensembl_gtf: ftp://ftp.ensemblgenomes.org/pub/release-45/plants/gtf/solanum_tuberosum/Solanum_tuberosum.Assembly.45.gtf.gz
 ensembl_reference: ftp://ftp.ensemblgenomes.org/pub/release-45/plants/fasta/solanum_tuberosum/dna/Solanum_tuberosum.Assembly.dna.toplevel.fa.gz
@@ -574,7 +572,6 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 | `species_name` | Common name (lowercase) | `human` |
 | `biomart_host` | BioMart host of the Ensembl release of your files (see note 6) | `e115.ensembl.org` |
 | `biomart_dataset` | BioMart dataset identifier | `hsapiens_gene_ensembl` |
-| `ensembl_cdna` | Ensembl cDNA FASTA file URL | URL to .fa.gz file |
 | `ensembl_proteins` | Ensembl protein FASTA file URL | URL to .fa.gz file |
 | `ensembl_gtf` | Ensembl GTF annotation file URL | URL to .gtf.gz file |
 | `ensembl_reference` | Ensembl reference genome URL | URL to .fa.gz file |
