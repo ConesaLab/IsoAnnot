@@ -148,6 +148,12 @@ def test_natural_key():
     ([("MYGENE1.t2", "custom"), ("MYGENE1.t1", "custom")], ("MYGENE1.t1", ["MYGENE1.t2"])),
     # Duplicated rows are reported once
     ([("P0SYA1", "swissprot"), ("P0SYA1", "swissprot")], ("P0SYA1", [])),
+    # An ID that the custom annotation shares with a database is written once, and its other names are kept
+    ([("ENSP00000344504", "ensembl"), ("NP_005309.1", "refseq"), ("ENSP00000344504", "custom")],
+     ("ENSP00000344504", ["NP_005309.1"])),
+    ([("ENSP00000344504", "custom"), ("MYGENE1.t1", "custom"), ("NP_005309.1", "refseq"), ("Q13227", "swissprot"),
+      ("ENSP00000344504", "ensembl")], ("Q13227", ["ENSP00000344504", "NP_005309.1", "MYGENE1.t1"])),
+    ([("NP_005309.1", "custom"), ("NP_005309.1", "refseq")], ("NP_005309.1", [])),
 ])
 def test_resolve_protein_id(proteins, expected):
     """The protein ID and Desc only depend on the set of same-sequence IDs (GitHub #10)."""

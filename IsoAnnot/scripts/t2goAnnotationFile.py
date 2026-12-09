@@ -36,7 +36,9 @@ def resolve_protein_id(proteins):
         return (PROTEIN_DB_RANK.get(database, len(PROTEIN_DB_RANK)),
                 re.search(r"-\d+$", protein_id) is not None, natural_key(protein_id))
 
-    ranked = [protein_id for protein_id, _ in sorted(set(proteins), key=_key)]
+    # The same ID can come from two sources: a protein of the custom annotation with the ID of its Ensembl
+    # protein. It is written once, at its first place
+    ranked = list(dict.fromkeys(protein_id for protein_id, _ in sorted(set(proteins), key=_key)))
     return ranked[0], ranked[1:]
 
 

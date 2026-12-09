@@ -24,9 +24,10 @@ def read_transcripts(annotation_filename):
     The IDs lose the prefix of an Ensembl GFF3 (transcript:, gene:).
 
     :return: {transcript ID: {"chrom", "strand", "source", "gene", "gene_name", "protein", "exons": [(start, end)],
-              "cds": [(start, end, phase)], "utr": [(start, end)]}}, in the order of the file
+              "cds": [(start, end, phase)], "utr": [(start, end)], "start_codon": it has a start_codon line}},
+              in the order of the file
     """
-    transcripts, parents, names = {}, {}, {}
+    transcripts, parents, names, with_start_codon = {}, {}, {}, set()
     with openfile(annotation_filename, "rt") as read_handler:
         for line in read_handler:
             if line.startswith("##FASTA"):
@@ -43,13 +44,16 @@ def read_transcripts(annotation_filename):
                     parents[attributes["ID"]] = attributes.get("Parent", "").split(",")[0].strip()
                     names[attributes["ID"]] = attributes.get("Name")
                 continue
-            if feature_type not in ("exon", "cds") and feature_type not in UTR_TYPES:
+            if feature_type not in ("exon", "cds", "start_codon") and feature_type not in UTR_TYPES:
                 continue
 
             if is_gtf:
                 line_transcripts = [attributes["transcript_id"]] if attributes.get("transcript_id") else []
             else:
                 line_transcripts = [parent.strip() for parent in attributes.get("Parent", "").split(",") if parent.strip()]
+            if feature_type == "start_codon":
+                with_start_codon.update(line_transcripts)
+                continue
             for transcript_id in line_transcripts:
                 transcript = transcripts.setdefault(transcript_id, {
                     "chrom": fields[0], "strand": fields[6], "source": fields[1], "gene": attributes.get("gene_id"),
@@ -75,6 +79,7 @@ def read_transcripts(annotation_filename):
             transcript["exons_from_cds"] = True
         transcript["exons"].sort()
         transcript["cds"].sort()
+        transcript["start_codon"] = transcript_id in with_start_codon
         cleaned[clean_gff3_id(transcript_id)] = transcript
     return cleaned
 
@@ -128,10 +133,27 @@ def write_gtf(transcripts, output_filename):
     os.replace(f"{output_filename}.tmp", output_filename)
 
 
+def has_complete_start(transcript):
+    """
+    Whether the CDS is known to begin at the start codon of the protein: the annotation has a start_codon
+    line for the transcript (GTF), or the transcript goes on upstream of the CDS (it has a 5' UTR). A CDS
+    that begins at the first base of its transcript can be the rest of a longer one (cds_start_NF in
+    Ensembl), and an Ensembl GFF3 has nothing else that says so. On chr22 of Ensembl 115, 9 of the 10
+    such CDS that start with another codon than ATG are published with M.
+    """
+    if transcript["start_codon"]:
+        return True
+    if transcript["strand"] == "-":
+        return transcript["exons"][-1][1] > transcript["cds"][-1][1]
+    return transcript["exons"][0][0] < transcript["cds"][0][0]
+
+
 def translate_cds(transcript, chrom_seq):
     """
     Protein of a transcript, translated from its CDS on the genome with the standard code. The CDS can
     include the stop codon (GFF3) or not (GTF). None when the protein has a stop codon inside.
+    The first residue is written as the databases publish it, so the protein has their sequence:
+    M for a start codon other than ATG, and X for a CDS that starts inside a codon.
     """
     cds = "".join(chrom_seq[start - 1:end] for start, end, phase in transcript["cds"])
     first_block = transcript["cds"][0]
@@ -139,10 +161,18 @@ def translate_cds(transcript, chrom_seq):
         cds = cds.translate(COMPLEMENT)[::-1]
         first_block = transcript["cds"][-1]
     # A CDS that starts inside a codon says so in the phase of its first block
-    if first_block[2] in ("1", "2"):
+    starts_inside_codon = first_block[2] in ("1", "2")
+    if starts_inside_codon:
         cds = cds[int(first_block[2]):]
-    protein = str(Seq(cds[:len(cds) - len(cds) % 3]).translate()).rstrip("*")
-    return None if "*" in protein or not protein else protein
+    protein = str(Seq(cds[:len(cds) - len(cds) % 3]).translate())
+    if starts_inside_codon:
+        # Ensembl and UniProt write the residue of the incomplete codon as X
+        protein = "X" + protein
+    elif protein and has_complete_start(transcript):
+        # The cell reads a start codon other than ATG (CTG, GTG...) as methionine
+        protein = "M" + protein[1:]
+    protein = protein.rstrip("*")
+    return None if "*" in protein or not protein.strip("X") else protein
 
 
 def write_proteins(transcripts, genome_filename, output_filename):

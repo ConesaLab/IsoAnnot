@@ -194,7 +194,7 @@ cd IsoAnnot
     --config gtf_cdna=/abs/isoforms.gtf custom_annotation=/abs/my_annotation.gff3
 ```
 
-**The gene models.** In a GFF3, the `exon` and `CDS` lines give their transcript in `Parent`, and the transcript line gives its gene in `Parent`. In a GTF, they are `transcript_id` and `gene_id`. A transcript with `CDS` lines and no `exon` lines takes its exons from its CDS and UTR lines. The prefixes of an Ensembl GFF3 (`transcript:`, `gene:`) are removed from the IDs. The protein of a transcript is named with the `protein_id` of its CDS lines, or with the transcript ID. The chromosome names have to be those of the genome; with a database, the names of the other database (`chr22`, `NC_000022.11`) are translated. Transcripts on other chromosomes are left out with a warning, and the run stops when they are more than half.
+**The gene models.** In a GFF3, the `exon` and `CDS` lines give their transcript in `Parent`, and the transcript line gives its gene in `Parent`. In a GTF, they are `transcript_id` and `gene_id`. A transcript with `CDS` lines and no `exon` lines takes its exons from its CDS and UTR lines. The prefixes of an Ensembl GFF3 (`transcript:`, `gene:`) are removed from the IDs. The protein of a transcript is named with the `protein_id` of its CDS lines, or with the transcript ID. Its first residue is written as Ensembl and UniProt publish it: `M` for a start codon other than ATG, when the transcript has a 5' UTR or a `start_codon` line, and `X` for a CDS that starts inside a codon (phase 1 or 2). The chromosome names have to be those of the genome; with a database, the names of the other database (`chr22`, `NC_000022.11`) are translated. Transcripts on other chromosomes are left out with a warning, and the run stops when they are more than half.
 
 #### Running without Ensembl and RefSeq
 
@@ -229,6 +229,7 @@ What such a run writes:
 
 - A layer that the configuration asks for and the run cannot make is left out, with a `WARNING` line at the start of the run that says why.
 - To add the UniProt proteome, the species or the addresses of one database (only Ensembl, or only RefSeq), copy `config/mytranscripts/custom/config.yaml`, fill it in and give it with `--configfile`. A database is used when the configuration has all its addresses. With only some of them the run stops.
+- An annotation without `CDS` lines has no proteins, so the UniProt features are placed only through the ORFs that SQANTI3 predicts for your isoforms: an isoform gets them when its ORF, or the ORF of another isoform of the run, has exactly the sequence of the UniProt entry, and an isoform whose ORF differs from it gets fewer UniProt features than with the proteins of the annotation, or none.
 - With only RefSeq, the genome you give must use the chromosome names of Ensembl (`1`, `22`), as the RefSeq annotation is translated to them.
 - `--database ensembl` and `--database refseq` still need both databases.
 

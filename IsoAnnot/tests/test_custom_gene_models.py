@@ -168,14 +168,56 @@ def test_merge_blocks():
     assert merge_blocks([(301, 400), (100, 200), (201, 300), (500, 600)]) == [(100, 400), (500, 600)]
 
 
+def cds_model(cds, exons, strand="+", start_codon=False):
+    return {"strand": strand, "cds": cds, "exons": exons, "start_codon": start_codon}
+
+
 def test_translate_cds_phase_and_stop():
-    """The phase of the first block trims a CDS that starts inside a codon. A stop codon inside gives no protein."""
+    """
+    A CDS that starts inside a codon is translated from its first whole codon, and the incomplete one is
+    written as X, as Ensembl and UniProt do. A stop codon inside gives no protein.
+    """
     genome = "ATGGCCAAATAGTT"
-    assert translate_cds({"strand": "+", "cds": [(1, 12, "0")]}, genome) == "MAK"
-    assert translate_cds({"strand": "+", "cds": [(2, 9, "2")]}, genome) == "AK"
-    assert translate_cds({"strand": "+", "cds": [(1, 12, "0")]}, "ATGTAGGCCAAA") is None
+    assert translate_cds(cds_model([(1, 12, "0")], [(1, 14)]), genome) == "MAK"
+    assert translate_cds(cds_model([(2, 9, "2")], [(2, 14)]), genome) == "XAK"
+    assert translate_cds(cds_model([(3, 9, "1")], [(3, 14)]), genome) == "XAK"
+    assert translate_cds(cds_model([(1, 12, "0")], [(1, 12)]), "ATGTAGGCCAAA") is None
     # Minus strand: reverse complement of CTATTTGGCCAT
-    assert translate_cds({"strand": "-", "cds": [(1, 12, "0")]}, "CTATTTGGCCAT") == "MAK"
+    assert translate_cds(cds_model([(1, 12, "0")], [(1, 12)], strand="-"), "CTATTTGGCCAT") == "MAK"
+
+
+@pytest.mark.parametrize("strand, genome", [("+", "CCCTGGCCAAATAGTT"), ("-", "AACTATTTGGCCAGGG")])
+def test_translate_cds_start_codon_other_than_atg(strand, genome):
+    """
+    A CDS that starts with CTG is published with M when the start is complete: the transcript has a 5' UTR
+    or a start_codon line. A CDS that begins with its transcript can be incomplete, so it keeps its L.
+    """
+    cds = [(3, 14, "0")]
+    assert translate_cds(cds_model(cds, [(1, 16)], strand), genome) == "MAK"
+    no_utr = [(3, 16)] if strand == "+" else [(1, 14)]
+    assert translate_cds(cds_model(cds, no_utr, strand), genome) == "LAK"
+    assert translate_cds(cds_model(cds, no_utr, strand, start_codon=True), genome) == "MAK"
+    # The 3' UTR says nothing about the start
+    assert translate_cds(cds_model(cds, [(3, 14)], strand), genome) == "LAK"
+
+
+def test_proteins_with_other_starts_than_atg(run_gene_models, tmp_path):
+    """The first residue of the proteins of a GTF: M with a 5' UTR or a start_codon line, L without them, X for a phase."""
+    genome = tmp_path / "genome.fa"
+    genome.write_text(">1\nCCCTGGCCAAATAGTT\n")
+    gtf = tmp_path / "annotation.gtf"
+    lines = []
+    for transcript, exon_start, cds_start, phase in [("T1", 1, 3, "0"), ("T2", 3, 3, "0"), ("T3", 3, 3, "0"), ("T4", 4, 4, "2")]:
+        attributes = f'gene_id "G1"; transcript_id "{transcript}";'
+        lines.append(f"1\tx\texon\t{exon_start}\t16\t.\t+\t.\t{attributes}\n")
+        lines.append(f"1\tx\tCDS\t{cds_start}\t11\t.\t+\t{phase}\t{attributes}\n")
+    lines.append('1\tx\tstart_codon\t3\t5\t.\t+\t0\tgene_id "G1"; transcript_id "T2";\n')
+    gtf.write_text("".join(lines))
+    result, output_gtf, proteins = run_gene_models(gtf, genome)
+    assert result.returncode == 0, result.stderr
+    assert read_fasta(proteins) == {"T1": "MAK", "T2": "MAK", "T3": "LAK", "T4": "XAK"}
+    assert "4 transcripts of 1 genes written" in result.stderr
+    assert {fields[2] for fields in (line.split("\t") for line in open(output_gtf))} == {"exon", "CDS"}
 
 
 @pytest.mark.parametrize("feature_type, attributes, expected", [
