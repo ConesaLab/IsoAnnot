@@ -1,5 +1,7 @@
 species:  Danio rerio
 species_name: zebrafish
+# NCBI taxonomy IDs of the groups the species belongs to (Eukaryota, Metazoa, Vertebrata), for the UTRsite motifs
+taxonomy_lineage: [2759, 33208, 7742]
 
 biomart_host: e115.ensembl.org
 biomart_dataset: drerio_gene_ensembl

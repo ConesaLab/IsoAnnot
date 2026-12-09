@@ -22,6 +22,11 @@ transcript_versioned: True
 # uniprot_dat:
 #   - https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/reference_proteomes/Eukaryota/UP000000437/UP000000437_7955.dat.gz
 
+# NCBI taxonomy IDs of the groups the species belongs to, among the ones of the UTRsite motifs: 2759 Eukaryota,
+# 33090 Viridiplantae, 33208 Metazoa, 6656 Arthropoda, 50557 Insecta, 7742 Vertebrata, 40674 Mammalia. The motifs
+# described in other groups are left out. Without it the motifs of every group are kept
+# taxonomy_lineage: [2759, 33208, 7742]
+
 nls_model: Model4
 nls_threshold_import: 0.7
 nls_threshold_cnls: 0.3
