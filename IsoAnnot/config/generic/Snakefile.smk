@@ -12,6 +12,7 @@ configfile: os.path.join(install_dir, "config", "generic", "config.yaml")
 
 sys.path.insert(0, os.path.join(install_dir, "scripts"))
 from run_record import write_run_record
+from IsoAnnot import has_feature_lines
 
 def is_fasta_input():
     db = config.get("db", "ensembl")
@@ -85,11 +86,21 @@ def user_genome():
         return None
     if not genome:
         sys.exit("ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: "
-                 "--config genome_fasta=/abs/genome.fa")
+                 "--genome genome.fa, or --config genome_fasta=/abs/genome.fa")
     if str(genome).endswith(".gz"):
         sys.exit(f"ERROR: genome_fasta has to be a plain FASTA, because SQANTI3 does not read a gzipped genome. "
                  f"Decompress it first: gunzip -k {genome}")
     return genome
+
+def config_list(key):
+    """
+    A configuration value that can be one file or several: a YAML list in a config file, or the files separated
+    by commas after --config (custom_annotation=/abs/a.gff3,/abs/b.gff3). Always returned as a list.
+    """
+    value = config.get(key) or []
+    if isinstance(value, str):
+        value = value.split(",")
+    return [str(item).strip() for item in value if str(item).strip()]
 
 def unavailable_layers():
     """
@@ -107,7 +118,7 @@ def unavailable_layers():
             reasons["mirna"] = f"The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no {', '.join(missing)}."
     if not (config.get("uniprot_fasta") and config.get("uniprot_dat")):
         reasons["uniprot"] = ("The UniProt and PhosphoSitePlus layer is left out: the configuration has no uniprot_fasta and "
-                              "uniprot_dat (the addresses of the UniProt proteome of the species).")
+                              "uniprot_dat (the addresses or the files of the UniProt proteome of the species).")
     if is_feature_enabled("repeat_masker", is_feature_enabled("repeatmasker", True)) and not config.get("species"):
         reasons["repeat_masker"] = ("The RepeatMasker layer is left out: RepeatMasker needs the species (species: a name that "
                                     "Dfam knows, such as Danio rerio).")
@@ -253,9 +264,26 @@ DOWNLOAD = download_command("{params.URL}", "{output}", "{log}")
 # The same care for a decompressed copy
 DECOMPRESS = "gunzip -c {input} > {output}.$(hostname).$$.tmp 2> {log}; mv {output}.$(hostname).$$.tmp {output}"
 
+def is_address(value):
+    """A web address (https://..., ftp://...), and not the path of a file."""
+    return bool(urlparse(str(value)).netloc)
+
 def _uniprot_files(config_key):
-    # Chosen by config list, not by the .dat.gz/.fasta.gz ending, so plain (not gzipped) URLs are kept too
-    return [os.path.join(download_dir(url, "uniprot"), os.path.basename(url)) for url in config.get(config_key) or []]
+    # Chosen by config list, not by the .dat.gz/.fasta.gz ending, so plain (not gzipped) URLs are kept too.
+    # A value that is not an address is a file of the user, which is read where it is
+    return [os.path.join(download_dir(url, "uniprot"), os.path.basename(url)) if is_address(url) else url
+            for url in config_list(config_key)]
+
+def _uniprot_downloads():
+    """(address, file) of the UniProt files that are downloaded, the .dat ones first."""
+    return [(url, uniprot_file) for key in ("uniprot_dat", "uniprot_fasta")
+            for url, uniprot_file in zip(config_list(key), _uniprot_files(key)) if is_address(url)]
+
+for uniprot_key in ("uniprot_dat", "uniprot_fasta"):
+    for uniprot_file in config_list(uniprot_key):
+        if not is_address(uniprot_file) and not os.path.isfile(uniprot_file):
+            sys.exit(f"ERROR: The {uniprot_key} file {uniprot_file} does not exist. Give a web address, or the full path "
+                     f"of a file on disk.")
 
 def select_dfam_files(wildcards):
     # The root file holds the taxonomy and is always needed. The uncurated files (partitions 0 and 1 in Dfam 4.0)
@@ -512,7 +540,7 @@ rule prepare_custom_annotation:
     conda:
         "../../envs/isoannotpy.yaml"
     input:
-        custom_annotation=config.get("custom_annotation") or [],
+        custom_annotation=config_list("custom_annotation"),
         genome=select_genome,
         chr_ref=select_chromosome_names
     output:
@@ -683,11 +711,11 @@ rule get_uniprot_data:
     resources:
         n_downloads=1
     output:
-        _uniprot_files("uniprot_dat") + _uniprot_files("uniprot_fasta")
+        [uniprot_file for uniprot_url, uniprot_file in _uniprot_downloads()]
     log:
-        [os.path.join(path_output, "logs", prefix, "get_uniprot_data", f"{_remove_extension(uniprot_url)}.log") for uniprot_url in (config.get("uniprot_dat") or []) + (config.get("uniprot_fasta") or [])]
+        [os.path.join(path_output, "logs", prefix, "get_uniprot_data", f"{_remove_extension(uniprot_url)}.log") for uniprot_url, uniprot_file in _uniprot_downloads()]
     run:
-        for uniprot_url, out_file, log_file in zip((config.get("uniprot_dat") or []) + (config.get("uniprot_fasta") or []), output, log):
+        for (uniprot_url, uniprot_file), out_file, log_file in zip(_uniprot_downloads(), output, log):
             shell(download_command(uniprot_url, out_file, log_file))
 
 
@@ -1668,10 +1696,22 @@ rule layer_nls:
         rm {output}.tmp
         """
 
-# The user's own features (custom_annotation: a GFF3 on the genome, on the transcripts of the custom
-# annotation or on the isoforms). Without the key the rule has no outputs, so it is skipped.
+# The user's own features (custom_annotation: a GFF3 on the genome, on the transcripts of an annotation or on
+# the isoforms). Without the key the rule has no outputs, so it is skipped. It is also skipped when the custom
+# annotation only has gene models: the layers would be empty files, which look like layers that failed.
+# The files are read here, while the Snakefile is loaded, because Snakemake needs the outputs of a rule then
+def custom_annotation_has_features():
+    annotation_files = config_list("custom_annotation")
+    missing = [annotation_file for annotation_file in annotation_files if not os.path.isfile(annotation_file)]
+    if missing:
+        sys.exit(f"ERROR: The custom annotation {', '.join(missing)} does not exist. Give the full path of each file "
+                 f"of custom_annotation.")
+    return bool(annotation_files) and has_feature_lines(annotation_files)
+
+custom_features_on = custom_annotation_has_features()
+
 def _output_custom_features(filename):
-    if not config.get("custom_annotation"):
+    if not custom_features_on:
         return []
     return os.path.join(path_output, "data", prefix, "output", "{db}", "layers", filename)
 
@@ -1679,12 +1719,14 @@ rule layer_custom_features:
     conda:
         "../../envs/isoannotpy.yaml"
     input:
-        custom_annotation=config.get("custom_annotation") or [],
+        custom_annotation=config_list("custom_annotation"),
         gene_models=rules.prepare_custom_annotation.output.gtf,
         gene_prediction=rules.run_gtftogenepred.output,
         classification=select_sqanti_classification,
         chr_ref=select_chromosome_names,
-        genome=select_genome
+        genome=select_genome,
+        # The annotations of the databases of the run, for the features given on their transcripts
+        database_gtfs=lambda wildcards: [gtf for gtfs in select_reference_protein_gtfs(wildcards).values() for gtf in gtfs]
     output:
         transcript=_output_custom_features("layer_custom_transcript.gtf"),
         protein=_output_custom_features("layer_custom_protein.gtf"),
@@ -1693,7 +1735,7 @@ rule layer_custom_features:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_custom_features.log")
     shell:
         """
-        {install_dir}/scripts/layer_custom_features.py --custom_annotation {input.custom_annotation} --genepred_file {input.gene_prediction} --classification_file {input.classification} --chr_ref {input.chr_ref} --genome_fasta {input.genome} --gene_models {input.gene_models} --output_transcript {output.transcript} --output_protein {output.protein} --output_left_out {output.left_out} &> {log}
+        {install_dir}/scripts/layer_custom_features.py --custom_annotation {input.custom_annotation} --genepred_file {input.gene_prediction} --classification_file {input.classification} --chr_ref {input.chr_ref} --genome_fasta {input.genome} --gene_models {input.gene_models} --output_transcript {output.transcript} --output_protein {output.protein} --output_left_out {output.left_out} --database_gtfs {input.database_gtfs} &> {log}
         """
 
 # GET EVERYTHING TOGETHER
@@ -1763,7 +1805,8 @@ def reference_files():
             if config.get(key):
                 references.append((key, config[key], download_file(key, source_db)))
     for key in ["uniprot_dat", "uniprot_fasta"]:
-        references += [(key, url, uniprot_file) for url, uniprot_file in zip(config.get(key) or [], _uniprot_files(key))]
+        references += [(key, url if is_address(url) else "given by the user", uniprot_file)
+                       for url, uniprot_file in zip(config_list(key), _uniprot_files(key))]
     for key in ["pfam_clan_url", "pfam_clan_desc_url"]:
         if config.get(key):
             references.append((key, config[key], download_file(key, "pfam")))
@@ -1782,8 +1825,10 @@ def reference_files():
         references.append(("dfam", f"{config.get('dfam_url')}/{os.path.basename(dfam_file)}.gz", dfam_file))
     references.append(("repeatmasker", config.get("repeatmasker_url", ""), repeatmasker_dir))
     for key in ["fasta_cdna", "gtf_cdna", "custom_annotation", "genome_fasta"]:
-        if config.get(key):
-            references.append((key, "given by the user", config[key]))
+        # The custom annotation can be several files
+        for user_file in config_list(key) if key == "custom_annotation" else [config.get(key)]:
+            if user_file:
+                references.append((key, "given by the user", user_file))
     return references
 
 
@@ -1801,7 +1846,8 @@ def check_download_sources():
         with open(table) as handle:
             recorded = {fields[0]: fields[1] for fields in (line.rstrip("\n").split("\t") for line in handle) if len(fields) >= 2}
         earlier_source = recorded.get(os.path.basename(path))
-        if earlier_source and earlier_source != str(source):
+        # A file the user gives by its path is used as it is, also when it is one of the shared folder
+        if earlier_source and earlier_source != str(source) and source != "given by the user":
             raise ValueError(f"{path} is in the shared folder, but it was downloaded from {earlier_source} and this run "
                              f"asks for {source}. To download it again, delete the folder {os.path.dirname(path)}. "
                              f"To keep both, give this run another shared folder with --shareddir.")

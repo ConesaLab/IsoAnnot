@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-Layer with the user's own features (config key custom_annotation: a GFF3).
+Layer with the user's own features (config key custom_annotation: one GFF3 or several).
 
 Column 1 of each feature says where it is:
   1. a chromosome of the genome: the feature is written on every isoform that contains it;
-  2. a transcript of the custom annotation: its positions (on the transcript, or on its protein with
-     PosType=P) are taken to the genome through the exons of that transcript, and then as in 1;
+  2. a transcript of the custom annotation, or of the Ensembl or RefSeq annotation of the run: its
+     positions (on the transcript, or on its protein with PosType=P) are taken to the genome through
+     the exons of that transcript, and then as in 1;
   3. an isoform of the run: the line is copied.
 
 The level of a feature is its PosType attribute (T or P; T when missing). It is never guessed from the
@@ -16,8 +17,8 @@ renameFeatures.py leaves as it is.
 
 import argparse, bisect, csv, logging, os, sys
 from collections import Counter, defaultdict
-from IsoAnnot import (openfile, argparse_nullable, read_chr_ref_acc, normalize_id, is_gene_model_line, clean_gff3_id,
-                      read_gene_model_parents, LANDMARK_TYPES, ORF_TYPES_WITH_STOP)
+from IsoAnnot import (openfile, argparse_nullable, read_chr_ref_acc, normalize_id, clean_gff3_id,
+                      classify_annotation_lines, ORF_TYPES_WITH_STOP)
 from custom_gene_models import read_transcripts
 
 # Size of the genomic bins used to find the isoforms with an exon near a feature
@@ -31,20 +32,20 @@ PROBLEMS = {
     "id_spaces": "have an ID with spaces, which tappAS does not accept",
     "postype": "have a PosType that is not T (transcript) or P (protein)",
     "source": "have tappAS as source, which is kept for the lines IsoAnnot writes",
-    "seqid": "have a column 1 that is not a chromosome of the genome, a transcript of the custom annotation "
-             "or an isoform of the run",
+    "seqid": "have a column 1 that is not a chromosome of the genome, a transcript of the custom annotation, "
+             "a transcript of the Ensembl or RefSeq annotation of the run or an isoform of the run",
 }
 
 # Why a feature was not written for any isoform. A feature that fails for different reasons in different
 # isoforms gets the first one of this list, the one closest to being written.
 REASONS = {
-    "other_frame": "protein feature of a transcript of the custom annotation that the isoforms read in another frame",
+    "other_frame": "protein feature of a transcript of an annotation that the isoforms read in another frame",
     "outside_cds": "protein feature inside the exons of an isoform but not inside its CDS",
     "not_whole": "no isoform contains the whole feature in one piece",
     "other_strand": "only isoforms of the other strand have exons there",
     "outside_exons": "outside every exon",
-    "no_cds": "protein feature on a transcript of the custom annotation that has no CDS",
-    "outside_transcript": "positions outside the transcript of the custom annotation, or outside its protein",
+    "no_cds": "protein feature on a transcript of an annotation that has no CDS",
+    "outside_transcript": "positions outside the transcript of the annotation, or outside its protein",
     "outside_isoform": "positions outside the isoform, or outside its protein",
 }
 
@@ -200,13 +201,15 @@ def parse_attributes(attributes):
     return parsed
 
 
-def read_gene_models(annotation_filename, chrom_map):
+def read_gene_models(annotation_filenames, chrom_map, wanted=None):
     """
     Structure of the transcripts of the custom annotation, from the gene model lines of a GTF or a GFF3
     (custom_gene_models.py reads them, so both scripts see the same transcripts).
+
+    :param wanted: transcript IDs without version, to read only those (see read_transcripts)
     """
     models = {}
-    for transcript_id, transcript in read_transcripts(annotation_filename).items():
+    for transcript_id, transcript in read_transcripts(annotation_filenames, wanted).items():
         if transcript["strand"] not in ("+", "-"):
             continue
         model = make_structure(chrom_map.get(transcript["chrom"], transcript["chrom"]), transcript["strand"], transcript["exons"])
@@ -216,61 +219,73 @@ def read_gene_models(annotation_filename, chrom_map):
                     for position in (transcript["cds"][0][0], max(end for start, end, phase in transcript["cds"]))]
             if None not in ends:
                 model["cds"] = (min(ends)[0], max(ends)[0])
+        # Ensembl writes the version of a transcript apart from its ID
+        model["id"] = f"{transcript_id}.{transcript['version']}" if transcript["version"] else transcript_id
         models[transcript_id] = model
     return models
 
 
-def read_features(annotation_filename):
+def read_database_models(database_gtfs, features, known, chrom_map):
+    """
+    Structure of the transcripts of the Ensembl and RefSeq annotations of the run that the features have in
+    column 1. Only those transcripts are read, so a whole annotation takes seconds and little memory.
+
+    :param known: what column 1 can be without the databases: the chromosomes, the transcripts of the
+                  custom annotation and the isoforms
+    :return: {transcript ID without version: structure}
+    """
+    wanted = {normalize_id(clean_gff3_id(feature["seqid"])) for feature in features
+              if feature["seqid"] not in known and clean_gff3_id(feature["seqid"]) not in known}
+    if not wanted or not database_gtfs:
+        return {}
+    return {normalize_id(transcript_id): model
+            for transcript_id, model in read_gene_models(database_gtfs, chrom_map, wanted).items()}
+
+
+def read_features(annotation_filenames):
     """
     Features of the custom annotation: every line that is not a comment or part of a gene model.
 
-    :return: list of features, {problem: [line numbers]} for the lines that cannot be used, the number
-             of gene model lines and the number of lines that describe a chromosome or a region
+    :return: list of features, {file: {problem: [line numbers]}} for the lines that cannot be used, the
+             number of gene model lines and the number of lines that describe a chromosome or a region
     """
-    features, problems, n_gene_model, n_landmark = [], defaultdict(list), 0, 0
-    parent_ids = read_gene_model_parents(annotation_filename)
-    with openfile(annotation_filename, "rt") as read_handler:
-        for line_number, line in enumerate(read_handler, 1):
-            if line.startswith("##FASTA"):
-                break
-            if line.startswith("#") or not line.strip():
-                continue
-            fields = line.rstrip("\r\n").split("\t")
-            if len(fields) != 9:
-                problems["columns"].append(line_number)
-                continue
-            if is_gene_model_line(fields[2], fields[8], parent_ids):
-                n_gene_model += 1
-                continue
-            if fields[2].strip().lower() in LANDMARK_TYPES:
-                n_landmark += 1
-                continue
+    features, problems, n_gene_model, n_landmark = [], defaultdict(lambda: defaultdict(list)), 0, 0
+    for annotation_filename, line_number, fields, kind in classify_annotation_lines(annotation_filenames):
+        if len(fields) != 9:
+            problems[annotation_filename]["columns"].append(line_number)
+            continue
+        if kind == "gene_model":
+            n_gene_model += 1
+            continue
+        if kind == "landmark":
+            n_landmark += 1
+            continue
 
-            attributes = parse_attributes(fields[8])
-            feature = {"line": line_number, "fields": fields, "seqid": fields[0], "id": attributes.get("ID", ""),
-                       "name": attributes.get("Name"), "desc": attributes.get("Desc"),
-                       "level": attributes.get("PosType", "T")}
-            problem = None
-            try:
-                feature["start"], feature["end"] = int(fields[3]), int(fields[4])
-                if feature["start"] < 1 or feature["start"] > feature["end"]:
-                    problem = "positions"
-            except ValueError:
+        attributes = parse_attributes(fields[8])
+        feature = {"file": annotation_filename, "line": line_number, "fields": fields, "seqid": fields[0],
+                   "id": attributes.get("ID", ""), "name": attributes.get("Name"), "desc": attributes.get("Desc"),
+                   "level": attributes.get("PosType", "T")}
+        problem = None
+        try:
+            feature["start"], feature["end"] = int(fields[3]), int(fields[4])
+            if feature["start"] < 1 or feature["start"] > feature["end"]:
                 problem = "positions"
-            if problem is None:
-                if not feature["id"]:
-                    problem = "no_id"
-                elif len(feature["id"].split()) > 1:
-                    problem = "id_spaces"
-                elif feature["level"] not in ("T", "P"):
-                    problem = "postype"
-                elif fields[1] == "tappAS":
-                    problem = "source"
+        except ValueError:
+            problem = "positions"
+        if problem is None:
+            if not feature["id"]:
+                problem = "no_id"
+            elif len(feature["id"].split()) > 1:
+                problem = "id_spaces"
+            elif feature["level"] not in ("T", "P"):
+                problem = "postype"
+            elif fields[1] == "tappAS":
+                problem = "source"
 
-            if problem:
-                problems[problem].append(line_number)
-            else:
-                features.append(feature)
+        if problem:
+            problems[annotation_filename][problem].append(line_number)
+        else:
+            features.append(feature)
     return features, problems, n_gene_model, n_landmark
 
 
@@ -371,8 +386,9 @@ def output_attributes(feature):
     return "; ".join(attributes)
 
 
-def place_features(features, isoforms, isoform_cds, models, chromosomes, chrom_map):
+def place_features(features, isoforms, isoform_cds, models, chromosomes, chrom_map, database_models=None):
     """
+    :param database_models: the transcripts of read_database_models
     :return: output lines (list of 9 columns) of each level, the features left out as (feature, reason),
              the number of features of each kind of column 1, and the features with an unknown column 1
     """
@@ -388,6 +404,7 @@ def place_features(features, isoforms, isoform_cds, models, chromosomes, chrom_m
         placed, reason = [], None
         # Column 1 can have the prefix of an Ensembl GFF3 (transcript:ENST00000456328), as the gene models do
         model = models.get(seqid) or models.get(clean_gff3_id(seqid))
+        database_model = (database_models or {}).get(normalize_id(clean_gff3_id(seqid)))
 
         if chrom in chromosomes:
             n_where["genome"] += 1
@@ -405,6 +422,15 @@ def place_features(features, isoforms, isoform_cds, models, chromosomes, chrom_m
             if reason is None:
                 rows[feature["level"]].add((seqid, fields[1], fields[2], feature["start"], feature["end"],
                                             fields[5], fields[6], fields[7], output_attributes(feature)))
+        elif database_model is not None:
+            n_where["database"] += 1
+            # Kept to tell the user when the annotation has another version of the transcript
+            feature["database_id"] = database_model["id"]
+            blocks, reason = blocks_of_model_feature(feature, database_model)
+            if blocks:
+                placed, reason = place_on_isoforms(database_model["chrom"], blocks, database_model["strand"],
+                                                   feature["level"], isoforms, exon_index,
+                                                   whole_codons=feature["level"] == "P")
         else:
             unknown.append(feature)
             continue
@@ -427,31 +453,39 @@ def write_layer(rows, output_filename):
     os.replace(f"{output_filename}.tmp", output_filename)
 
 
-def write_left_out(left_out, output_filename):
+def write_left_out(left_out, output_filename, several_files=False):
+    """
+    :param several_files: the custom annotation is more than one file, so the line of a feature is
+                          written with the name of its file (my_features.gff3:12)
+    """
     with open(f"{output_filename}.tmp", "w") as output_file:
         output_file.write("line\tID\tcolumn_1\tstart\tend\tPosType\treason\n")
         for feature, reason in left_out:
-            output_file.write(f"{feature['line']}\t{feature['id']}\t{feature['seqid']}\t{feature['start']}\t"
+            line = f"{os.path.basename(feature['file'])}:{feature['line']}" if several_files else feature["line"]
+            output_file.write(f"{line}\t{feature['id']}\t{feature['seqid']}\t{feature['start']}\t"
                               f"{feature['end']}\t{feature['level']}\t{REASONS[reason]}\n")
     os.replace(f"{output_filename}.tmp", output_filename)
 
 
-def describe_problems(problems, annotation_filename):
-    """One message for all the lines that cannot be used, with the first line numbers of each problem."""
-    message = [f"{sum(len(lines) for lines in problems.values())} lines of {annotation_filename} cannot be used. "
-               f"Correct them and run IsoAnnot again:"]
-    for problem, description in PROBLEMS.items():
-        lines = problems.get(problem)
-        if lines:
-            shown = ", ".join(str(line) for line in lines[:10]) + (", ..." if len(lines) > 10 else "")
-            message.append(f"- {len(lines)} lines {description} (lines {shown})")
+def describe_problems(problems):
+    """One message for all the lines that cannot be used, with the first line numbers of each problem in each file."""
+    message = []
+    for annotation_filename, file_problems in problems.items():
+        message.append(f"{sum(len(lines) for lines in file_problems.values())} lines of {annotation_filename} cannot be "
+                       f"used. Correct them and run IsoAnnot again:")
+        for problem, description in PROBLEMS.items():
+            lines = file_problems.get(problem)
+            if lines:
+                shown = ", ".join(str(line) for line in lines[:10]) + (", ..." if len(lines) > 10 else "")
+                message.append(f"- {len(lines)} lines {description} (lines {shown})")
     return "\n".join(message)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Layer with the features of the user's custom annotation")
-    parser.add_argument("--custom_annotation", required=True,
-                        help="GFF3 with the features. Gene model lines (gene, mRNA, exon, CDS...) are not features.")
+    parser.add_argument("--custom_annotation", required=True, nargs="+",
+                        help="GFF3 with the features, one file or several. Gene model lines (gene, mRNA, exon, CDS...) "
+                             "are not features.")
     parser.add_argument("--genepred_file", required=True, help="genePred file of the isoforms of the run")
     parser.add_argument("--classification_file", required=True, help="SQANTI classification file of the isoforms")
     parser.add_argument("--chr_ref", required=False, nargs="?", const=None, type=argparse_nullable,
@@ -462,6 +496,9 @@ def main():
     parser.add_argument("--gene_models", required=False, nargs="?", const=None, type=argparse_nullable,
                         help="GTF or GFF3 with the gene models of the custom annotation, for the features given "
                              "on its transcripts (default: the gene model lines of --custom_annotation)")
+    parser.add_argument("--database_gtfs", required=False, nargs="*", default=[],
+                        help="GTFs of the Ensembl and RefSeq annotations of the run, for the features given on "
+                             "their transcripts")
     parser.add_argument("--output_transcript", required=True, help="Layer with the transcript features")
     parser.add_argument("--output_protein", required=True, help="Layer with the protein features")
     parser.add_argument("--output_left_out", required=True, help="Table of the features that were not written")
@@ -484,22 +521,37 @@ def main():
             chromosomes.update(genome_name for name, genome_name in chrom_map.items())
 
         features, problems, n_gene_model, n_landmark = read_features(args.custom_annotation)
-        rows, left_out, n_where, unknown = place_features(features, isoforms, isoform_cds, models, chromosomes, chrom_map)
-        if unknown:
-            problems["seqid"] = [feature["line"] for feature in unknown]
+        database_models = read_database_models(args.database_gtfs, features, chromosomes | set(models) | set(isoform_cds),
+                                               chrom_map)
+        rows, left_out, n_where, unknown = place_features(features, isoforms, isoform_cds, models, chromosomes, chrom_map,
+                                                          database_models)
+        for feature in unknown:
+            problems[feature["file"]]["seqid"].append(feature["line"])
         if problems:
-            raise ValueError(describe_problems(problems, args.custom_annotation))
+            raise ValueError(describe_problems(problems))
 
         write_layer(rows["T"], args.output_transcript)
         write_layer(rows["P"], args.output_protein)
-        write_left_out(left_out, args.output_left_out)
+        write_left_out(left_out, args.output_left_out, several_files=len(args.custom_annotation) > 1)
 
-        logging.info(f"{len(features)} features read from {args.custom_annotation}: {n_where['genome']} on the genome, "
+        logging.info(f"{len(features)} features read from {', '.join(args.custom_annotation)}: {n_where['genome']} on the genome, "
                      f"{n_where['annotation']} on transcripts of the custom annotation and {n_where['isoform']} on "
-                     f"isoforms of the run. {n_gene_model} gene model lines are not features."
+                     f"isoforms of the run."
+                     + (f" {n_where['database']} on transcripts of the Ensembl or RefSeq annotation." if n_where["database"] else "")
+                     + f" {n_gene_model} gene model lines are not features."
                      + (f" {n_landmark} lines that describe a chromosome or a region were not read." if n_landmark else ""))
         logging.info(f"{len(features) - len(left_out)} features were written, as {len(rows['T'])} transcript lines "
                      f"and {len(rows['P'])} protein lines.")
+        # A version in column 1 that is not the one of the annotation: the positions may be those of another transcript
+        other_version = [feature for feature in features
+                         if normalize_id(feature.get("database_id", "")) != feature.get("database_id", "")
+                         and normalize_id(clean_gff3_id(feature["seqid"])) != clean_gff3_id(feature["seqid"])
+                         and clean_gff3_id(feature["seqid"]) != feature["database_id"]]
+        if other_version:
+            logging.warning(f"{len(other_version)} features are on a version of a transcript that is not the one of the "
+                            f"annotation of the run, for example {other_version[0]['seqid']} (line {other_version[0]['line']}), "
+                            f"which is {other_version[0]['database_id']} there. Their positions were read on the transcript "
+                            f"of the annotation: check that they are the same in both versions.")
         if left_out:
             reasons = Counter(reason for feature, reason in left_out)
             counts = "; ".join(f"{reasons[reason]}: {REASONS[reason]}" for reason in REASONS if reasons[reason])

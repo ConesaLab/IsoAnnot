@@ -101,6 +101,59 @@ def test_dry_run_plain_uniprot_urls(dry_run, tmp_path, synthetic_dir):
     assert f"--uniprot_fasta {uniprot_dir}/UP1_9606.fasta --refseq_fasta " in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
 
 
+def uniprot_files_on_disk(folder):
+    """A UniProt proteome on disk, gzipped and plain as the downloads can be. The dry run only needs the files to exist."""
+    files = [folder / "my_proteome.fasta.gz", folder / "my_proteome.dat"]
+    for uniprot_file in files:
+        uniprot_file.write_text("")
+    return files
+
+
+@pytest.mark.parametrize("database", ["ensembl", "mytranscripts"])
+def test_dry_run_uniprot_files_from_disk(dry_run, tmp_path, synthetic_dir, database):
+    """
+    uniprot_fasta and uniprot_dat take the path of a file as well as an address: the file is read where it
+    is, gzipped or not, and nothing is downloaded from UniProt.
+    """
+    fasta, dat = uniprot_files_on_disk(tmp_path)
+    config = [f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}"] if database == "mytranscripts" else []
+    # One file can be given without the list, after --config
+    result = dry_run(database, *config, f"uniprot_fasta={fasta}", f"uniprot_dat={dat}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert "get_uniprot_data" not in jobs
+    assert jobs["prepare_uniprot_data"] == 1 and jobs["layer_uniprot"] == 1
+    assert f"--uniprot_files {dat} --output " in planned_command(result.stdout, "uniprot_parse.py")
+    assert f"--uniprot_fasta {fasta} --refseq_fasta " in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    if database == "mytranscripts":
+        assert f"--uniprot_fasta {fasta} --ensembl_fasta " in planned_command(result.stdout, "parse_protein_databases.py")
+
+
+def test_dry_run_uniprot_files_from_disk_and_addresses(dry_run, tmp_path):
+    """A list can mix addresses and files: the addresses are downloaded as before, and the files are used where they are."""
+    fasta, dat = uniprot_files_on_disk(tmp_path)
+    configfile = tmp_path / "mixed_uniprot.yaml"
+    configfile.write_text(f"uniprot_fasta:\n  - https://host/p/UP1_9606.fasta.gz\n  - {fasta}\n"
+                          f"uniprot_dat:\n  - {dat}\n  - https://host/p/UP1_9606.dat.gz\n")
+    result = dry_run("ensembl", configfile=str(configfile))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert job_counts(result.stdout)["get_uniprot_data"] == 1
+    uniprot_dir = tmp_path / "data" / "Hsapiens" / "config" / "uniprot"
+    download = next(job for rule, job in planned_jobs(result.stdout) if rule == "get_uniprot_data")
+    assert re.search(rf"output: {uniprot_dir}/UP1_9606.dat.gz, {uniprot_dir}/UP1_9606.fasta.gz\n", download)
+    assert str(tmp_path / "my_proteome") not in download
+    assert f"--uniprot_files {dat} {uniprot_dir}/UP1_9606.dat.gz --output " in planned_command(result.stdout, "uniprot_parse.py")
+    assert (f"--uniprot_fasta {uniprot_dir}/UP1_9606.fasta.gz {fasta} --refseq_fasta "
+            in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py"))
+
+
+def test_dry_run_uniprot_file_that_does_not_exist(dry_run, tmp_path):
+    result = dry_run("ensembl", f"uniprot_dat={tmp_path}/typo.dat.gz")
+    assert result.returncode != 0
+    assert (f"ERROR: The uniprot_dat file {tmp_path}/typo.dat.gz does not exist. Give a web address, or the full path of "
+            f"a file on disk.") in " ".join((result.stdout + result.stderr).split())
+
+
 @pytest.mark.parametrize("config, anchor", [([], "links"), (["uniprot_anchor=both"], "both")])
 def test_dry_run_uniprot_anchor(dry_run, config, anchor):
     """uniprot_anchor reaches the script, and the default keeps the cross-references of UniProt."""
@@ -581,6 +634,41 @@ def test_dry_run_sources_of_each_mode(dry_run, tmp_path, synthetic_dir, database
                      rf"--ensembl_gtf {ensembl_dir}/\S+\.gtf\.gz --refseq_gtf {refseq_dir}/\S+_genomic\.gtf\.gz --output ", databases)
 
 
+FEATURE_LINE = "1\tmy_exp\tm6A_site\t1100\t1100\t.\t+\t.\tID=m6A_1\n"
+
+
+@pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
+@pytest.mark.parametrize("text", ["", "##gff-version 3\n1\tSYNTH1\tchromosome\t1\t20000\t.\t.\t.\tID=chromosome:1\n", "gene_models"])
+def test_dry_run_custom_annotation_without_features(dry_run, tmp_path, synthetic_dir, database, text):
+    """
+    A custom annotation with no feature lines (an empty file, or only gene models) plans no features layer:
+    its two layers would be empty files, which look like layers that failed. The final GFF3 gets the layers
+    it gets without the custom annotation.
+    """
+    custom = tmp_path / "my_annotation.gff3"
+    custom.write_text(open(synthetic_dir / "ensembl.gtf").read().replace("ENS", "MY") if text == "gene_models" else text)
+    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    result = dry_run(database, *config, f"custom_annotation={custom}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert "layer_custom_features" not in jobs
+    assert "layer_custom" not in result.stdout
+    # The gene models are still a reference of a long-read run
+    assert jobs.get("prepare_custom_annotation") == (1 if database == "mytranscripts" else None)
+    merge = planned_command(result.stdout, "t2goAnnotationFile.py")
+    without = planned_command(dry_run(database, *config).stdout, "t2goAnnotationFile.py")
+    for option in ("input_transcripts", "input_protein"):
+        assert merge.split(f"--{option} ")[1].split(" --")[0] == without.split(f"--{option} ")[1].split(" --")[0]
+
+
+def test_dry_run_custom_annotation_that_does_not_exist(dry_run, tmp_path):
+    """The custom annotation is read while the job graph is built, so a wrong path stops the run there with its name."""
+    result = dry_run("ensembl", f"custom_annotation={tmp_path}/typo.gff3")
+    assert result.returncode != 0
+    assert f"ERROR: The custom annotation {tmp_path}/typo.gff3 does not exist." in result.stdout + result.stderr
+    assert "Job stats:" not in result.stdout
+
+
 @pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
 def test_dry_run_custom_annotation(dry_run, tmp_path, database):
     """
@@ -589,7 +677,7 @@ def test_dry_run_custom_annotation(dry_run, tmp_path, database):
     key the rule does not run.
     """
     custom = tmp_path / "my_features.gff3"
-    custom.write_text("")
+    custom.write_text(FEATURE_LINE)
     config = [f"gtf_cdna={custom}"] if database == "mytranscripts" else []
 
     result = dry_run(database, *config)
@@ -606,12 +694,37 @@ def test_dry_run_custom_annotation(dry_run, tmp_path, database):
             f"{tmp_path}/data/Hsapiens/config/{database}/genePrediction.txt") in commands
     assert (f"--output_transcript {layers}/layer_custom_transcript.gtf --output_protein {layers}/layer_custom_protein.gtf "
             f"--output_left_out {layers}/layer_custom_left_out.tsv") in commands
+    # The annotations of both databases, for the features given on their transcripts
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    assert (f"--database_gtfs {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf "
+            f"{config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf &> ") in planned_command(result.stdout, "layer_custom_features.py")
     merge = commands[commands.index("t2goAnnotationFile.py"):]
     blocks = {option: merge.split(f"--{option} ")[1].split(" --")[0].split()
               for option in ("input_transcripts", "input_protein")}
     assert blocks["input_transcripts"][-1] == f"{layers}/layer_custom_transcript.gtf"
     assert blocks["input_protein"][-1] == f"{layers}/layer_custom_protein.gtf"
     assert sum(merge.split(" &>")[0].count(name) for name in ("layer_custom_transcript", "layer_custom_protein")) == 2
+
+
+@pytest.mark.parametrize("form", ["commas", "yaml_list"])
+def test_dry_run_several_custom_annotation_files(dry_run, tmp_path, synthetic_dir, form):
+    """
+    custom_annotation takes several files: separated by commas after --config, or as a list in a config file.
+    Both scripts that read the custom annotation get all of them, and the record of the run lists each one.
+    """
+    genes, features = synthetic_dir / "ensembl.gtf", tmp_path / "my_features.gff3"
+    features.write_text("1\tmy_exp\tm6A_site\t1100\t1100\t.\t+\t.\tID=m6A_1\n")
+    config = [f"gtf_cdna={genes}"]
+    if form == "commas":
+        result = dry_run("mytranscripts", *config, f"custom_annotation={genes},{features}")
+    else:
+        configfile = tmp_path / "config.yaml"
+        with open(os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "hsapiens", "config.yaml")) as handle:
+            configfile.write_text(handle.read() + f"\ncustom_annotation:\n  - {genes}\n  - {features}\n")
+        result = dry_run("mytranscripts", *config, configfile=str(configfile))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"custom_gene_models.py --custom_annotation {genes} {features} --genome_fasta " in planned_command(result.stdout, "custom_gene_models.py")
+    assert f"layer_custom_features.py --custom_annotation {genes} {features} --genepred_file " in planned_command(result.stdout, "layer_custom_features.py")
 
 
 PLANS_DIR = os.path.join(os.path.dirname(__file__), "fixtures", "dry_run_plans")
@@ -666,7 +779,8 @@ def test_dry_run_custom_annotation_on_top_of_the_databases(dry_run, tmp_path, sy
     the isoforms and place UniProt entries by sequence, and the features layer reads the converted gene models.
     The ORFs of SQANTI3 are not used to place UniProt entries, as in a run without the custom annotation.
     """
-    custom = synthetic_dir / "ensembl.gtf"
+    custom = tmp_path / "my_annotation.gtf"
+    custom.write_text(open(synthetic_dir / "ensembl.gtf").read() + FEATURE_LINE)
     result = dry_run("mytranscripts", f"gtf_cdna={custom}", f"custom_annotation={custom}")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
@@ -726,8 +840,10 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
         assert rule not in jobs, rule
     for rule in ("prepare_custom_annotation", "run_sqanti", "transcript_to_reference", "parse_protein_databases",
                  "layer_exons", "layer_junctions", "layer_nmd", "layer_utrscan", "layer_interproscan", "layer_nls",
-                 "layer_custom_features", "tappas_annotation", "renameFeatures"):
+                 "tappas_annotation", "renameFeatures"):
         assert jobs[rule] == 1, rule
+    # The annotation of this run only has gene models
+    assert "layer_custom_features" not in jobs
 
     genome, annotation = synthetic_dir / "genome.fa", synthetic_dir / "ensembl.gtf"
     custom_dir = f"{tmp_path}/data/Mybug/config/custom"
@@ -737,15 +853,27 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
     assert f"--refGTF {custom_dir}/custom_gene_models.gtf --refFasta {genome} " in commands
     assert (f"parse_protein_databases.py --uniprot_fasta --ensembl_fasta --refseq_fasta --ensembl_gtf --refseq_gtf "
             f"--custom_fasta {custom_dir}/custom_proteins.faa --output ") in commands
-    assert f"--chr_ref --genome_fasta {genome} --gene_models {custom_dir}/custom_gene_models.gtf " in commands
     assert f"{tmp_path}/data/Mybug/mybug_tappas_mytranscripts_annotation_file.gff3_mod" in result.stdout
 
     warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
     assert warnings == [
         "WARNING: The UniProt and PhosphoSitePlus layer is left out: the configuration has no uniprot_fasta and "
-        "uniprot_dat (the addresses of the UniProt proteome of the species).",
+        "uniprot_dat (the addresses or the files of the UniProt proteome of the species).",
         "WARNING: The RepeatMasker layer is left out: RepeatMasker needs the species (species: a name that Dfam "
         "knows, such as Danio rerio)."]
+
+
+def test_dry_run_no_database_with_features(dry_run_no_database, tmp_path, synthetic_dir):
+    """A run with no database whose annotation also has features: the layer gets the gene models and no database annotation."""
+    features = tmp_path / "my_features.gff3"
+    features.write_text(FEATURE_LINE)
+    result = dry_run_no_database(f"custom_annotation={synthetic_dir / 'ensembl.gtf'},{features}", files=("genome_fasta", "gtf_cdna"))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert job_counts(result.stdout)["layer_custom_features"] == 1
+    layer = planned_command(result.stdout, "layer_custom_features.py")
+    assert (f"--chr_ref --genome_fasta {synthetic_dir / 'genome.fa'} --gene_models "
+            f"{tmp_path}/data/Custom/config/custom/custom_gene_models.gtf ") in layer
+    assert "layer_custom_left_out.tsv --database_gtfs &> " in layer
 
 
 def test_dry_run_no_database_fasta_input(dry_run_no_database, tmp_path, synthetic_dir):
@@ -877,7 +1005,7 @@ def test_dry_run_only_refseq_fasta_input(dry_run, tmp_path, synthetic_dir):
 
 @pytest.mark.parametrize("files, config, message", [
     (("custom_annotation", "gtf_cdna"), [],
-     "ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: --config genome_fasta=/abs/genome.fa"),
+     "ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: --genome genome.fa, or --config genome_fasta=/abs/genome.fa"),
     (("genome_fasta", "gtf_cdna"), [],
      "ERROR: The configuration has no Ensembl or RefSeq addresses, so the run needs your annotation of the species as the reference"),
     (("custom_annotation", "gtf_cdna"), ["genome_fasta=/data/genome.fa.gz"],

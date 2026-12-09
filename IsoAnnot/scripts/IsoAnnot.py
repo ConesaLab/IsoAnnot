@@ -2,7 +2,7 @@
 IsoAnnot functions
 Modified by Alessandra Martinez
 """
-import gzip, itertools, logging, re
+import gzip, itertools, logging, os, re
 from collections import Counter, defaultdict
 from operator import itemgetter
 
@@ -104,27 +104,39 @@ def clean_gff3_id(identifier):
     return identifier
 
 
-def read_gene_model_parents(annotation_filename):
+def annotation_files(annotation_filenames):
+    """The custom annotation is one file or several. Returns them as a list."""
+    if isinstance(annotation_filenames, (str, os.PathLike)):
+        return [str(annotation_filenames)]
+    return [str(filename) for filename in annotation_filenames]
+
+
+def read_gene_model_parents(annotation_filenames):
     """
     IDs of the GFF3 lines that are the parent of exon, CDS, UTR or codon lines (transcripts), and of the
     parents of those (genes). Such a line is part of a gene model whatever its feature type is.
+    Several files are read as one, so a parent can be in another file than its exons.
     """
     transcript_ids, parents = set(), {}
-    with openfile(annotation_filename, "rt") as read_handler:
-        for line in read_handler:
-            if line.startswith("##FASTA"):
-                break
-            fields = line.rstrip("\r\n").split("\t")
-            if line.startswith("#") or len(fields) != 9:
-                continue
-            attributes, is_gtf = parse_annotation_attributes(fields[8])
-            if is_gtf or "Parent" not in attributes:
-                continue
-            line_parents = [parent.strip() for parent in attributes["Parent"].split(",")]
-            if fields[2].strip().lower() in GENE_MODEL_PART_TYPES:
-                transcript_ids.update(line_parents)
-            elif "ID" in attributes:
-                parents[attributes["ID"]] = line_parents
+    for annotation_filename in annotation_files(annotation_filenames):
+        with openfile(annotation_filename, "rt") as read_handler:
+            for line in read_handler:
+                if line.startswith("##FASTA"):
+                    break
+                # Checked on the whole line first: a GTF has no Parent, and a whole annotation has millions of lines
+                if "Parent" not in line:
+                    continue
+                fields = line.rstrip("\r\n").split("\t")
+                if line.startswith("#") or len(fields) != 9:
+                    continue
+                attributes, is_gtf = parse_annotation_attributes(fields[8])
+                if is_gtf or "Parent" not in attributes:
+                    continue
+                line_parents = [parent.strip() for parent in attributes["Parent"].split(",")]
+                if fields[2].strip().lower() in GENE_MODEL_PART_TYPES:
+                    transcript_ids.update(line_parents)
+                elif "ID" in attributes:
+                    parents[attributes["ID"]] = line_parents
     gene_ids = {gene_id for transcript_id in transcript_ids for gene_id in parents.get(transcript_id, [])}
     return transcript_ids | gene_ids
 
@@ -141,6 +153,39 @@ def is_gene_model_line(feature_type, attributes="", parent_ids=()):
         return True
     parsed, is_gtf = parse_annotation_attributes(attributes)
     return is_gtf or parsed.get("ID") in parent_ids
+
+
+def classify_annotation_lines(annotation_filenames):
+    """
+    The lines of the custom annotation (one file or several) with what each one is: "gene_model", "landmark"
+    (a line that describes a chromosome or a region) or "feature" (any other line, also one that does not
+    have 9 columns). Comments and empty lines are skipped.
+
+    :return: generator of (file, line number, columns, kind)
+    """
+    parent_ids = read_gene_model_parents(annotation_filenames)
+    for annotation_filename in annotation_files(annotation_filenames):
+        with openfile(annotation_filename, "rt") as read_handler:
+            for line_number, line in enumerate(read_handler, 1):
+                if line.startswith("##FASTA"):
+                    break
+                if line.startswith("#") or not line.strip():
+                    continue
+                fields = line.rstrip("\r\n").split("\t")
+                if len(fields) != 9:
+                    kind = "feature"
+                elif is_gene_model_line(fields[2], fields[8], parent_ids):
+                    kind = "gene_model"
+                elif fields[2].strip().lower() in LANDMARK_TYPES:
+                    kind = "landmark"
+                else:
+                    kind = "feature"
+                yield annotation_filename, line_number, fields, kind
+
+
+def has_feature_lines(annotation_filenames):
+    """True when the custom annotation has features of the user: lines that are not part of a gene model."""
+    return any(kind == "feature" for *line, kind in classify_annotation_lines(annotation_filenames))
 
 
 # TransDecoder ORF types that end in a stop codon. SQANTI3 counts the stop in protein_length and in CDS_end.
