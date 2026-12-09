@@ -542,7 +542,6 @@ taxonomy_lineage: [2759, 33208, 7742, 40674]
 biomart_host: e108.ensembl.org
 biomart_dataset: hsapiens_gene_ensembl
 
-ensembl_cdna: ftp://ftp.ensembl.org/pub/release-108/fasta/homo_sapiens/cdna/Homo_sapiens.GRCh38.cdna.all.fa.gz
 ensembl_proteins: ftp://ftp.ensembl.org/pub/release-108/fasta/homo_sapiens/pep/Homo_sapiens.GRCh38.pep.all.fa.gz
 ensembl_gtf:  ftp://ftp.ensembl.org/pub/release-108/gtf/homo_sapiens/Homo_sapiens.GRCh38.108.chr.gtf.gz
 ensembl_reference: ftp://ftp.ensembl.org/pub/release-108/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz 
@@ -582,7 +581,6 @@ taxonomy_lineage: [2759, 33090]
 biomart_host: plants.ensembl.org
 biomart_dataset: stuberosum_eg_gene
 
-ensembl_cdna: ftp://ftp.ensemblgenomes.org/pub/release-45/plants/fasta/solanum_tuberosum/cdna/Solanum_tuberosum.Assembly.cdna.all.fa.gz
 ensembl_proteins: ftp://ftp.ensemblgenomes.org/pub/release-45/plants/fasta/solanum_tuberosum/pep/Solanum_tuberosum.Assembly.pep.all.fa.gz
 ensembl_gtf: ftp://ftp.ensemblgenomes.org/pub/release-45/plants/gtf/solanum_tuberosum/Solanum_tuberosum.Assembly.45.gtf.gz
 ensembl_reference: ftp://ftp.ensemblgenomes.org/pub/release-45/plants/fasta/solanum_tuberosum/dna/Solanum_tuberosum.Assembly.dna.toplevel.fa.gz
@@ -616,7 +614,6 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 | `taxonomy_lineage` | NCBI taxonomy IDs of the groups the species belongs to, among the ones of the UTRsite motifs (see note 10). Without it the motifs of every group are kept, with a warning | `[2759, 33208, 7742, 40674]` for a mammal |
 | `biomart_host` | BioMart host of the Ensembl release of your files (see note 6) | `e115.ensembl.org` |
 | `biomart_dataset` | BioMart dataset identifier | `hsapiens_gene_ensembl` |
-| `ensembl_cdna` | Ensembl cDNA FASTA file URL | URL to .fa.gz file |
 | `ensembl_proteins` | Ensembl protein FASTA file URL | URL to .fa.gz file |
 | `ensembl_gtf` | Ensembl GTF annotation file URL | URL to .gtf.gz file |
 | `ensembl_reference` | Ensembl reference genome URL | URL to .fa.gz file |
@@ -683,7 +680,10 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
    ```
    Run it in the `isoannotpy` environment.
 
-7. **RefSeq transcript sequences**: in refseq mode, UTRScan, RepeatMasker and the miRNA layer read the RefSeq transcripts spliced from the genome (`ensembl_reference`) with the exons of `refseq_gtf`, not NCBI's `rna.fna`. Some `rna.fna` sequences differ from the genome (a poly(A) tail, or bases the genome does not have), and their positions did not match the exons of the GFF3. The positions now match, but differences of the RefSeq mRNA from the genome are not annotated. The `refseq_cdna` key is no longer used.
+7. **Transcript sequences of the reference modes**: in ensembl and refseq mode, UTRScan, RepeatMasker and the miRNA layer read the transcripts spliced from the genome (`ensembl_reference`) with the exons of the annotation (`ensembl_gtf` or `refseq_gtf`), so every transcript of the annotation has a sequence and its positions match the exons of the GFF3. The FASTA files of the databases are not used, and the `ensembl_cdna` and `refseq_cdna` keys are ignored.
+   - **Ensembl**: `cdna.all.fa` has no lncRNAs or other non-coding RNAs (39% of the transcripts of human release 115), so they had no UTRScan motif, repeat or miRNA site. The sequences of the transcripts it does have are the same as the ones built from the genome.
+   - **RefSeq**: some sequences of NCBI's `rna.fna` differ from the genome (a poly(A) tail, or bases the genome does not have), and their positions did not match the exons of the GFF3.
+   - **Known limitation**: a RefSeq transcript whose mRNA differs from the genome is annotated on the sequence built from the genome, not on its mRNA. In human, 0.19% of the RefSeq transcripts have an insertion or a deletion against the genome.
 
 8. **miRNA binding sites** (human and mouse): the sites come from miRWalk 3 predictions and are placed on every isoform whose sequence contains them.
    - **Seed match type.** A miRNA finds its targets mainly through its seed, nucleotides 2–8. IsoAnnot classifies each site from the miRWalk duplex, following TargetScan: `8mer` (seed 2–8 paired and an A opposite position 1), `7mer-m8` (2–8), `7mer-A1` (2–7 and the A), `6mer` (2–7), `offset-6mer` (3–8), `seed-GU` (seed paired only with G:U wobbles) and `noncanonical`. About 63% of the miRWalk sites are non-canonical; such sites bind Argonaute but have little effect on target levels (Agarwal et al. 2015, *eLife* 4:e05005). By default only `8mer` and `7mer` sites are kept (`mirna_site_types: canonical`); `canonical_6mer` adds the 6mers and `all` keeps every site. For human, the default keeps about 8% of the sites.
@@ -750,8 +750,8 @@ The files that do not depend on the run are kept in the shared folder (`--shared
 <shared_dir>/
 ├── references/
 │   ├── <Prefix>/                         # One folder per species, e.g. Hsapiens/
-│   │   ├── ensembl-115/                  # Genome, GTF, cDNA and proteins of Ensembl release 115
-│   │   ├── refseq-GCF_000001405.40/      # RefSeq GTF, cDNA, proteins and chromosome table
+│   │   ├── ensembl-115/                  # Genome, GTF and proteins of Ensembl release 115
+│   │   ├── refseq-GCF_000001405.40/      # RefSeq GTF, proteins and chromosome table
 │   │   ├── uniprot/
 │   │   ├── mirwalk/
 │   │   └── biomart-e115/                 # BioMart table of Ensembl release 115

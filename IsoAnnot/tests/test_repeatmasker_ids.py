@@ -111,7 +111,7 @@ def test_run_repeatmasker_rule(tmp_path):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
 
     out_dir = tmp_path / "out"
-    cdna = out_dir / "data" / "Hsapiens" / "config" / "ensembl" / "Homo_sapiens.GRCh38.cdna.all.fa"
+    cdna = out_dir / "data" / "Hsapiens" / "config" / "ensembl" / "ensembl_transcripts.fa"
     cdna.parent.mkdir(parents=True)
     cdna.write_text(f">{SHORT_ID} cdna\nACGTACGT\n>{LONG_ID}\nGGGGCCCC\n")
     # Already downloaded and installed, so get_dfam and install_repeatmasker do not run

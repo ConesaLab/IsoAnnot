@@ -68,10 +68,8 @@ def test_dry_run_plain_urls(dry_run, tmp_path, database):
     """URLs without .gz are downloaded and used as they are, instead of crashing at parse time."""
     result = dry_run(database,
                      "ensembl_proteins=https://host/p/Homo_sapiens.GRCh38.pep.all.fa",
-                     "ensembl_cdna=https://host/p/Homo_sapiens.GRCh38.cdna.all.fa",
                      "ensembl_gtf=https://host/p/Homo_sapiens.GRCh38.115.chr.gtf",
                      "refseq_proteins=https://host/p/GCF_1_protein.faa",
-                     "refseq_cdna=https://host/p/GCF_1_rna.fna",
                      "refseq_gtf=https://host/p/GCF_1_genomic.gtf")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
@@ -320,6 +318,42 @@ def test_dry_run_refseq_transcripts_from_genome(dry_run, tmp_path):
     assert f"--fasta {transcripts} " in planned_command(result.stdout, "split_fasta.py")
     assert f"shorten --fasta {transcripts} " in planned_command(result.stdout, "repeatmasker_ids.py")
     assert f"--isoform_fasta {transcripts} " in planned_command(result.stdout, "get_mirna_bs_annotation.py")
+
+
+@pytest.mark.parametrize("config", [[], ["ensembl_cdna=https://host/p/Homo_sapiens.GRCh38.cdna.all.fa.gz"]],
+                         ids=["no_ensembl_cdna", "ensembl_cdna_ignored"])
+def test_dry_run_ensembl_transcripts_from_genome(dry_run, tmp_path, config):
+    """
+    Ensembl mode gives UtrScan, RepeatMasker and the miRNA layer the transcripts spliced from the genome, not
+    Ensembl's cdna.all.fa, which has no lncRNAs. The ensembl_cdna key is not needed, and a configuration that
+    still has it runs the same and downloads nothing for it.
+    """
+    result = dry_run("ensembl", "repeat_masker=True", *config)
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert jobs["prepare_ensembl_transcripts"] == 1
+    assert "cdna.all" not in result.stdout
+    ensembl_dir = tmp_path / "data" / "Hsapiens" / "config" / "ensembl"
+    transcripts = ensembl_dir / "ensembl_transcripts.fa"
+    # The Ensembl GTF has the chromosome names of the genome, so no chr2acc
+    assert planned_command(result.stdout, "transcripts_from_genome.py").endswith(
+        f"--gtf {ensembl_dir}/Homo_sapiens.GRCh38.115.chr.gtf --genome {ensembl_dir}/Homo_sapiens.GRCh38.dna.primary_assembly.fa "
+        f"--output {transcripts} &> {tmp_path}/logs/Hsapiens/prepare_ensembl_transcripts.log")
+    assert f"--fasta {transcripts} " in planned_command(result.stdout, "split_fasta.py")
+    assert f"shorten --fasta {transcripts} " in planned_command(result.stdout, "repeatmasker_ids.py")
+    assert f"--isoform_fasta {transcripts} " in planned_command(result.stdout, "get_mirna_bs_annotation.py")
+    assert f"--repeatmasker_file {tmp_path}/data/Hsapiens/output/ensembl/repeat_masker/ensembl_transcripts.fa.out " in \
+        planned_command(result.stdout, "layer_repeatmasker.py")
+
+
+@pytest.mark.parametrize("input_key", ["fasta_cdna", "gtf_cdna"])
+def test_dry_run_mytranscripts_ignores_ensembl_cdna(dry_run, synthetic_dir, input_key):
+    """A long-read run never used cdna.all.fa: with the key in the configuration it still downloads nothing for it."""
+    isoforms = synthetic_dir / ("ensembl_cdna.fa" if input_key == "fasta_cdna" else "ensembl.gtf")
+    result = dry_run("mytranscripts", f"{input_key}={isoforms}", "ensembl_cdna=https://host/p/Homo_sapiens.GRCh38.cdna.all.fa.gz")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "cdna.all" not in result.stdout
+    assert "transcripts_from_genome.py" not in result.stdout
 
 
 @pytest.mark.parametrize("config, score_option", [

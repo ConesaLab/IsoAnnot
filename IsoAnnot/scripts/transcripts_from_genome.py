@@ -3,11 +3,12 @@
 Writes the sequence of each transcript of a GTF, spliced from the genome FASTA. Used in refseq mode instead of
 NCBI's rna.fna, whose sequences can differ from the genome (poly(A) tails, insertions): the transcript
 positions of UtrScan and RepeatMasker would then not match the exons of the GFF3, which come from the GTF.
+Used in ensembl mode instead of Ensembl's cdna.all.fa, which has no lncRNAs or other non-coding RNAs.
 """
 
 import argparse, logging, os, re, sys
 from collections import defaultdict
-from IsoAnnot import openfile, read_chr_ref_acc
+from IsoAnnot import openfile, argparse_nullable, read_chr_ref_acc
 
 COMPLEMENT = str.maketrans("ACGTNacgtn", "TGCANtgcan")
 LINE_WIDTH = 60
@@ -18,6 +19,7 @@ def read_exons(gtf_file, chrom_map):
     """
     Exons of each transcript, grouped by the genome name of their chromosome.
 
+    :param chrom_map: None when the GTF has the chromosome names of the genome.
     :return: {chromosome: {transcript_id: (strand, [(start, end), ...])}}, in GTF order of first appearance.
     """
     transcripts = defaultdict(dict)
@@ -31,7 +33,7 @@ def read_exons(gtf_file, chrom_map):
             match = TRANSCRIPT_ID_REGEX.search(fields[8])
             if not match:
                 continue
-            chrom = chrom_map.get(fields[0])
+            chrom = chrom_map.get(fields[0]) if chrom_map is not None else fields[0]
             exons = transcripts[chrom].setdefault(match.group(1), (fields[6], []))[1]
             exons.append((int(fields[3]), int(fields[4])))
     return transcripts
@@ -77,14 +79,17 @@ def main():
     parser = argparse.ArgumentParser(description="Write the transcript sequences of a GTF, spliced from the genome")
     parser.add_argument("--gtf", required=True)
     parser.add_argument("--genome", required=True, help="Genome FASTA (Ensembl chromosome names)")
-    parser.add_argument("--chr_ref", required=True, help="NCBI chr2acc table, to translate the GTF chromosome names to the genome ones")
+    parser.add_argument("--chr_ref", required=False, nargs="?", const=None, type=argparse_nullable,
+                        help="NCBI chr2acc table, to translate the GTF chromosome names to the genome ones. "
+                             "Leave it out when the GTF has the names of the genome")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
 
-    # The GTF has RefSeq names (NC_000001.11) and the genome Ensembl ones (1)
-    chrom_map = read_chr_ref_acc(args.chr_ref, target_db="ensembl")
+    # The RefSeq GTF has RefSeq names (NC_000001.11) and the genome Ensembl ones (1)
+    chrom_map = read_chr_ref_acc(args.chr_ref, target_db="ensembl") if args.chr_ref else None
     transcripts = read_exons(args.gtf, chrom_map)
-    chrom_map.check_unmapped("transcripts_from_genome.py")
+    if chrom_map is not None:
+        chrom_map.check_unmapped("transcripts_from_genome.py")
     n_written, missing = write_transcripts(transcripts, args.genome, args.output)
     logging.info(f"{n_written} transcript sequences written to {args.output}")
     if missing:

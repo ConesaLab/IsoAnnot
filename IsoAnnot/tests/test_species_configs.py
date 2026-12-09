@@ -9,7 +9,7 @@ main_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scrip
 sys.path.insert(0, main_path)
 
 CONFIG_DIR = os.path.join(os.path.dirname(main_path), "config")
-REFSEQ_KEYS = ["refseq_proteins", "refseq_cdna", "refseq_gtf", "refseq_chr_accessions"]
+REFSEQ_KEYS = ["refseq_proteins", "refseq_gtf", "refseq_chr_accessions"]
 SPECIES_IN_BOTH = sorted(set(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(CONFIG_DIR, "ensembl", "*", "config.yaml")))
                          & set(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(CONFIG_DIR, "refseq", "*", "config.yaml"))))
 
