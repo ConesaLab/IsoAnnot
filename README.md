@@ -294,7 +294,7 @@ What such a run writes:
 
 - A layer that the configuration asks for and the run cannot make is left out, with a `WARNING` line at the start of the run that says why.
 - To add the UniProt proteome, the species or the addresses of one database (only Ensembl, or only RefSeq), copy `config/mytranscripts/custom/config.yaml`, fill it in and give it with `--configfile` (and `--species custom` when the run has no `--genome`). A database is used when the configuration has all its addresses. With only some of them the run stops.
-- An annotation without `CDS` lines has no proteins, so the UniProt features are placed only through the ORFs that SQANTI3 predicts for your isoforms: an isoform gets them when its ORF, or the ORF of another isoform of the run, has exactly the sequence of the UniProt entry, and an isoform whose ORF differs from it gets fewer UniProt features than with the proteins of the annotation, or none.
+- An annotation without `CDS` lines has no proteins, so the UniProt features are placed only through the ORFs that SQANTI3 predicts for your isoforms: an isoform gets them when its ORF, or the ORF of another isoform of the run, has exactly the sequence of the UniProt entry or is an exact piece of a UniProt protein (see [UniProt and PhosphoSitePlus features](#uniprot-and-phosphositeplus-features)). An isoform whose ORF differs from the UniProt protein in one residue or more gets fewer UniProt features than with the proteins of the annotation, or none.
 - With only RefSeq, the genome you give must use the chromosome names of Ensembl (`1`, `22`), as the RefSeq annotation is translated to them.
 - `--database ensembl` and `--database refseq` still need both databases.
 
@@ -666,7 +666,7 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 | `custom_annotation` | Your own annotation, a GFF3 or a GTF (absolute path), or several files (a list, or separated by commas after `--config`): gene models used as a reference in `mytranscripts` mode, and features of your own (see [Using your own annotation as a reference](#using-your-own-annotation-as-a-reference) and [Adding your own features](#adding-your-own-features)) | `/abs/path/my_annotation.gff3` |
 | `genome_fasta` | The genome FASTA of a run without the Ensembl database, not gzipped (see [Running without Ensembl and RefSeq](#running-without-ensembl-and-refseq)). Not accepted when the configuration has the Ensembl addresses | `/abs/path/genome.fa` |
 | `chromosome_names` | A table with the other names of each chromosome of the genome, for inputs that name them in another way (see [Chromosome names](#chromosome-names)) | `/abs/path/names.tsv` |
-| `uniprot_anchor` | How the Ensembl and RefSeq proteins are associated to the UniProt entries whose features they get | `links` (default): the cross-references of UniProt; `sequence`: a protein with exactly the sequence of the entry or of one of its isoforms; `both`. In `mytranscripts` mode, `sequence` and `both` also use the ORFs of your isoforms, and a run without one of the databases always does |
+| `uniprot_anchor` | How the proteins of the run are matched to the UniProt entries whose features they get (see [UniProt and PhosphoSitePlus features](#uniprot-and-phosphositeplus-features)) | `tiered` (default): the cross-references of UniProt first, and then the sequence and the position for the proteins left without a match; `links`: only the cross-references, which gives the UniProt lines of v0.9.3; `sequence`: only a protein with exactly the sequence of the entry or of one of its isoforms. In `mytranscripts` mode, `tiered` and `sequence` also use the ORFs of your isoforms, and a run without one of the databases always does |
 | `utrscan_noncoding` | Write the UTRscan motifs of transcripts without a CDS, as `ncRNAmotif` (see note 10) | `True` by default; `False` leaves them out |
 | `utrscan_taxon_filter` | Keep a UTRsite motif only when the species belongs to the group of organisms it is described in (see note 10) | `True` by default; `False` keeps the motifs of every group |
 | `repeat_masker` | Include the RepeatMasker layer | `True` by default; `False` to leave it out (see note 5) |
@@ -758,7 +758,7 @@ IsoAnnot writes everything a run makes in the folder given with `--outputdir`. T
     ├── config/                                  # Files IsoAnnot computes from the references
     │   ├── ensembl/
     │   ├── refseq/
-    │   └── uniprot/
+    │   └── uniprot/                             # uniprot_protein_match.tsv: how each protein was matched to UniProt
     ├── output/
     │   └── <db>/                               # Database-specific outputs
     │       ├── layers/                         # Annotation layers
@@ -877,6 +877,42 @@ The output GFF3 file integrates information from multiple sources:
 * Ensembl and RefSeq IDs found through the sequence are written without their version (`NP_000005`), as in `parsed_databases.json`. The reference protein used when there is no match is written as in the classification file, so in `refseq` mode it keeps its version (`NP_000005.3`). In Ensembl Plants, where protein IDs are transcript IDs, an ID without version looks like the gene ID (`AT1G01020`).
 
 The lines of each transcript start with its `transcript` line, followed by the transcript, genomic and protein features, as in the legacy tappAS files. tappAS needs the `transcript` line first in each block.
+
+#### UniProt and PhosphoSitePlus features
+
+UniProt gives the features of a protein (modified residues, binding sites, regions, motifs...) as positions on its sequence, and PhosphoSitePlus does the same for its modifications. To write them on a transcript, IsoAnnot first has to match the protein of the transcript to a UniProt protein. It does it in tiers (`uniprot_anchor: tiered`, the default). Each tier only takes the proteins that the tiers before it left without a match:
+
+1. **The ID.** A protein that a UniProt entry lists in its cross-references to Ensembl or RefSeq gets the features of that entry, and nothing else. Its lines are the ones of v0.9.3. The sequences are still compared: the cross-reference is not used when they differ in length or in more than 3 residues.
+2. **The identical sequence.** A protein that has exactly the sequence of a UniProt entry, or of one of its isoforms, gets the features of that entry.
+3. **An exact piece of a UniProt protein.** A protein that is a UniProt protein without a part at the start, at the end or both, with no other difference, gets the features that lie entirely inside the piece, at their position in the piece. A feature that the start or the end of the piece cuts is left out. The first residue of the protein is not compared, because annotations write an `M` or an `X` there by convention. The piece has at least 30 residues after it. Only the main sequence of each UniProt protein is used, not its isoforms. A protein that contains a whole UniProt protein is not matched. A protein that is a piece of two UniProt proteins, or of one at two places, gets nothing in this tier.
+4. **The position on the genome** (`ensembl` and `refseq` modes). A protein with no match gets the features that the other proteins of the run place inside its coding region, when the codons of the feature are codons of the transcript, in the same reading frame, and the residues are the same. In `mytranscripts` mode the ORFs that no database has already took the features at their position, without a note, and they still do.
+
+In `mytranscripts` mode, the ORF of an isoform has no ID that UniProt can list. It counts as matched by ID when an Ensembl or RefSeq protein that UniProt lists has exactly its sequence.
+
+The features of tiers 3 and 4 say so at the end of their `Desc`, which is the text that tappAS shows for a feature. The `ID` and the `Name` are the ones of any other feature of that kind:
+
+```
+NM_900001.1	UniProtKB/Swiss-Prot_Phosphosite	PTM	37	37	.	.	.	ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt; PosType=P
+XM_900007.1	UniProtKB/Swiss-Prot_Phosphosite	PTM	3	3	.	.	.	ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt (from a fragment of UniProt P0SYA1); PosType=P
+XM_900008.1	UniProtKB/Swiss-Prot_Phosphosite	PTM	37	37	.	.	.	ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt (placed by genome position); PosType=P
+```
+
+* `(from a fragment of UniProt P0SYA1)`: the feature was placed through a protein that is a piece of the UniProt protein `P0SYA1` (tier 3).
+* `(placed by genome position)`: the protein of the transcript has no match, and the feature comes from another protein at the same codons (tier 4).
+* A partial match does not change the protein ID of the transcript: the `CDS` and `protein` lines keep the ID described above, and never get the UniProt ID of the protein they are a piece of.
+
+`data/<Prefix>/config/uniprot/uniprot_protein_match.tsv` lists every protein of the run (Ensembl, RefSeq, your own annotation and, in `mytranscripts` mode, the ORFs of your isoforms) with its match:
+
+| Column | Content |
+|---|---|
+| `protein` | The protein ID, without its version for Ensembl and RefSeq |
+| `match` | `id`, `sequence`, `fragment`, `several_fragments` (a piece of two UniProt proteins, or of one at two places) or `none` |
+| `uniprot` | The UniProt ID or IDs, or `NA` |
+| `uniprot_residues` | For a piece, the residues of the UniProt protein that it has (`35-150`) |
+
+The proteins with `none` and `several_fragments` are the ones left without a match. In the `ensembl` and `refseq` modes they get features by position when another protein of the run has them at the same codons, and no UniProt features otherwise. The log of the run (`logs/<Prefix>/get_genomic_coordinates.log`) has the number of proteins of each tier.
+
+`uniprot_anchor: links` turns the tiers 2 to 4 off and gives the UniProt and PhosphoSitePlus lines of v0.9.3. The matches by sequence and by position add lines, mostly in `refseq` mode, where many predicted proteins (`XP_`) have no cross-reference in UniProt.
 
 **Example lines** of a `.gff3_mod` file, for one transcript of the small test dataset (some exon and junction lines left out). The columns are tab-separated: seqid, source, feature, start, end, score, strand, phase and attributes. The `.gff3` file has the same lines without `PosType`.
 ```
