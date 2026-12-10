@@ -5,6 +5,8 @@ channels:
   - nodefaults
 dependencies:
   - openjdk=11.0.1
+  # InterProScan 5.78 runs MobiDB-lite with python3 (3.8 or later). It comes from here, not from the node, so every node gives the same result
+  - python=3.11
   - fontconfig
   - freetype
   - libxml2

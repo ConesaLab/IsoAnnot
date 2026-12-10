@@ -76,22 +76,38 @@ The workflow uses different programs to generate annotations. While many depende
 - **Action required**: None (already included)
 
 #### 2. InterProScan
-InterProScan is used for protein domain and functional annotation.
+InterProScan is used for protein domain and functional annotation. IsoAnnot uses InterProScan **5.78-109.0**, the last release of InterProScan 5, and runs five of its analyses: Pfam, Coils, MobiDB-lite, SignalP 4.1 and TMHMM 2.0c.
+
+**What you need:**
+- About 6.6 GB of download, and more than that once it is decompressed. The folder can be outside IsoAnnot (see `--dir` below).
+- **SignalP 4.1** and **TMHMM 2.0c**. They are licensed programs, free for academic use, and InterProScan does not include them. Accept their licences and download the Linux packages yourself: [SignalP 4.1](https://services.healthtech.dtu.dk/cgi-bin/sw_request?software=signalp&version=4.1&packageversion=4.1g&platform=Linux) (`signalp-4.1g.Linux.tar.gz`) and [TMHMM 2.0c](https://services.healthtech.dtu.dk/cgi-bin/sw_request?software=tmhmm&version=2.0c&packageversion=2.0c&platform=Linux) (`tmhmm-2.0c.Linux.tar.gz`). The newer SignalP and DeepTMHMM do not work with InterProScan 5.
+- Perl 5 on the computer that runs IsoAnnot. Java 11 and Python 3 come with the conda environment of the InterProScan step.
 
 **Installation:**
-1. Use the provided installation script:
+1. Run the installation script with the two packages:
    ```bash
    cd IsoAnnot
-   ./InterproScan_install.sh
+   ./InterproScan_install.sh \
+       --signalp /path/to/signalp-4.1g.Linux.tar.gz \
+       --tmhmm /path/to/tmhmm-2.0c.Linux.tar.gz
    ```
+   It downloads the release, checks its MD5, adds SignalP and TMHMM, and checks at the end that nothing is missing. If the install is incomplete it stops and lists what is missing.
 
-2. Activate SignalP and TMHMM by following the installation script instructions. When prompted, include the `.tar` link you see in the website once you have completed the verification, not the one sent to you.
+2. On a computer without internet access, download `interproscan-5.78-109.0-64-bit.tar.gz` from the [InterProScan FTP](https://ftp.ebi.ac.uk/pub/software/unix/iprscan/5/5.78-109.0/) elsewhere and give it with `--tarball`.
+
+**Updating from an older InterProScan:** IsoAnnot v1.0 reads the output of InterProScan 5.62 as well, but we recommend updating: with 5.62 the disordered regions of MobiDB-lite change with the computer (two of its predictors need `python2`, and it says nothing when they cannot start), and Coils writes false coiled coils at the end of some proteins. Install the new release in a new folder, taking SignalP and TMHMM from the old one:
+```bash
+mv software/interproscan software/interproscan-5.62
+./InterproScan_install.sh --licensed-from software/interproscan-5.62
+```
+The Pfam domains and the disordered regions of a protein can change with the update: Pfam goes from 35.0 to 38.2, and MobiDB-lite is a new implementation.
 
 **Configuration:**
 - Default location: `IsoAnnot/software/interproscan/`
-- If installed elsewhere, create a symbolic link or modify the `interproscan_path` parameter in `config/generic/config.yaml`
+- To install elsewhere, use `--dir /path/to/interproscan` (the folder must not exist) and run IsoAnnot with `--config interproscan_path=/path/to/interproscan/interproscan.sh`, or set `interproscan_path` in `config/generic/config.yaml`
+- `./InterproScan_install.sh --check` (with `--dir` if needed) checks an install at any time
 
-**Important**: Do not move the IsoAnnot directory after installing InterProScan. If you must relocate it, re-run the InterProScan installation script.
+**Important**: SignalP keeps the absolute path of its folder. If you move the IsoAnnot or the InterProScan folder, run `./InterproScan_install.sh --fix-paths` (with `--dir` if needed).
 
 #### 3. PhosphoSitePlus Files
 IsoAnnot retrieves post-translational modification information from the PhosphoSitePlus database.
@@ -971,7 +987,13 @@ Add these to the last line of `isoannot.sh` after the existing parameters:
 - **Solution**: Ensure config files exist for your species at `config/<database>/<species>/`
 
 **Problem**: InterProScan not found
-- **Solution**: Run `./InterproScan_install.sh` or verify `interproscan_path` in `config/generic/config.yaml`
+- **Solution**: Run `./InterproScan_install.sh` (see [InterProScan](#2-interproscan)) or verify `interproscan_path` in `config/generic/config.yaml`. `./InterproScan_install.sh --check` lists what is missing from an install
+
+**Problem**: "No match of MOBIDB_LITE in ... proteins" (or of another analysis) in `logs/<Prefix>/<db>/parse_interproscan.log`
+- **Solution**: InterProScan ended without error, but one of its analyses gave no result at all. With 1000 proteins or more IsoAnnot takes it as a failed analysis and stops; with fewer it is a warning, because a few proteins may really have no match. Look for errors in `run_interproscan.log`, check the install with `./InterproScan_install.sh --check`, and run InterProScan on a few proteins on the same computer
+
+**Problem**: "Analysis SignalP_EUK does not exist or is deactivated" (or TMHMM) in `run_interproscan.log`
+- **Solution**: SignalP or TMHMM are not installed inside InterProScan. Install InterProScan again with the installation script, which adds them
 
 **Problem**: "CHROMOSOME CONSISTENCY ERROR" in `logs/<Prefix>/check_chromosomes.log`
 - **Solution**: More than half of the transcripts of your GTF are on sequences that the genome of the run does not have. If the GTF names the chromosomes in a way of its own, give the table of names with `--chromosome_names` (see [Chromosome names](#chromosome-names)). Otherwise, build the isoforms on the genome of the run
