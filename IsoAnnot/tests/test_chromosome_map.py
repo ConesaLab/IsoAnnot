@@ -6,7 +6,7 @@ import pytest
 # Add scripts directory to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts")))
 
-from IsoAnnot import ChromosomeMap, read_chr_ref_acc
+from IsoAnnot import ChromosomeMap, read_chr_ref_acc, chr_attribute
 
 
 @pytest.fixture
@@ -165,3 +165,24 @@ def test_target_names_alone_do_not_translate(sample_chr2acc_file):
     """The other callers do not ask for it, so their lookups are the ones of the table, as before."""
     chrom_map = read_chr_ref_acc(sample_chr2acc_file, target_db="ensembl", target_names={"1", "MT"})
     assert "MT" not in chrom_map and "chrM" not in chrom_map
+
+
+def test_table_of_a_run_has_the_genome_name_first_and_any_number_of_other_names(tmp_path):
+    """The table that chromosome_names.py writes: every name of a row is translated to the first one."""
+    table = tmp_path / "chromosome_names.tsv"
+    table.write_text("#genome\tother_names\nChr01\t1\tNC_000001.11\tgroupA\nmito\tMT\tNC_012920.1\tM\nscaffold_9\n")
+    chrom_map = read_chr_ref_acc(str(table), target_db="ensembl")
+    for name in ["Chr01", "1", "chr1", "NC_000001.11", "NC_000001", "groupA"]:
+        assert chrom_map.get(name) == "Chr01"
+    for name in ["mito", "MT", "chrM", "M", "NC_012920.1"]:
+        assert chrom_map.get(name) == "mito"
+    # A row with the name of the genome alone: its other ways of writing are known
+    assert chrom_map.get("Scaffold_9") == "scaffold_9"
+    assert chrom_map.unmapped_queries == 0
+    assert chrom_map.get("SIRV1", "SIRV1") == "SIRV1" and chrom_map.unmapped_queries == 1
+
+
+@pytest.mark.parametrize("chrom, expected", [("1", "chr1"), ("MT", "chrMT"), ("GL000195.1", "chrGL000195.1"),
+                                             ("chr1", "chr1"), ("Chr01", "Chr01")])
+def test_chr_attribute_does_not_repeat_chr(chrom, expected):
+    assert chr_attribute(chrom) == expected

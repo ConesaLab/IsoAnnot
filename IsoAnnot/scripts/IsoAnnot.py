@@ -335,18 +335,23 @@ class ChromosomeMap:
             for line in f:
                 if line.startswith("#") or not line.strip():
                     continue
-                parts = line.strip().split("\t")
+                # NCBI's chr2acc has two columns. The table of a run (chromosome_names.py) has the name of the
+                # genome first and then every other name of the sequence, as many as it has, or none
+                parts = [part.strip() for part in line.strip().split("\t") if part.strip()]
                 if len(parts) >= 2:
-                    ensembl, refseq = parts[0].strip(), parts[1].strip()
-                    
+                    ensembl, refseq = parts[0], parts[1]
+
                     self.forward_map[ensembl] = refseq
-                    self.reverse_map[refseq] = ensembl
-                    
+                    for other in parts[1:]:
+                        self.reverse_map[other] = ensembl
+
                     target = refseq if self.target_db == "refseq" else ensembl
-                    
-                    for val in (ensembl, refseq):
+
+                    for val in parts:
                         self.norm_map[self._normalize_key(val)] = target
                         self.norm_map[self._normalize_key(self._strip_version(val))] = target
+                elif parts and self.target_db != "refseq":
+                    self.norm_map[self._normalize_key(parts[0])] = parts[0]
 
     def add_target_names(self):
         """
@@ -424,7 +429,8 @@ class ChromosomeMap:
             raise RuntimeError(
                 f"Critical Error in {caller}: {self.unmapped_queries}/{self.total_queries} chromosome lookups failed "
                 f"using mapping file '{self.mapping_file}' (unmapped names: {', '.join(sorted(self.unmapped_log)[:10])}). "
-                f"Halting execution to prevent silent data loss."
+                f"Halting execution to prevent silent data loss. If the input names the chromosomes in its own way, "
+                f"give a table with the names of the genome and the other names of each chromosome: --chromosome_names table.tsv"
             )
 
     def __len__(self):
@@ -447,6 +453,15 @@ class ChromosomeMap:
     def items(self):
         """Returns (source_chrom, target_chrom) pairs."""
         return [(k, self.get(k)) for k in self.keys()]
+
+
+def chr_attribute(chrom):
+    """
+    The Chr= value of the GFF3: the chromosome with chr in front, as tappAS shows it (1 is chr1). A genome
+    that already writes chr1 keeps its name, instead of chrchr1.
+    """
+    chrom = str(chrom)
+    return chrom if chrom.lower().startswith("chr") else f"chr{chrom}"
 
 
 def read_chr_ref_acc(filename, target_db="ensembl", target_names=None):

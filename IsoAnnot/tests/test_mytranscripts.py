@@ -89,7 +89,7 @@ def test_check_chromosome_consistency_log(tmp_path):
            "--configfile", os.path.join(config_dir, "config.yaml"),
            "--config", "db=mytranscripts", f"path_output={tmp_path}", f"gtf_cdna={user_gtf}",
            "ensembl_gtf=https://host/p/ref.gtf.gz", "ensembl_reference=https://host/p/genome.fa.gz",
-           "--directory", str(tmp_path), "--cores", "1", "--allowed-rules", "check_chromosome_consistency",
+           "--directory", str(tmp_path), "--cores", "1", "--allowed-rules", "check_chromosome_consistency", "chromosome_names",
            "--nolock", "--drop-metadata", str(tmp_path / "data" / "Hsapiens" / "config" / "check_chromosomes.done")]
     result = subprocess.run(cmd, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

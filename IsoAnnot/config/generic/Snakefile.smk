@@ -90,6 +90,16 @@ def user_genome():
                  f"Decompress it first: gunzip -k {genome}")
     return genome
 
+def chromosome_names_table():
+    """
+    The table that translates the chromosome names of the inputs to those of the genome of the run
+    (chromosome_names.py). It is made when there are names to translate: with NCBI's chr2acc, with the table of
+    the user (chromosome_names) or with the genome of the user. Without them the names are used as they come.
+    """
+    if config.get("refseq_chr_accessions") or config.get("chromosome_names") or config.get("genome_fasta"):
+        return rules.chromosome_names.output
+    return []
+
 def config_list(key):
     """
     A configuration value that can be one file or several: a YAML list in a config file, or the files separated
@@ -459,6 +469,27 @@ rule prepare_ensembl_reference:
         os.path.join(path_output, "logs", prefix, "prepare_ensembl_reference.log")
     shell:
         DECOMPRESS
+
+# One table of chromosome names for the run: the genome decides the names, and NCBI's table and the table of the
+# user say which other names each sequence has. With the genome of the user every sequence gets a row, so the
+# other ways of writing its name (chr1 for 1) are known too
+rule chromosome_names:
+    conda:
+        "../../envs/isoannotpy.yaml"
+    input:
+        genome=lambda wildcards: select_genome(wildcards),
+        ncbi_table=lambda wildcards: rules.get_refseq_acc.output if config.get("refseq_chr_accessions") else [],
+        user_table=lambda wildcards: config.get("chromosome_names") or []
+    output:
+        os.path.join(path_output, "data", prefix, "config", "chromosome_names.tsv")
+    params:
+        all_sequences="--all_sequences" if config.get("genome_fasta") else ""
+    log:
+        os.path.join(path_output, "logs", prefix, "chromosome_names.log")
+    shell:
+        """
+        {install_dir}/scripts/chromosome_names.py --genome {input.genome} --ncbi_table {input.ncbi_table} --user_table {input.user_table} {params.all_sequences} --output {output} &> {log}
+        """
 
 # RefSeq transcript sequences spliced from the genome and the RefSeq GTF. NCBI's rna.fna can differ from the
 # genome (poly(A) tails, insertions), which shifted the UtrScan and RepeatMasker positions against the GFF3 exons
@@ -1087,7 +1118,7 @@ rule run_mirwalk2gen:
         mirwalk=rules.filter_interactions.output,
         fasta=rules.prepare_rna_fasta_mirwalk.output,
         gtf=rules.prepare_gtf_mirwalk.output,
-        chr_ref=rules.get_refseq_acc.output
+        chr_ref=select_chromosome_names
     output:
         os.path.join(path_output, "data", prefix, "output", "{db}", "interactions_gc.txt")
     log:
@@ -1826,7 +1857,7 @@ def reference_files():
     for dfam_file in sorted(glob.glob(os.path.join(dfam_dir, "*.h5"))):
         references.append(("dfam", f"{config.get('dfam_url')}/{os.path.basename(dfam_file)}.gz", dfam_file))
     references.append(("repeatmasker", config.get("repeatmasker_url", ""), repeatmasker_dir))
-    for key in ["fasta_cdna", "gtf_cdna", "custom_annotation", "genome_fasta"]:
+    for key in ["fasta_cdna", "gtf_cdna", "custom_annotation", "genome_fasta", "chromosome_names"]:
         # The custom annotation can be several files
         for user_file in config_list(key) if key == "custom_annotation" else [config.get(key)]:
             if user_file:

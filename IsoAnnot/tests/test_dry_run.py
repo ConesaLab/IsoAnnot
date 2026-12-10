@@ -642,7 +642,10 @@ def test_dry_run_sources_of_each_mode(dry_run, tmp_path, synthetic_dir, database
     ensembl_dir = re.escape(str(tmp_path / "data" / "Hsapiens" / "config" / "ensembl"))
     refseq_dir = re.escape(str(tmp_path / "data" / "Hsapiens" / "config" / "refseq"))
     genome = rf"{ensembl_dir}/\S+\.dna\.primary_assembly\.fa"
-    chr2acc = f"{refseq_dir}/chr2acc"
+    # One table for the run: NCBI's chr2acc with the names of the genome first (chromosome_names.py)
+    chr2acc = re.escape(str(tmp_path / "data" / "Hsapiens" / "config" / "chromosome_names.tsv"))
+    assert re.search(rf"--genome {genome} --ncbi_table {refseq_dir}/chr2acc --user_table --output {chr2acc} ",
+                     planned_command(result.stdout, "chromosome_names.py"))
 
     if database == "mytranscripts":
         # sqanti3_qc.py is not in scripts/, so planned_command does not find it
@@ -771,14 +774,14 @@ def test_dry_run_isoform_gtf_gets_the_names_of_the_genome(dry_run, tmp_path, syn
     result = dry_run("mytranscripts", f"gtf_cdna={user_gtf}")
     assert result.returncode == 0, result.stdout + result.stderr
     assert (f"--user_input {user_gtf} " in planned_command(result.stdout, "check_chromosomes.py")
-            and f"--chr_ref {config_dir}/refseq/chr2acc --output_gtf {config_dir}/isoforms_genome_names.gtf --output_left_out "
+            and f"--chr_ref {config_dir}/chromosome_names.tsv --output_gtf {config_dir}/isoforms_genome_names.gtf --output_left_out "
                 f"{config_dir}/isoforms_not_in_genome.tsv 2> " in planned_command(result.stdout, "check_chromosomes.py"))
     assert f"sqanti3_qc.py --isoforms {config_dir}/isoforms_genome_names.gtf --refGTF " in " ".join(result.stdout.split())
 
     user_fasta = synthetic_dir / "ensembl_cdna.fa"
     result = dry_run("mytranscripts", f"fasta_cdna={user_fasta}")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert f"--chr_ref {config_dir}/refseq/chr2acc 2> " in planned_command(result.stdout, "check_chromosomes.py")
+    assert f"--chr_ref {config_dir}/chromosome_names.tsv 2> " in planned_command(result.stdout, "check_chromosomes.py")
     assert "isoforms_genome_names" not in result.stdout
     assert f"sqanti3_qc.py --isoforms {user_fasta} --refGTF " in " ".join(result.stdout.split())
 
@@ -844,9 +847,9 @@ def test_dry_run_custom_annotation_on_top_of_the_databases(dry_run, tmp_path, sy
     config_dir = f"{tmp_path}/data/Hsapiens/config"
     genome = f"{config_dir}/ensembl/Homo_sapiens.GRCh38.dna.primary_assembly.fa"
     custom_gtf, custom_proteins = f"{config_dir}/custom/custom_gene_models.gtf", f"{config_dir}/custom/custom_proteins.faa"
-    assert (f"custom_gene_models.py --custom_annotation {custom} --genome_fasta {genome} --chr_ref {config_dir}/refseq/chr2acc "
+    assert (f"custom_gene_models.py --custom_annotation {custom} --genome_fasta {genome} --chr_ref {config_dir}/chromosome_names.tsv "
             f"--output_gtf {custom_gtf} --output_proteins {custom_proteins} ") in planned_command(result.stdout, "custom_gene_models.py")
-    assert (f"--gtfs {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf {custom_gtf} --chr_ref {config_dir}/refseq/chr2acc "
+    assert (f"--gtfs {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf {custom_gtf} --chr_ref {config_dir}/chromosome_names.tsv "
             f"--output {config_dir}/custom/reference_annotation.gtf ") in planned_command(result.stdout, "merge_reference_gtfs.py")
     commands = " ".join(result.stdout.split())
     assert f"--refGTF {config_dir}/custom/reference_annotation.gtf --refFasta {genome} " in commands
@@ -904,9 +907,12 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
     genome, annotation = synthetic_dir / "genome.fa", synthetic_dir / "ensembl.gtf"
     custom_dir = f"{tmp_path}/data/Mybug/config/custom"
     commands = " ".join(result.stdout.split())
-    assert (f"custom_gene_models.py --custom_annotation {annotation} --genome_fasta {genome} --chr_ref --require_gene_models "
+    assert (f"custom_gene_models.py --custom_annotation {annotation} --genome_fasta {genome} --chr_ref {tmp_path}/data/Mybug/config/chromosome_names.tsv --require_gene_models "
             f"--output_gtf {custom_dir}/custom_gene_models.gtf ") in commands
     assert f"--refGTF {custom_dir}/custom_gene_models.gtf --refFasta {genome} " in commands
+    # With the genome of the user the table has every sequence of the genome, and no table of NCBI
+    assert (f"chromosome_names.py --genome {genome} --ncbi_table --user_table --all_sequences "
+            f"--output {tmp_path}/data/Mybug/config/chromosome_names.tsv ") in commands
     assert (f"parse_protein_databases.py --uniprot_fasta --ensembl_fasta --refseq_fasta --ensembl_gtf --refseq_gtf "
             f"--custom_fasta {custom_dir}/custom_proteins.faa --output ") in commands
     assert f"{tmp_path}/data/Mybug/mybug_tappas_mytranscripts_annotation_file.gff3_mod" in result.stdout
@@ -929,7 +935,7 @@ def test_dry_run_no_database_with_features(dry_run_no_database, tmp_path, synthe
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["layer_custom_features"] == 1
     layer = planned_command(result.stdout, "layer_custom_features.py")
-    assert (f"--chr_ref --genome_fasta {synthetic_dir / 'genome.fa'} --gene_models "
+    assert (f"--chr_ref {tmp_path}/data/Custom/config/chromosome_names.tsv --genome_fasta {synthetic_dir / 'genome.fa'} --gene_models "
             f"{tmp_path}/data/Custom/config/custom/custom_gene_models.gtf ") in layer
     assert "layer_custom_left_out.tsv --database_gtfs &> " in layer
 
@@ -965,7 +971,7 @@ def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, 
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert "--refseq_fasta --ensembl_fasta --uniprot_parsed " in coordinates
     assert "--refseq_gtf --ensembl_gtf --output_protein " in coordinates
-    assert (f"--chr_ref --biomart_host --anchor links --extra_fasta {custom_dir}/custom_proteins.faa {output}/sqanti_corrected.faa "
+    assert (f"--chr_ref {tmp_path}/data/Custom/config/chromosome_names.tsv --biomart_host --anchor links --extra_fasta {custom_dir}/custom_proteins.faa {output}/sqanti_corrected.faa "
             f"--extra_gtf {custom_dir}/custom_gene_models.gtf {output}/sqanti_corrected.cds.gff3 &> ") in coordinates
     assert "-species \"Danio rerio\" " in result.stdout
     warnings = [line.split(":")[1].strip() for line in result.stderr.splitlines() if line.startswith("WARNING")]
@@ -1037,14 +1043,31 @@ def test_dry_run_only_refseq(dry_run, tmp_path, synthetic_dir, keys):
     assert "layer_go" not in jobs and "layer_reactome" not in jobs and "get_biomart_table" not in jobs
     assert jobs["layer_mirna_bs"] == 1 and jobs["layer_uniprot"] == 1
     config_dir = f"{tmp_path}/data/Hsapiens/config"
-    assert (f"--gtfs {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf --chr_ref {config_dir}/refseq/chr2acc "
+    assert (f"--gtfs {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf --chr_ref {config_dir}/chromosome_names.tsv "
             f"--output {config_dir}/custom/reference_annotation.gtf ") in planned_command(result.stdout, "merge_reference_gtfs.py")
     assert f"--refGTF {config_dir}/custom/reference_annotation.gtf --refFasta {genome} " in " ".join(result.stdout.split())
+    # The genome of the user decides the names: NCBI's table is written again with them
+    assert (f"--genome {genome} --ncbi_table {config_dir}/refseq/chr2acc --user_table --all_sequences "
+            f"--output {config_dir}/chromosome_names.tsv ") in planned_command(result.stdout, "chromosome_names.py")
+    assert f"--chr_ref {config_dir}/chromosome_names.tsv " in planned_command(result.stdout, "mirna_bs_genomic_coord.py")
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert f"--refseq_fasta {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_protein.faa --ensembl_fasta --uniprot_parsed " in coordinates
     assert "--extra_fasta " in coordinates
     warnings = [line.split(":")[1].strip() for line in result.stderr.splitlines() if line.startswith("WARNING")]
     assert warnings == ["The GO layer is left out", "The Reactome layer is left out"]
+
+
+@pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
+def test_dry_run_table_of_chromosome_names_of_the_user(dry_run, tmp_path, synthetic_dir, database):
+    """chromosome_names: the table of the user is joined with NCBI's in the table of the run, in the three modes."""
+    table = tmp_path / "names.tsv"
+    table.write_text("1\tChr01\n")
+    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    result = dry_run(database, f"chromosome_names={table}", *config)
+    assert result.returncode == 0, result.stdout + result.stderr
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    assert (f"--ncbi_table {config_dir}/refseq/chr2acc --user_table {table} --output {config_dir}/chromosome_names.tsv "
+            in planned_command(result.stdout, "chromosome_names.py"))
 
 
 def test_dry_run_only_refseq_fasta_input(dry_run, tmp_path, synthetic_dir):

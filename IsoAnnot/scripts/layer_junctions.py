@@ -7,7 +7,7 @@ Script that reformats junctions information from SQANTI output.
 """
 
 import argparse, sys, os, logging, csv
-from IsoAnnot import openfile
+from IsoAnnot import openfile, chr_attribute
 from t2goAnnotationFile import get_structural_classification_df
 
 
@@ -48,7 +48,7 @@ def main():
                 transcript_id = transcript_junction.get("isoform")
                 transcript_params = transcript_info.get(transcript_id)
 
-                gtf_attributes = f"ID={transcript_junction['junction_category']}_{transcript_junction['canonical']}; Chr=chr{transcript_params['chrom']}"
+                gtf_attributes = f"ID={transcript_junction['junction_category']}_{transcript_junction['canonical']}; Chr={chr_attribute(transcript_params['chrom'])}"
 
                 output_file_tsv.writerow([
                         transcript_id,  # seqname

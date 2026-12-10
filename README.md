@@ -150,13 +150,14 @@ cd IsoAnnot
 - `--isoforms`: Your isoforms in `mytranscripts` mode, as a GTF (`.gtf`, also gzipped as `.gtf.gz`) or a FASTA (`.fa`, `.fasta`, `.fna`, `.fas`, not gzipped). IsoAnnot knows which one it is from the name of the file.
 - `--annotation`: Your own annotation, a GFF3 or a GTF with gene models, features of your own or both (see [Using your own annotation as a reference](#using-your-own-annotation-as-a-reference) and [Adding your own features](#adding-your-own-features)). Repeat the option to give several files.
 - `--genome`: The genome FASTA of a run without the Ensembl database (see [Running without Ensembl and RefSeq](#running-without-ensembl-and-refseq)). With `--database mytranscripts` and `--genome`, `--species` is not needed.
+- `--chromosome_names`: A table of chromosome names, for inputs that name the chromosomes in another way than the genome (see [Chromosome names](#chromosome-names)).
 - `--name`: A name for the species of a run without databases.
 
 **Optional parameter:**
 - `--shareddir`: Folder with what every run can reuse: the downloaded reference files, RepeatMasker, the NucImport cache and the conda environments. By default, the folder in the `ISOANNOT_SHARED` environment variable, or `~/.isoannot/`. See [The shared folder](#the-shared-folder).
 - `--unlock`: Remove the lock that a killed run left in its folder, and stop (see [Unlocking the Working Directory](#unlocking-the-working-directory)).
 - `--scratch`: Folder on a local disk where RepeatMasker works. By default, the system's temporary folder. On a cluster, give the local disk of the compute nodes (see note 5).
-- `--config`: Additional configuration options, as `key=value` pairs. The four options above can also be given this way, with absolute paths: `--isoforms` is `gtf_cdna=` or `fasta_cdna=`, `--annotation` is `custom_annotation=` (several files separated by commas), `--genome` is `genome_fasta=`, and `--name mybug` is `species_name=mybug prefix=Mybug`.
+- `--config`: Additional configuration options, as `key=value` pairs. The five options above can also be given this way, with absolute paths: `--isoforms` is `gtf_cdna=` or `fasta_cdna=`, `--annotation` is `custom_annotation=` (several files separated by commas), `--genome` is `genome_fasta=`, `--chromosome_names` is `chromosome_names=`, and `--name mybug` is `species_name=mybug prefix=Mybug`.
 
 **Supported databases:**
 - `ensembl` - Ensembl database reference files
@@ -187,11 +188,37 @@ cd IsoAnnot
 
 This example annotates potato (*Solanum tuberosum*) transcripts from a custom FASTA file. `--isoforms potato.fasta` is the same as `--config fasta_cdna=/path/to/my/fasta/potato.fasta`, and a GTF given with `--isoforms` is the same as `--config gtf_cdna=...`.
 
-**Chromosome names of a GTF.** The isoforms of a GTF have to be on the genome of the run, but they do not need its chromosome names. Before SQANTI3 reads them, IsoAnnot writes the chromosomes with the names of the genome: on the Ensembl genome `chr1` becomes `1` and `chrM` becomes `MT`, and the NCBI names (`NC_000001.11`) are translated too. A gzipped GTF (`.gtf.gz`) is accepted.
+### Chromosome names
+
+**The genome of the run decides the chromosome names.** Your isoforms, your annotation and the Ensembl and RefSeq annotations can name the chromosomes in another way, and IsoAnnot writes them with the names of the genome before it compares positions. The genome is the Ensembl one, or yours when you give `--genome`.
+
+Without any option, IsoAnnot knows these other names of a chromosome:
+
+- `chr1` and `1`, in upper or lower case, and `chrM`, `M` and `MT` for the mitochondrion.
+- The NCBI accessions (`NC_000001.11`), when the configuration has NCBI's table of the species (`refseq_chr_accessions`). A run with RefSeq and a genome of your own therefore works with a genome that names the chromosomes `1`, `chr1` or `NC_000001.11`.
+
+For any other naming (`Chr01`, `groupA`, `scaffold_12`), give a table with `--chromosome_names table.tsv` (the config key `chromosome_names`), in any mode:
+
+```
+#genome	other names
+Chr01	1	NC_000001.11	chromosome_1
+Chr02	2	NC_000002.12
+mito	MT
+```
+
+- One chromosome per row, with all its names in tab-separated columns. One of them has to be the name in the genome of the run. The order and the number of columns do not matter, and empty cells are skipped, so a table with one column per source (such as a `chromAlias` file of UCSC) can be given as it is.
+- The files do not have to say which names they use. Several annotations with different namings need their names in the rows, and nothing else.
+- Your table is joined with NCBI's: a row that shares a name with it gets its other names too.
+- A name can only be in one row. The run stops on a table that gives one name to two chromosomes.
+
+The table of the run is written to `data/<Prefix>/config/chromosome_names.tsv`, with the name of the genome in the first column. The log `logs/<Prefix>/chromosome_names.log` lists the chromosomes of the tables that the genome does not have. The run stops when no name of the tables is in the genome, and a step stops when more than half of the chromosome names of its input are unknown. In both cases the message asks for the table.
+
+**Isoforms given as a GTF.** Before SQANTI3 reads them, IsoAnnot writes them with the names of the genome (`data/<Prefix>/config/isoforms_genome_names.gtf`). A gzipped GTF (`.gtf.gz`) is accepted.
 
 - Transcripts on sequences that the genome does not have, such as spike-ins (SIRV, ERCC) or scaffolds with the names of another source (`chrUn_GL000195v1`), are left out of the run. The log `logs/<Prefix>/check_chromosomes.log` has one warning with their number, and they are listed in `data/<Prefix>/config/isoforms_not_in_genome.tsv`.
-- The run stops when more than half of the transcripts are on such sequences: the GTF was then made on another genome.
-- The GTF that SQANTI3 reads is `data/<Prefix>/config/isoforms_genome_names.gtf`.
+- The run stops when more than half of the transcripts are on such sequences: the GTF was then made on another genome, or it needs the table.
+
+In the GFF3, the `Chr=` value is the name of the genome with `chr` in front (`chr1` for `1`). A name that already starts with `chr` is written as it is.
 
 ### Using your own annotation as a reference
 
@@ -238,7 +265,7 @@ cd IsoAnnot
 
 | Option | Config key | What to give |
 |---|---|---|
-| `--genome` | `genome_fasta` | The genome FASTA, not gzipped. Your annotation and your isoforms use its chromosome names |
+| `--genome` | `genome_fasta` | The genome FASTA, not gzipped. It decides the chromosome names of the run (see [Chromosome names](#chromosome-names)) |
 | `--annotation` | `custom_annotation` | Your annotation, a GFF3 or a GTF. It must have gene models |
 | `--isoforms` | `gtf_cdna` or `fasta_cdna` | Your isoforms |
 | `--name` | `species_name`, `prefix` | A name for the output file and the folders of the run: `--name mybug` writes `mybug_tappas_mytranscripts_annotation_file.gff3` in `data/Mybug/`. Letters, numbers, `_`, `.` and `-`. Without it they are `custom` and `Custom` |
@@ -399,6 +426,7 @@ Not every layer exists for every species. The table shows what the configuration
 | `--isoforms` | Your isoforms (`mytranscripts`). Sets `gtf_cdna` or `fasta_cdna` | With `mytranscripts`* | A GTF (`.gtf`, `.gtf.gz`) or a FASTA (`.fa`, `.fasta`, `.fna`, `.fas`, not gzipped) |
 | `--annotation` | Your own annotation: gene models, features or both. Sets `custom_annotation` | No (yes without databases) | A GFF3 or a GTF. Repeat the option for several files |
 | `--genome` | Genome of a run without the Ensembl database. Sets `genome_fasta` | Without Ensembl | A FASTA, not gzipped |
+| `--chromosome_names` | Table of the other names of each chromosome of the genome. Sets `chromosome_names` | No | A tab-separated table, one chromosome per row. See [Chromosome names](#chromosome-names) |
 | `--name` | Name of the species of a run without databases. Sets `species_name` and `prefix` | No | Letters, numbers, `_`, `.` and `-` (`custom` by default) |
 | `--config` | Override config values | No | `key=value` pairs |
 | `--configfile` | Custom config file path | No | Path to YAML file |
@@ -637,6 +665,7 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 | `ptm_both_sources` | Write a modification reported by both Swiss-Prot and PhosphoSitePlus once for each source | `False` by default: one row, with Swiss-Prot as the source |
 | `custom_annotation` | Your own annotation, a GFF3 or a GTF (absolute path), or several files (a list, or separated by commas after `--config`): gene models used as a reference in `mytranscripts` mode, and features of your own (see [Using your own annotation as a reference](#using-your-own-annotation-as-a-reference) and [Adding your own features](#adding-your-own-features)) | `/abs/path/my_annotation.gff3` |
 | `genome_fasta` | The genome FASTA of a run without the Ensembl database, not gzipped (see [Running without Ensembl and RefSeq](#running-without-ensembl-and-refseq)). Not accepted when the configuration has the Ensembl addresses | `/abs/path/genome.fa` |
+| `chromosome_names` | A table with the other names of each chromosome of the genome, for inputs that name them in another way (see [Chromosome names](#chromosome-names)) | `/abs/path/names.tsv` |
 | `uniprot_anchor` | How the Ensembl and RefSeq proteins are associated to the UniProt entries whose features they get | `links` (default): the cross-references of UniProt; `sequence`: a protein with exactly the sequence of the entry or of one of its isoforms; `both`. In `mytranscripts` mode, `sequence` and `both` also use the ORFs of your isoforms, and a run without one of the databases always does |
 | `utrscan_noncoding` | Write the UTRscan motifs of transcripts without a CDS, as `ncRNAmotif` (see note 10) | `True` by default; `False` leaves them out |
 | `utrscan_taxon_filter` | Keep a UTRsite motif only when the species belongs to the group of organisms it is described in (see note 10) | `True` by default; `False` keeps the motifs of every group |
@@ -945,7 +974,7 @@ Add these to the last line of `isoannot.sh` after the existing parameters:
 - **Solution**: Run `./InterproScan_install.sh` or verify `interproscan_path` in `config/generic/config.yaml`
 
 **Problem**: "CHROMOSOME CONSISTENCY ERROR" in `logs/<Prefix>/check_chromosomes.log`
-- **Solution**: More than half of the transcripts of your GTF are on sequences that the genome of the run does not have. Build the isoforms on the genome of the run (see [Example: Using Custom Transcripts](#example-using-custom-transcripts))
+- **Solution**: More than half of the transcripts of your GTF are on sequences that the genome of the run does not have. If the GTF names the chromosomes in a way of its own, give the table of names with `--chromosome_names` (see [Chromosome names](#chromosome-names)). Otherwise, build the isoforms on the genome of the run
 
 **Problem**: Out of memory errors
 - **Solution**: Increase available RAM or reduce the number of cores used

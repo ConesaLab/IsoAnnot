@@ -73,9 +73,9 @@ def select_genome(wildcards):
     return user_genome() or rules.prepare_ensembl_reference.output
 
 def select_chromosome_names(wildcards):
-    # The table that translates chromosome names to those of the genome: NCBI's chr2acc.
-    # Without it the names are used as they come.
-    return rules.get_refseq_acc.output if config.get("refseq_chr_accessions") else []
+    # The table that translates chromosome names to those of the genome: NCBI's chr2acc, the table of the user
+    # and, with the genome of the user, the names of the genome. Without them the names are used as they come.
+    return chromosome_names_table()
 
 def select_gtf_chromosome_names(wildcards):
     # The same table, only when the chromosomes of select_gtf are not named as in the genome

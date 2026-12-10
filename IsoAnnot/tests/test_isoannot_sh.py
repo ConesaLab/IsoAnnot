@@ -225,6 +225,12 @@ def test_named_options_are_the_config_keys(launch):
     assert named == with_config
 
 
+def test_chromosome_names_is_a_config_key(launch):
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out",
+                  "--chromosome_names", "/abs/names.tsv")
+    assert config_tokens(argv) == ["db=ensembl", "path_output=/abs/out", "chromosome_names=/abs/names.tsv"]
+
+
 def test_genome_without_species_is_the_run_with_no_database(launch):
     """--database mytranscripts with --genome and no --species uses the configuration of --species custom."""
     argv = launch("--database", "mytranscripts", "--outputdir", "/abs/out", "--genome", "/abs/genome.fa",
@@ -323,7 +329,7 @@ def test_help_prints_the_options_and_starts_nothing(launch):
     assert lines[0] == ("Usage: isoannot.sh --database <ensembl|refseq|mytranscripts> --species <species> "
                         "--outputdir <folder> [options]")
     options = {line.split()[0] for line in lines if line.startswith("  --")}
-    assert options == {"--database", "--species", "--outputdir", "--isoforms", "--annotation", "--genome", "--name",
+    assert options == {"--database", "--species", "--outputdir", "--isoforms", "--annotation", "--genome", "--chromosome_names", "--name",
                        "--shareddir", "--scratch", "--config", "--configfile", "--snakefile", "--unlock", "--version",
                        "--help"}
     assert "--snakefile" not in [line.strip() for line in lines]
