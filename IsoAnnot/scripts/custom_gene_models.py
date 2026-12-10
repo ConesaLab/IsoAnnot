@@ -255,7 +255,8 @@ def main():
             names = sorted(reason.split(" ", 1)[1] for reason in n_left_out if reason != "strand")
             raise ValueError(f"{n_other_chromosome} of the {len(transcripts)} transcripts of {annotation_names} are on "
                              f"chromosomes that are not in the genome {args.genome_fasta} ({', '.join(names[:10])}). "
-                             f"The custom annotation has to use the chromosome names of the genome.")
+                             f"If the annotation names the chromosomes of the genome in its own way, give a table with the "
+                             f"names of the genome and the other names of each chromosome: --chromosome_names table.tsv")
         if args.require_gene_models and not kept:
             raise ValueError(f"{annotation_names} has no gene models (exon or CDS lines with their transcript). A run "
                              f"without Ensembl and RefSeq needs them as the reference annotation.")

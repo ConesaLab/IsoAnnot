@@ -12,7 +12,7 @@ and produces a GFF3 file that can be read by tappAS.
 import argparse, sys, os, logging, csv, traceback, gc, re
 import pandas as pd
 from functools import reduce
-from IsoAnnot import openfile, argparse_nullable, natural_key, ORF_TYPES_WITH_STOP
+from IsoAnnot import openfile, argparse_nullable, natural_key, ORF_TYPES_WITH_STOP, chr_attribute
 
 # Order in which protein databases are used for the protein ID of a transcript (GitHub #10).
 # SwissProt beats TrEMBL, which beats the native IDs. mytranscripts uses the Ensembl GTF as reference,
@@ -174,7 +174,7 @@ def get_primary_dfs(classification_file, gene_desc_file, protein_assoc_info, ext
         
         # Append 'genomic' line (Chromosome info)
         genomic_df.append([transcript_id, "tappAS", "genomic", 1, 1,
-                           ".", t_prop.get("strand"), ".", f"Chr=chr{transcript_chrom}"])
+                           ".", t_prop.get("strand"), ".", f"Chr={chr_attribute(transcript_chrom)}"])
 
         # Append 'CDS' line
         t_cds_start = t_prop.get("cds_start")

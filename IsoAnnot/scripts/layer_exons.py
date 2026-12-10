@@ -8,7 +8,7 @@ Script to get exons structural information and store it in GTF format.
 """
 
 import argparse, sys, os, logging, csv
-from IsoAnnot import read_chr_ref_acc, argparse_nullable
+from IsoAnnot import read_chr_ref_acc, argparse_nullable, chr_attribute
 
 
 def get_gtf_exons(gtf_file:str):
@@ -73,7 +73,7 @@ def main():
                         ".",  # score
                         transcript_exon_strand,  # strand
                         ".",  # frame
-                        f"Chr=chr{chr_name}"  # attribute
+                        f"Chr={chr_attribute(chr_name)}"  # attribute
                     ])
 
         if args.chr_ref:

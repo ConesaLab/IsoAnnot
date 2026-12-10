@@ -225,6 +225,12 @@ def test_named_options_are_the_config_keys(launch):
     assert named == with_config
 
 
+def test_chromosome_names_is_a_config_key(launch):
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out",
+                  "--chromosome_names", "/abs/names.tsv")
+    assert config_tokens(argv) == ["db=ensembl", "path_output=/abs/out", "chromosome_names=/abs/names.tsv"]
+
+
 def test_genome_without_species_is_the_run_with_no_database(launch):
     """--database mytranscripts with --genome and no --species uses the configuration of --species custom."""
     argv = launch("--database", "mytranscripts", "--outputdir", "/abs/out", "--genome", "/abs/genome.fa",
@@ -267,11 +273,12 @@ def test_relative_files_made_absolute(launch, tmp_path):
 
 @pytest.mark.parametrize("filename, key", [
     ("isoforms.gtf", "gtf_cdna"), ("isoforms.GTF", "gtf_cdna"), ("my.isoforms.gtf", "gtf_cdna"),
+    ("isoforms.gtf.gz", "gtf_cdna"),
     ("isoforms.fa", "fasta_cdna"), ("isoforms.fasta", "fasta_cdna"), ("isoforms.fna", "fasta_cdna"),
     ("isoforms.fas", "fasta_cdna"),
 ])
 def test_isoforms_key_from_the_file_name(launch, filename, key):
-    """--isoforms is gtf_cdna or fasta_cdna by the extension of the file."""
+    """--isoforms is gtf_cdna or fasta_cdna by the extension of the file. A GTF can be gzipped."""
     argv = launch("--database", "mytranscripts", "--species", "hsapiens", "--outputdir", "/abs/out", "--isoforms", f"/abs/{filename}")
     assert config_tokens(argv) == ["db=mytranscripts", "path_output=/abs/out", f"{key}=/abs/{filename}"]
 
@@ -291,13 +298,12 @@ def test_isoforms_of_an_unknown_type_stop(tmp_path):
         "which one it is. Rename it, or give it with --config gtf_cdna=<file> or --config fasta_cdna=<file>"]
 
 
-@pytest.mark.parametrize("filename", ["isoforms.gtf.gz", "isoforms.fasta.gz"])
-def test_gzipped_isoforms_stop(tmp_path, filename):
-    """SQANTI3 stops on gzipped isoforms (\"is not a FASTA file\"), so the launcher says it before the run starts."""
+def test_gzipped_fasta_isoforms_stop(tmp_path):
+    """SQANTI3 stops on a gzipped FASTA (\"is not a FASTA file\"), so the launcher says it before the run starts."""
     assert launch_stops(tmp_path, "--database", "mytranscripts", "--species", "hsapiens", "--outputdir", "out",
-                        "--isoforms", filename) == [
-        f"--isoforms has to be a plain file, because SQANTI3 does not read gzipped isoforms. Decompress it first: "
-        f"gunzip -k {filename}"]
+                        "--isoforms", "isoforms.fasta.gz") == [
+        "--isoforms takes a FASTA that is not gzipped, because SQANTI3 does not read a gzipped one. Decompress it first: "
+        "gunzip -k isoforms.fasta.gz"]
 
 
 def test_name_is_for_a_run_with_no_database(tmp_path):
@@ -323,7 +329,7 @@ def test_help_prints_the_options_and_starts_nothing(launch):
     assert lines[0] == ("Usage: isoannot.sh --database <ensembl|refseq|mytranscripts> --species <species> "
                         "--outputdir <folder> [options]")
     options = {line.split()[0] for line in lines if line.startswith("  --")}
-    assert options == {"--database", "--species", "--outputdir", "--isoforms", "--annotation", "--genome", "--name",
+    assert options == {"--database", "--species", "--outputdir", "--isoforms", "--annotation", "--genome", "--chromosome_names", "--name",
                        "--shareddir", "--scratch", "--config", "--configfile", "--snakefile", "--unlock", "--version",
                        "--help"}
     assert "--snakefile" not in [line.strip() for line in lines]

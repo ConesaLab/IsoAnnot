@@ -14,11 +14,14 @@ Usage: isoannot.sh --database <ensembl|refseq|mytranscripts> --species <species>
   --outputdir <folder>  Folder of the run, one per run
 
 Your own files. A relative path is taken from the folder you launch from:
-  --isoforms <file>     Your isoforms (mytranscripts), as a GTF (.gtf) or a FASTA (.fa, .fasta, .fna, .fas),
-                        not gzipped
+  --isoforms <file>     Your isoforms (mytranscripts), as a GTF (.gtf, .gtf.gz) or a FASTA (.fa, .fasta,
+                        .fna, .fas), not gzipped
   --annotation <file>   Your annotation, a GFF3 or a GTF with gene models, features of your own or both.
                         Repeat the option to give several files
   --genome <fasta>      Genome FASTA of a run without the Ensembl database, not gzipped
+  --chromosome_names <table>
+                        Table of chromosome names, for inputs that name the chromosomes in another way
+                        than the genome: one chromosome per row, all its names in tab-separated columns
   --name <name>         Name of the species of a run without databases: it names the output file and
                         the folders of the run (custom by default)
 
@@ -29,6 +32,7 @@ Other options:
   --config key=value... Configuration values, for example layer_go=no. The options above can also be
                         given this way: gtf_cdna= or fasta_cdna= (--isoforms), custom_annotation=
                         (--annotation, several files separated by commas), genome_fasta= (--genome),
+                        chromosome_names= (--chromosome_names),
                         species_name= and prefix= (--name)
   --configfile <file>   Configuration file, instead of the one of the species
   --snakefile <file>    Snakefile, instead of the one of the species
@@ -100,6 +104,11 @@ case $key in
     ;;
     --genome)
     GENOME="$2"
+    shift # past argument
+    shift # past value
+    ;;
+    --chromosome_names)
+    CHROMOSOME_NAMES="$2"
     shift # past argument
     shift # past value
     ;;
@@ -198,6 +207,11 @@ then
     OPTION_CONFIG+=("genome_fasta=$(absolute_path "$GENOME")")
 fi
 
+if [ -n "$CHROMOSOME_NAMES" ]
+then
+    OPTION_CONFIG+=("chromosome_names=$(absolute_path "$CHROMOSOME_NAMES")")
+fi
+
 if [ ${#ANNOTATIONS[@]} -gt 0 ]
 then
     ANNOTATION_LIST=""
@@ -212,14 +226,15 @@ if [ -n "$ISOFORMS" ]
 then
     # A GTF or a FASTA, from the name of the file
     case "${ISOFORMS,,}" in
-        *.gtf)
+        # A gzipped GTF is fine: it is written again with the chromosome names of the genome before SQANTI3 reads it
+        *.gtf|*.gtf.gz)
         OPTION_CONFIG+=("gtf_cdna=$(absolute_path "$ISOFORMS")")
         ;;
         *.fa|*.fasta|*.fna|*.fas)
         OPTION_CONFIG+=("fasta_cdna=$(absolute_path "$ISOFORMS")")
         ;;
         *.gz)
-        echo "--isoforms has to be a plain file, because SQANTI3 does not read gzipped isoforms. Decompress it first: gunzip -k $ISOFORMS"
+        echo "--isoforms takes a FASTA that is not gzipped, because SQANTI3 does not read a gzipped one. Decompress it first: gunzip -k $ISOFORMS"
         exit 1
         ;;
         *)

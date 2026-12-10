@@ -29,6 +29,13 @@ def select_user_cdna(wildcards):
         sys.exit(f"ERROR: Could not read file '{target}': {e}")
     return target
 
+def select_sqanti_isoforms(wildcards):
+    # A GTF goes to SQANTI3 with the chromosome names of the genome, as check_chromosome_consistency writes it.
+    # A FASTA goes as the user gave it
+    if config.get("gtf_cdna"):
+        return rules.check_chromosome_consistency.output.gtf
+    return select_user_cdna(wildcards)
+
 def select_fasta_cdna(wildcards):
     return rules.run_sqanti.output.corrected_cdna
 
@@ -66,9 +73,9 @@ def select_genome(wildcards):
     return user_genome() or rules.prepare_ensembl_reference.output
 
 def select_chromosome_names(wildcards):
-    # The table that translates chromosome names to those of the genome: NCBI's chr2acc.
-    # Without it the names are used as they come.
-    return rules.get_refseq_acc.output if config.get("refseq_chr_accessions") else []
+    # The table that translates chromosome names to those of the genome: NCBI's chr2acc, the table of the user
+    # and, with the genome of the user, the names of the genome. Without them the names are used as they come.
+    return chromosome_names_table()
 
 def select_gtf_chromosome_names(wildcards):
     # The same table, only when the chromosomes of select_gtf are not named as in the genome

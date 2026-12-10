@@ -3,6 +3,10 @@ def select_fasta_proteins(wildcards):
 
 def select_user_cdna(wildcards):
     return []
+
+def select_sqanti_isoforms(wildcards):
+    # SQANTI3 only runs on the isoforms of the user (mytranscripts)
+    return []
     
 def select_fasta_cdna(wildcards):
     # Spliced from the genome, not NCBI's rna.fna, so the transcript positions match the GFF3 exons
@@ -19,9 +23,8 @@ def select_genome(wildcards):
     return rules.prepare_ensembl_reference.output
 
 def select_chromosome_names(wildcards):
-    # The table that translates chromosome names to those of the genome: NCBI's chr2acc today.
-    # A source whose names already match the genome will return [].
-    return rules.get_refseq_acc.output
+    # The table that translates chromosome names to those of the genome: NCBI's chr2acc and the table of the user
+    return chromosome_names_table()
 
 def select_gtf_chromosome_names(wildcards):
     # The same table, only when the chromosomes of select_gtf are not named as in the genome
