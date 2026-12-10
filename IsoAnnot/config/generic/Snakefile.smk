@@ -591,19 +591,24 @@ rule merge_reference_gtfs:
         {install_dir}/scripts/merge_reference_gtfs.py --gtfs {input.gtfs} --chr_ref {input.chr_ref} --output {output} &> {log}
         """
 
+uniprot_anchor = config.get("uniprot_anchor", "tiered")
+if uniprot_anchor not in ("tiered", "links", "sequence"):
+    sys.exit(f"ERROR: uniprot_anchor is {uniprot_anchor}, and it has to be tiered, links or sequence. The value both of "
+             f"the development versions was replaced by tiered.")
+
 def extra_protein_sets():
     """
     (protein FASTA, GTF with its CDS) of the proteins of a long-read run that are not of Ensembl or RefSeq.
     The UniProt entries are associated to them by sequence. The proteins of the custom annotation are always
     used. The ORFs that SQANTI3 predicts are used when a database is missing, or when uniprot_anchor asks for
-    the association by sequence: with both databases and the default, the output is the one of v0.9.3.
+    the association by sequence: with both databases and uniprot_anchor=links, the output is the one of v0.9.3.
     """
     extras = []
     if db != "mytranscripts":
         return extras
     if config.get("custom_annotation"):
         extras.append((rules.prepare_custom_annotation.output.proteins, rules.prepare_custom_annotation.output.gtf))
-    if not (has_database("ensembl") and has_database("refseq")) or config.get("uniprot_anchor", "links") != "links":
+    if not (has_database("ensembl") and has_database("refseq")) or uniprot_anchor != "links":
         # The rule that reads them has no db wildcard
         extras.append((expand(rules.run_sqanti.output.fasta_proteins, db=db)[0], expand(rules.run_sqanti.output.cds_gff3, db=db)[0]))
     return extras
@@ -1234,16 +1239,17 @@ rule get_genomic_coordinates:
     output:
         protein=os.path.join(path_output, "data", prefix, "config", "uniprot", "uniprot_gcord_proteinGenomic.txt"),
         domain=os.path.join(path_output, "data", prefix, "config", "uniprot", "uniprot_gcord_domainGenomic.txt"),
+        match=os.path.join(path_output, "data", prefix, "config", "uniprot", "uniprot_protein_match.tsv"),
     params:
         biomart_host = config.get("biomart_host", []),
-        anchor = config.get("uniprot_anchor", "links"),
-        # Empty when there are none, so the command of a run without them is the one of v0.9.3
+        anchor = uniprot_anchor,
+        # Empty when there are none, so a run without them has no empty options
         extras = lambda wildcards, input: f" --extra_fasta {input.extra_fasta} --extra_gtf {input.extra_gtf}" if input.extra_fasta else ""
     log:
         os.path.join(path_output, "logs", prefix, "get_genomic_coordinates.log")
     shell:
         """
-        {install_dir}/scripts/uniprotPhosphosite_genomicCoordinates.py --uniprot_fasta {input.uniprot_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_fasta {input.ensembl_fasta} --uniprot_parsed {input.uniprot_parsed} --phosphosite_files {input.phosphosite_files} --refseq_gtf {input.refseq_gtf} --ensembl_gtf {input.ensembl_gtf}  --output_protein {output.protein} --output_domain {output.domain} --chr_ref {input.chr_ref} --biomart_host {params.biomart_host} --anchor {params.anchor}{params.extras} &> {log}
+        {install_dir}/scripts/uniprotPhosphosite_genomicCoordinates.py --uniprot_fasta {input.uniprot_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_fasta {input.ensembl_fasta} --uniprot_parsed {input.uniprot_parsed} --phosphosite_files {input.phosphosite_files} --refseq_gtf {input.refseq_gtf} --ensembl_gtf {input.ensembl_gtf}  --output_protein {output.protein} --output_domain {output.domain} --chr_ref {input.chr_ref} --biomart_host {params.biomart_host} --anchor {params.anchor} --output_match {output.match}{params.extras} &> {log}
         """
         
 
@@ -1256,10 +1262,15 @@ rule get_uniprot_phosphosite_annotation:
         gene_prediction=rules.run_gtftogenepred.output,
         motif_info=rules.get_genomic_coordinates.output.domain,
         chr_ref = select_chromosome_names,
-        protein_assoc=select_prot_assoc
+        protein_assoc=select_prot_assoc,
+        # The proteins without a match to UniProt get features by genome position in the reference modes. The
+        # long-read mode already gives them to its novel ORFs
+        protein_match = rules.get_genomic_coordinates.output.match if uniprot_anchor == "tiered" and db != "mytranscripts" else []
     params:
         keep_version = config["transcript_versioned"],
         biomart_host = config.get("biomart_host", []),
+        # Empty in the other cases, so their command is the one of v0.9.3
+        protein_match = lambda wildcards, input: f" --protein_match {input.protein_match}" if input.protein_match else "",
         # A PTM reported by Swiss-Prot and PhosphoSitePlus is written once, as Swiss-Prot, unless ptm_both_sources is on
         both_sources = "--keep_both_sources" if is_feature_enabled("ptm_both_sources", default=False) else ""
     output:
@@ -1268,7 +1279,7 @@ rule get_uniprot_phosphosite_annotation:
         os.path.join(path_output, "logs", prefix, "{db}", "get_uniprot_phosphosite_annotation.log")
     shell:           
         """
-        {install_dir}/scripts/uniprotPhosphosite_annotation.py --orf_fasta {input.fasta_orf} --classification_file {input.classification} --genepred_file {input.gene_prediction} --uniprotmotif_file {input.motif_info} --chr_ref {input.chr_ref} --protein_association {input.protein_assoc} --keep_version {params.keep_version} --db {wildcards.db} --biomart_host {params.biomart_host} {params.both_sources} --output {output} &> {log}
+        {install_dir}/scripts/uniprotPhosphosite_annotation.py --orf_fasta {input.fasta_orf} --classification_file {input.classification} --genepred_file {input.gene_prediction} --uniprotmotif_file {input.motif_info} --chr_ref {input.chr_ref} --protein_association {input.protein_assoc} --keep_version {params.keep_version} --db {wildcards.db} --biomart_host {params.biomart_host}{params.protein_match} {params.both_sources} --output {output} &> {log}
         """
 
 
