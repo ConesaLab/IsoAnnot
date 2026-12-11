@@ -9,6 +9,8 @@ import pytest
 main_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
 sys.path.insert(0, main_path)
 
+from IsoAnnot import UNIPROT_ANCHOR_DEFAULT
+
 ISOANNOT_DIR = os.path.dirname(main_path)
 # ISOANNOT_SNAKEMAKE, or snakemake on PATH
 SNAKEMAKE = os.environ.get("ISOANNOT_SNAKEMAKE") or shutil.which("snakemake")
@@ -152,7 +154,7 @@ def test_dry_run_uniprot_file_that_does_not_exist(dry_run, tmp_path):
             f"a file on disk.") in " ".join((result.stdout + result.stderr).split())
 
 
-@pytest.mark.parametrize("config, anchor", [([], "tiered"), (["uniprot_anchor=links"], "links"), (["uniprot_anchor=sequence"], "sequence")])
+@pytest.mark.parametrize("config, anchor", [([], UNIPROT_ANCHOR_DEFAULT), (["uniprot_anchor=links"], "links"), (["uniprot_anchor=sequence"], "sequence")])
 def test_dry_run_uniprot_anchor(dry_run, tmp_path, config, anchor):
     """
     uniprot_anchor reaches the script, and the default matches the proteins in tiers. Only then the proteins
@@ -163,14 +165,20 @@ def test_dry_run_uniprot_anchor(dry_run, tmp_path, config, anchor):
     match_table = f"{tmp_path}/data/Hsapiens/config/uniprot/uniprot_protein_match.tsv"
     assert f" --anchor {anchor} --output_match {match_table} &> " in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     by_position = f" --protein_match {match_table} " in planned_command(result.stdout, "uniprotPhosphosite_annotation.py")
-    assert by_position == (anchor == "tiered")
+    assert by_position == (anchor == UNIPROT_ANCHOR_DEFAULT)
 
 
-def test_dry_run_stops_with_the_anchor_of_the_development_versions(dry_run):
-    """uniprot_anchor=both matched every protein by ID and by sequence. The tiers replaced it before any release."""
-    result = dry_run("ensembl", "uniprot_anchor=both")
+@pytest.mark.parametrize("value", ["both", "tiered"])
+def test_dry_run_stops_with_the_anchors_of_the_development_versions(dry_run, value):
+    """
+    uniprot_anchor=both matched every protein by ID and by sequence, and tiered was the first name of the
+    default. Neither was in a release.
+    """
+    result = dry_run("ensembl", f"uniprot_anchor={value}")
     assert result.returncode != 0
-    assert "ERROR: uniprot_anchor is both, and it has to be tiered, links or sequence." in " ".join((result.stdout + result.stderr).split())
+    output = " ".join((result.stdout + result.stderr).split())
+    assert f"ERROR: uniprot_anchor is {value}, and it has to be {UNIPROT_ANCHOR_DEFAULT}, links or sequence." in output
+    assert f"were replaced by {UNIPROT_ANCHOR_DEFAULT}." in output
 
 
 def planned_command(output, script):
@@ -870,18 +878,18 @@ def test_dry_run_custom_annotation_on_top_of_the_databases(dry_run, tmp_path, sy
     assert f"--ref_gtf {config_dir}/custom/reference_annotation.gtf " in planned_command(result.stdout, "check_chromosomes.py")
     assert f" --custom_fasta {custom_proteins} --output " in planned_command(result.stdout, "parse_protein_databases.py")
     output = f"{tmp_path}/data/Hsapiens/output/mytranscripts"
-    assert (f" --anchor tiered --output_match {config_dir}/uniprot/uniprot_protein_match.tsv --extra_fasta {custom_proteins} "
+    assert (f" --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {config_dir}/uniprot/uniprot_protein_match.tsv --extra_fasta {custom_proteins} "
             f"{output}/sqanti_corrected.faa --extra_gtf {custom_gtf} {output}/sqanti_corrected.cds.gff3 &> "
             in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py"))
     assert f" --gene_models {custom_gtf} --output_transcript " in planned_command(result.stdout, "layer_custom_features.py")
 
 
-@pytest.mark.parametrize("anchor", ["tiered", "sequence", "links"])
+@pytest.mark.parametrize("anchor", [UNIPROT_ANCHOR_DEFAULT, "sequence", "links"])
 def test_dry_run_long_read_orfs_go_to_the_uniprot_step(dry_run, tmp_path, synthetic_dir, anchor):
     """
     A long-read run with both databases places UniProt entries through the ORFs that SQANTI3 predicts, unless
-    uniprot_anchor=links asks for the output of v0.9.3. Its novel ORFs already get features by position, so the
-    second script does not take the match table.
+    uniprot_anchor=links asks for the output of v0.9.3. The second script takes the match table with the default,
+    for the ORFs matched to an alternative UniProt isoform that gives them no features.
     """
     result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", f"uniprot_anchor={anchor}")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -890,7 +898,8 @@ def test_dry_run_long_read_orfs_go_to_the_uniprot_step(dry_run, tmp_path, synthe
     orfs = "" if anchor == "links" else f" --extra_fasta {output}/sqanti_corrected.faa --extra_gtf {output}/sqanti_corrected.cds.gff3"
     assert (f" --anchor {anchor} --output_match {match_table}{orfs} &> "
             in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py"))
-    assert "--protein_match" not in planned_command(result.stdout, "uniprotPhosphosite_annotation.py")
+    by_position = f" --protein_match {match_table} " in planned_command(result.stdout, "uniprotPhosphosite_annotation.py")
+    assert by_position == (anchor == UNIPROT_ANCHOR_DEFAULT)
 
 
 CUSTOM_CONFIG_DIR = os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "custom")
@@ -995,7 +1004,7 @@ def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, 
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert "--refseq_fasta --ensembl_fasta --uniprot_parsed " in coordinates
     assert "--refseq_gtf --ensembl_gtf --output_protein " in coordinates
-    assert (f"--chr_ref {tmp_path}/data/Custom/config/chromosome_names.tsv --biomart_host --anchor tiered --output_match {tmp_path}/data/Custom/config/uniprot/uniprot_protein_match.tsv --extra_fasta {custom_dir}/custom_proteins.faa {output}/sqanti_corrected.faa "
+    assert (f"--chr_ref {tmp_path}/data/Custom/config/chromosome_names.tsv --biomart_host --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/data/Custom/config/uniprot/uniprot_protein_match.tsv --extra_fasta {custom_dir}/custom_proteins.faa {output}/sqanti_corrected.faa "
             f"--extra_gtf {custom_dir}/custom_gene_models.gtf {output}/sqanti_corrected.cds.gff3 &> ") in coordinates
     assert "-species \"Danio rerio\" " in result.stdout
     warnings = [line.split(":")[1].strip() for line in result.stderr.splitlines() if line.startswith("WARNING")]
@@ -1043,7 +1052,7 @@ def test_dry_run_only_ensembl(dry_run, tmp_path, synthetic_dir, keys):
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert f"--refseq_fasta --ensembl_fasta {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa " in coordinates
     assert f"--refseq_gtf --ensembl_gtf {ensembl_dir}/Homo_sapiens.GRCh38.115.chr.gtf " in coordinates
-    assert (f"--chr_ref --biomart_host e115.ensembl.org --anchor tiered --output_match {tmp_path}/data/Hsapiens/config/uniprot/uniprot_protein_match.tsv --extra_fasta {output}/sqanti_corrected.faa "
+    assert (f"--chr_ref --biomart_host e115.ensembl.org --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/data/Hsapiens/config/uniprot/uniprot_protein_match.tsv --extra_fasta {output}/sqanti_corrected.faa "
             f"--extra_gtf {output}/sqanti_corrected.cds.gff3 &> ") in coordinates
     assert f"--ensembl_fasta {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa --refseq_fasta --ensembl_gtf " in planned_command(result.stdout, "parse_protein_databases.py")
     assert [line for line in result.stderr.splitlines() if line.startswith("WARNING")] == [

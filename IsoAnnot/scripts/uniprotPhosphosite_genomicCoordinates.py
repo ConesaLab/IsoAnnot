@@ -13,7 +13,7 @@ from operator import itemgetter
 from collections import defaultdict
 from Bio.SeqIO.FastaIO import SimpleFastaParser
 from Bio.SeqFeature import FeatureLocation, CompoundLocation, SeqFeature
-from IsoAnnot import openfile, get_consecutive_parts, read_chr_ref_acc, normalize_id, argparse_nullable
+from IsoAnnot import openfile, get_consecutive_parts, read_chr_ref_acc, normalize_id, argparse_nullable, UNIPROT_ANCHOR_DEFAULT, UNIPROT_ANCHORS
 from CoordinateMapper.CoordinateMapper import CoordinateMapper
 from CoordinateMapper.MapPositions import ProteinPosition, ProteinPositionError
 
@@ -250,12 +250,15 @@ def get_fragment_row(fragment, feature_type, desc, start, end, source, uniprot_i
             cds.qualifiers['ref'], modification, f"fragment:{uniprot_id}"])
 
 
-def write_protein_matches(filename, run_proteins, linked_proteins, linked_twins, identical_proteins, fragments, ambiguous_fragments):
+def write_protein_matches(filename, run_proteins, linked_proteins, linked_twins, identical_proteins, fragments, ambiguous_fragments,
+                          isoform_only=()):
     """
     Writes the table that says how each protein of the run was matched to UniProt: by the cross-references
     (id), by identical sequence (sequence), as an exact piece of one UniProt protein (fragment, with the
     residues of the UniProt protein that it has), as a piece found at several places (several_fragments,
-    which places no features) or not at all (none).
+    which places no features) or not at all (none). The proteins of isoform_only are matched by the
+    cross-references to an alternative isoform that gives them no features (id_isoform):
+    uniprotPhosphosite_annotation.py gives them the features at their position.
     """
     with open(filename + ".tmp", "w") as output_match:
         output_match.write("protein\tmatch\tuniprot\tuniprot_residues\n")
@@ -263,6 +266,8 @@ def write_protein_matches(filename, run_proteins, linked_proteins, linked_twins,
             residues = "NA"
             if protein_id in linked_proteins or protein_id in linked_twins:
                 match, uniprot_ids = "id", linked_proteins.get(protein_id) or linked_twins[protein_id]
+                if protein_id in isoform_only:
+                    match = "id_isoform"
             elif protein_id in identical_proteins:
                 match, uniprot_ids = "sequence", identical_proteins[protein_id]
             elif protein_id in fragments:
@@ -592,9 +597,9 @@ def main():
         parser.add_argument("--extra_gtf", nargs="*", required=False, default=[],
                             help="GTF with the CDS of each --extra_fasta, in the same order. The CDS lines carry the FASTA ID "
                                  "as protein_id or as transcript_id")
-        parser.add_argument("--anchor", choices=["links", "sequence", "tiered"], default="tiered",
+        parser.add_argument("--anchor", choices=UNIPROT_ANCHORS, default=UNIPROT_ANCHOR_DEFAULT,
                             help="How the Ensembl and RefSeq proteins are associated to UniProt entries: by the cross-references "
-                                 "of UniProt (links), by identical sequence (sequence), or in tiers (tiered): the cross-references, "
+                                 "of UniProt (links), by identical sequence (sequence), or in tiers (" + UNIPROT_ANCHOR_DEFAULT + "): the cross-references, "
                                  "then the identical sequence for the proteins without one, then the proteins that are an exact "
                                  "piece of a UniProt protein (default: %(default)s)")
         parser.add_argument("--output_protein", required=True)
@@ -679,10 +684,10 @@ def main():
 
         # In tiers, the association by sequence comes after the cross-references of every entry are known. The
         # proteins that can be associated by sequence are found first, so that the features of their entries are read
-        tiered = args.anchor == "tiered"
+        in_tiers = args.anchor == UNIPROT_ANCHOR_DEFAULT
         run_proteins = {**extra_proteins, **refseq_proteins, **ensembl_proteins}
         fragments, ambiguous_fragments, later_entries = {}, {}, set()
-        if tiered:
+        if in_tiers:
             identical_proteins = set(anchor_id for anchor_ids in (sequence_anchors or {}).values() for anchor_id in anchor_ids)
             fragments, ambiguous_fragments = get_fragment_matches(uniprot_proteins, {protein_id: sequence for protein_id, sequence in run_proteins.items()
                                                                                     if protein_id not in identical_proteins},
@@ -693,7 +698,7 @@ def main():
         uniprot_associations = get_uniprot_associations(uniprot_file=args.uniprot_parsed,
                                                         proteins_associations=proteins_dict,
                                                         valid_features=args.uniprot_valid_features,
-                                                        sequence_anchors=None if tiered else sequence_anchors,
+                                                        sequence_anchors=None if in_tiers else sequence_anchors,
                                                         use_links=args.anchor != "sequence",
                                                         extra_entries=later_entries)
 
@@ -708,7 +713,7 @@ def main():
         # (UniProt ID, protein ID) associated by sequence after the cross-references. A protein associated by a
         # cross-reference does not use them, so that its features are the ones of --anchor links
         rescued = set()
-        if tiered:
+        if in_tiers:
             unmatched = {protein_id: sequence for protein_id, sequence in run_proteins.items()
                          if protein_id not in linked_proteins and protein_id not in linked_twins}
             # Tier 2: the proteins with no match by ID that have exactly the sequence of an entry or of an isoform
@@ -1055,13 +1060,21 @@ def main():
                                                 output_domain_tsv.writerow(fragment_row)
 
             if args.output_match:
+                # An extra protein (ORF, custom annotation) with the sequence of one of these proteins gets nothing
+                # through the match either
+                sequences_without_canonical = set(proteins_dict.get(protein_id) for protein_id in isoforms_without_canonical)
+                isoform_only = isoforms_without_canonical | set(protein_id for protein_id in linked_twins
+                                                                if extra_proteins[protein_id] in sequences_without_canonical)
                 write_protein_matches(args.output_match, run_proteins, linked_proteins, linked_twins,
-                                      get_associated_proteins(uniprot_associations, ("Sequence",)), fragments, ambiguous_fragments)
+                                      get_associated_proteins(uniprot_associations, ("Sequence",)), fragments, ambiguous_fragments,
+                                      isoform_only)
 
             if isoforms_without_canonical:
                 logging.warning(f"{len(isoforms_without_canonical)} proteins match an alternative UniProt isoform whose canonical sequence "
                                 f"has no protein in the reference annotations, so they get no UniProt or PhosphoSitePlus features "
-                                f"(e.g. {', '.join(sorted(isoforms_without_canonical)[:5])})")
+                                f"through it (e.g. {', '.join(sorted(isoforms_without_canonical)[:5])})."
+                                + (f" With --anchor {UNIPROT_ANCHOR_DEFAULT} they get the features that other proteins place at their "
+                                   f"codons, and they are listed as id_isoform in {args.output_match}" if in_tiers and args.output_match else ""))
 
                                                 
     except Exception as ex:

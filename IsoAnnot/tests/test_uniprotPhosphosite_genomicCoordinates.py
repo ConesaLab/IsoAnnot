@@ -6,6 +6,7 @@ import pytest
 main_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
 sys.path.insert(0, main_path)
 
+from IsoAnnot import UNIPROT_ANCHOR_DEFAULT
 from uniprotPhosphosite_genomicCoordinates import get_fragment_matches, get_main_uniprot_ids
 
 # Synthetic gene on chromosome 1 (+) with three coding exons of four codons: 101-112, 201-212 and 301-312.
@@ -117,7 +118,7 @@ CANONICAL_PLACES = [("Phosphoserine", "107", "109", "S"), ("Phosphothreonine", "
 FEATURES_ONLY = "".join(line + "\n" for line in PARSED.splitlines() if "\tFT\t" in line)
 
 
-@pytest.mark.parametrize("anchor", ["sequence", "tiered"])
+@pytest.mark.parametrize("anchor", ["sequence", UNIPROT_ANCHOR_DEFAULT])
 def test_protein_with_the_sequence_of_the_entry_is_an_anchor_without_a_cross_reference(run_script, tmp_path, anchor):
     """With one database, the entries that UniProt only cross-references to the other one had no anchor."""
     files = {"parsed.txt": FEATURES_ONLY, "pep.fa": f">{CANONICAL}.1 pep\nMASKTTTTGSYW\n>{ISOFORM}.1 pep\nMASKGSYW\n",
@@ -141,7 +142,7 @@ def test_links_do_not_use_the_sequence(run_script, tmp_path):
     assert rows == []
 
 
-def test_tiered_keeps_the_features_of_an_isoform_that_differs_in_one_residue(run_script, tmp_path):
+def test_tiers_keep_the_features_of_an_isoform_that_differs_in_one_residue(run_script, tmp_path):
     """
     Isoform 2 uses another second exon (251-262) and differs from the canonical sequence in one residue, so
     the cross-references let it place the features itself (at most 3 mismatches). As an anchor by sequence it
@@ -152,13 +153,13 @@ def test_tiered_keeps_the_features_of_an_isoform_that_differs_in_one_residue(run
              "ensembl.gtf": cds_lines(CANONICAL, [(101, 112), (201, 212), (301, 312)])
                             + cds_lines(ISOFORM, [(101, 112), (251, 262), (301, 312)])}
     places = {}
-    for anchor in ("links", "tiered", "sequence"):
+    for anchor in ("links", UNIPROT_ANCHOR_DEFAULT, "sequence"):
         result, rows = run_with_files(run_script, tmp_path, files, "--ensembl_fasta", "pep.fa", "--ensembl_gtf", "ensembl.gtf",
                                       "--anchor", anchor)
         assert result.returncode == 0, result.stderr
         places[anchor] = sorted(tuple(row) for row in rows)
     assert ("Phosphothreonine", "251", "253", ISOFORM) in [(row[1], row[4], row[5], row[13]) for row in places["links"]]
-    assert places["tiered"] == places["links"]
+    assert places[UNIPROT_ANCHOR_DEFAULT] == places["links"]
     assert places["sequence"] == places["links"]
 
 
@@ -174,7 +175,7 @@ def test_runs_with_refseq_only(run_script, synthetic_dir, tmp_path):
     assert {row[2] for row in rows} == {"1"}
 
 
-@pytest.mark.parametrize("anchor", ["links", "tiered"])
+@pytest.mark.parametrize("anchor", ["links", UNIPROT_ANCHOR_DEFAULT])
 @pytest.mark.parametrize("strand", ["+", "-"])
 def test_extra_proteins_are_anchors_by_sequence_without_ensembl_or_refseq(run_script, tmp_path, strand, anchor):
     """
@@ -289,7 +290,7 @@ def test_main_uniprot_ids_leave_the_isoforms_out(tmp_path):
     assert get_main_uniprot_ids([str(fasta)]) == {"P0LNG1", "A0A0LNG3"}
 
 
-def run_tiers(run_script, tmp_path, proteins, gtf, parsed=LONG_PARSED, uniprot=LONG_FASTA, anchor="tiered"):
+def run_tiers(run_script, tmp_path, proteins, gtf, parsed=LONG_PARSED, uniprot=LONG_FASTA, anchor=UNIPROT_ANCHOR_DEFAULT):
     """
     Runs the script on Ensembl proteins of the gene of LONG. Returns the log, the rows of the domain file of
     each protein (description, parts of the feature, sequence, and what comes after the protein ID) and the
@@ -386,17 +387,33 @@ def test_isoform_matched_by_id_does_not_use_a_canonical_protein_matched_by_seque
     """
     The isoform has a cross-reference and no feature with --anchor links, because no protein with a
     cross-reference has the canonical sequence. A canonical protein matched by sequence gets the features and
-    does not change the isoform, which stays in the warning.
+    does not change the isoform here, which stays in the warning. The table lists the isoform as id_isoform, and
+    an ORF with its sequence too: uniprotPhosphosite_annotation.py gives them the features at their position.
     """
     gtf = cds_lines(CANONICAL, [(101, 112), (201, 212), (301, 312)]) + cds_lines(ISOFORM, [(101, 112), (301, 312)])
     files = {"parsed.txt": "\n".join(line for line in PARSED.splitlines() if "[P0ISO1-1]" not in line) + "\n",
-             "pep.fa": f">{CANONICAL}.1 pep\nMASKTTTTGSYW\n>{ISOFORM}.1 pep\nMASKGSYW\n", "ensembl.gtf": gtf}
+             "pep.fa": f">{CANONICAL}.1 pep\nMASKTTTTGSYW\n>{ISOFORM}.1 pep\nMASKGSYW\n", "ensembl.gtf": gtf,
+             "orfs.faa": ">PB.1.1 ORF\nMASKGSYW*\n", "orfs.gtf": cds_lines("PB.1.1", [(101, 112), (301, 312)])}
     result, rows = run_with_files(run_script, tmp_path, files, "--ensembl_fasta", "pep.fa", "--ensembl_gtf", "ensembl.gtf",
-                                  "--anchor", "tiered")
+                                  "--extra_fasta", "orfs.faa", "--extra_gtf", "orfs.gtf",
+                                  "--anchor", UNIPROT_ANCHOR_DEFAULT, "--output_match", tmp_path / "match.tsv")
     assert result.returncode == 0, result.stderr
     assert [(row[1], row[4], row[5], row[10]) for row in rows if row[13] == CANONICAL] == CANONICAL_PLACES
-    assert [row for row in rows if row[13] == ISOFORM] == []
+    assert [row for row in rows if row[13] in (ISOFORM, "PB.1.1")] == []
     assert "1 proteins match an alternative UniProt isoform" in result.stderr and ISOFORM in result.stderr
+    assert "listed as id_isoform" in result.stderr
+    matches = dict(line.split("\t")[:2] for line in (tmp_path / "match.tsv").read_text().splitlines())
+    assert (matches[CANONICAL], matches[ISOFORM], matches["PB.1.1"]) == ("sequence", "id_isoform", "id_isoform")
+
+
+def test_isoform_with_a_canonical_protein_matched_by_id_is_not_listed_for_the_position(run_script, tmp_path):
+    gtf = cds_lines(CANONICAL, [(101, 112), (201, 212), (301, 312)]) + cds_lines(ISOFORM, [(101, 112), (301, 312)])
+    files = {"pep.fa": f">{CANONICAL}.1 pep\nMASKTTTTGSYW\n>{ISOFORM}.1 pep\nMASKGSYW\n", "ensembl.gtf": gtf}
+    result, rows = run_with_files(run_script, tmp_path, files, "--ensembl_fasta", "pep.fa", "--ensembl_gtf", "ensembl.gtf",
+                                  "--anchor", UNIPROT_ANCHOR_DEFAULT, "--output_match", tmp_path / "match.tsv")
+    assert result.returncode == 0, result.stderr
+    matches = dict(line.split("\t")[:2] for line in (tmp_path / "match.tsv").read_text().splitlines())
+    assert (matches[CANONICAL], matches[ISOFORM]) == ("id", "id")
 
 
 def test_piece_of_two_uniprot_proteins_is_listed_and_gets_nothing(run_script, tmp_path):

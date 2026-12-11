@@ -6,6 +6,8 @@ import pytest
 main_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
 sys.path.insert(0, main_path)
 
+from IsoAnnot import UNIPROT_ANCHOR_DEFAULT
+
 # NM_900001.1 of the synthetic dataset, as gtfToGenePred -genePredExt writes it (0-based starts).
 GENEPRED_NM_900001 = "NM_900001.1\tNC_000001.11\t+\t1000\t3400\t1100\t3203\t3\t1000,2000,3000,\t1200,2150,3400,\t0\tSYNA\tcmpl\tcmpl\t0,-1,-1,\n"
 
@@ -36,7 +38,7 @@ def motif_line(feature, description, start, end, sequence, protein_id, strand="+
                       "SwissProt", "P0SYA1", protein_id]) + "\n"
 
 
-def run_long_read_isoform(run_script, synthetic_dir, tmp_path, motif_lines, assoc_lines):
+def run_long_read_isoform(run_script, synthetic_dir, tmp_path, motif_lines, assoc_lines, *options):
     """
     Runs the script in mytranscripts mode on PB.1.1, a long-read isoform with the exons and the ORF of
     NM_900001.1 (protein MDQLNSAS...), and returns the output lines.
@@ -56,8 +58,10 @@ def run_long_read_isoform(run_script, synthetic_dir, tmp_path, motif_lines, asso
     result = run_script("uniprotPhosphosite_annotation.py", "--orf_fasta", orfs, "--classification_file", classification,
                         "--genepred_file", genepred, "--uniprotmotif_file", motifs, "--chr_ref", synthetic_dir / "chr2acc",
                         "--protein_association", assoc, "--keep_version", "True", "--db", "mytranscripts",
-                        "--biomart_host", "www.ensembl.org", "--output", output)
+                        "--biomart_host", "www.ensembl.org", "--output", output, *options)
     assert result.returncode == 0, result.stderr
+    if options:
+        return output.read_text().splitlines(), result.stderr
     return output.read_text().splitlines()
 
 
@@ -318,6 +322,56 @@ def test_protein_with_a_match_gets_nothing_by_position(run_script, synthetic_dir
     assert lines == []
 
 
+def test_protein_matched_to_an_isoform_without_features_gets_them_by_position(run_script, synthetic_dir, tmp_path):
+    """
+    UniProt lists NP_900001 for an alternative isoform of an entry whose canonical sequence has no protein matched
+    by ID, so the match gives it nothing. It gets the features that other proteins place at its codons, with the
+    same rules as a protein without a match.
+    """
+    motifs = [motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", "NP_900009"),
+              motif_line("MOD_RES", "N-acetylserine", 1117, 1119, "S", "NP_900009")]
+    lines, log = run_refseq_motifs(run_script, synthetic_dir, tmp_path, motifs,
+                                   "--protein_match", match_table(tmp_path, [("NP_900001", "id_isoform"), ("NP_900009", "sequence")]))
+    assert lines == [PHOSPHOSERINE_6.replace("PB.1.1", "NM_900001.1") + POSITION_NOTE]
+    assert ("1 transcripts whose protein is matched to an alternative UniProt isoform that gives it no features got 1 "
+            "features by genome position") in log
+
+
+def test_protein_matched_to_an_isoform_keeps_the_features_of_another_match(run_script, synthetic_dir, tmp_path):
+    """A protein that gets a feature through any of its matches by ID takes nothing by position: its lines do not change."""
+    motifs = [motif_line("SITE", "Cleavage", 1110, 1112, "L", "NP_900001"),
+              motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", "NP_900009")]
+    lines, log = run_refseq_motifs(run_script, synthetic_dir, tmp_path, motifs,
+                                   "--protein_match", match_table(tmp_path, [("NP_900001", "id_isoform")]))
+    assert lines == ["NM_900001.1\tUniProtKB/Swiss-Prot_Phosphosite\tMOTIF\t4\t4\t.\t.\t.\tID=Site; Name=Site; Desc=Cleavage_SwissProt"]
+
+
+def test_matched_long_read_orf_of_an_isoform_without_features_gets_them_by_position(run_script, synthetic_dir, tmp_path):
+    """
+    The ORF has the sequence of ENSP_ISOFORM, which is matched by ID to an alternative isoform and places no
+    feature. Without the table the ORF gets nothing, as before.
+    """
+    motifs = [motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", "ENSP_OTHER")]
+    assoc = ["PB.1.1\tP0SYA1\tswissprot\tsequence\n", "PB.1.1\tENSP_ISOFORM\tensembl\tsequence\n"]
+    assert run_long_read_isoform(run_script, synthetic_dir, tmp_path, motifs, assoc) == []
+    lines, log = run_long_read_isoform(run_script, synthetic_dir, tmp_path, motifs, assoc,
+                                       "--protein_match", match_table(tmp_path, [("PB.1.1", "id_isoform")]))
+    assert lines == [PHOSPHOSERINE_6 + POSITION_NOTE]
+
+
+def test_novel_long_read_orf_does_not_get_a_feature_in_another_reading_frame(run_script, synthetic_dir, tmp_path):
+    """
+    The acetylserine is one base after the codon of serine 6. The base 1117 is in that codon, so the feature was
+    written on serine 6: only the residue was compared, and it is the same by chance.
+    """
+    lines, log = run_long_read_isoform(run_script, synthetic_dir, tmp_path,
+                                       [motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", "ENSP_OTHER"),
+                                        motif_line("MOD_RES", "N-acetylserine", 1117, 1119, "S", "ENSP_OTHER")],
+                                       ["PB.1.1\tProtein_PB.1.1\tnovel\tsequence\n"], "--keep_version", "True")
+    assert lines == [PHOSPHOSERINE_6]
+    assert "1 features at the position of an ORF that no database has were left out because they are in another reading frame, with the same residues" in log
+
+
 def test_long_read_orf_gets_a_feature_once_when_a_whole_protein_and_a_piece_place_it(run_script, synthetic_dir, tmp_path):
     """
     A novel ORF takes the features at its position from every protein. The serine placed through a whole
@@ -374,7 +428,7 @@ def run_tiers_on_the_synthetic_dataset(run_script, synthetic_dir, tmp_path, anch
                                                  "NM_900002.1\tcoding\t101\t361\tNP_900002.1\n"
                                                  "XM_900007.1\tcoding\t3\t350\tXP_900007.1\n"
                                                  "XM_900008.1\tcoding\t101\t550\tXP_900008.1\n")
-    options = ["--protein_match", tmp_path / "match.tsv"] if anchor == "tiered" else []
+    options = ["--protein_match", tmp_path / "match.tsv"] if anchor == UNIPROT_ANCHOR_DEFAULT else []
     result = run_script("uniprotPhosphosite_annotation.py", "--orf_fasta", tmp_path / "refseq_protein.faa",
                         "--classification_file", tmp_path / "classification.txt", "--genepred_file", tmp_path / "genepred.txt",
                         "--uniprotmotif_file", tmp_path / "domain.txt", "--chr_ref", synthetic_dir / "chr2acc",
@@ -392,7 +446,7 @@ def run_tiers_on_the_synthetic_dataset(run_script, synthetic_dir, tmp_path, anch
 def test_tiers_on_the_synthetic_dataset(run_script, synthetic_dir, tmp_path):
     """One protein for each tier: its features, its note, and the same lines as before for the protein matched by ID."""
     links_layer, links_matches = run_tiers_on_the_synthetic_dataset(run_script, synthetic_dir, tmp_path, "links")
-    layer, matches = run_tiers_on_the_synthetic_dataset(run_script, synthetic_dir, tmp_path, "tiered")
+    layer, matches = run_tiers_on_the_synthetic_dataset(run_script, synthetic_dir, tmp_path, UNIPROT_ANCHOR_DEFAULT)
     phosphoserine, region = "ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt", "ID=Region; Name=Region; Desc=Disordered_SwissProt"
     binding = "ID=Binding; Name=Binding; Desc=Substrate_SwissProt"
 

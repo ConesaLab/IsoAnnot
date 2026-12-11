@@ -591,10 +591,11 @@ rule merge_reference_gtfs:
         {install_dir}/scripts/merge_reference_gtfs.py --gtfs {input.gtfs} --chr_ref {input.chr_ref} --output {output} &> {log}
         """
 
-uniprot_anchor = config.get("uniprot_anchor", "tiered")
-if uniprot_anchor not in ("tiered", "links", "sequence"):
-    sys.exit(f"ERROR: uniprot_anchor is {uniprot_anchor}, and it has to be tiered, links or sequence. The value both of "
-             f"the development versions was replaced by tiered.")
+from IsoAnnot import UNIPROT_ANCHOR_DEFAULT, UNIPROT_ANCHORS
+uniprot_anchor = config.get("uniprot_anchor", UNIPROT_ANCHOR_DEFAULT)
+if uniprot_anchor not in UNIPROT_ANCHORS:
+    sys.exit(f"ERROR: uniprot_anchor is {uniprot_anchor}, and it has to be {', '.join(UNIPROT_ANCHORS[:-1])} or {UNIPROT_ANCHORS[-1]}. "
+             f"The values both and tiered of the development versions were replaced by {UNIPROT_ANCHOR_DEFAULT}.")
 
 def extra_protein_sets():
     """
@@ -1263,9 +1264,9 @@ rule get_uniprot_phosphosite_annotation:
         motif_info=rules.get_genomic_coordinates.output.domain,
         chr_ref = select_chromosome_names,
         protein_assoc=select_prot_assoc,
-        # The proteins without a match to UniProt get features by genome position in the reference modes. The
-        # long-read mode already gives them to its novel ORFs
-        protein_match = rules.get_genomic_coordinates.output.match if uniprot_anchor == "tiered" and db != "mytranscripts" else []
+        # The proteins without a match to UniProt, and the ones matched to an alternative isoform that get nothing
+        # through it, get features by genome position
+        protein_match = rules.get_genomic_coordinates.output.match if uniprot_anchor == UNIPROT_ANCHOR_DEFAULT else []
     params:
         keep_version = config["transcript_versioned"],
         biomart_host = config.get("biomart_host", []),
