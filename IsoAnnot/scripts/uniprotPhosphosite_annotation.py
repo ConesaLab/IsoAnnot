@@ -31,9 +31,10 @@ POSITION_NOTE = " (by position)"
 TRANSFER_NOTE_REGEX = re.compile(r" \((piece of \S+|by position)\)$")
 # Matches of the protein match table that leave a protein without features
 NO_MATCH = ("none", "several_fragments")
-# Matches by ID. id_isoform is the match to an alternative isoform of an entry whose canonical sequence has no
-# protein matched by ID, which gives no features
-ID_MATCHES = ("id", "id_isoform")
+# Matches that give a protein its own features: by ID, by identical sequence or as a piece of a UniProt protein.
+# id_isoform is the match by ID to an alternative isoform of an entry whose canonical sequence has no protein
+# matched by ID, which gives no features
+OWN_MATCHES = ("id", "id_isoform", "sequence", "fragment")
 
 
 def get_coding_transcripts(classification_filename, protein_sequences):
@@ -368,11 +369,12 @@ def index_motifs_by_first_codon(chrom_domains):
 
 def read_protein_matches(filename, matches):
     """
-    Proteins with one of these matches in the table of uniprotPhosphosite_genomicCoordinates.py (--output_match):
-    NO_MATCH for the ones it could not match by ID, by identical sequence or as a piece of one UniProt protein.
+    {protein: match} of the proteins with one of these matches in the table of
+    uniprotPhosphosite_genomicCoordinates.py (--output_match): NO_MATCH for the ones it could not match by ID, by
+    identical sequence or as a piece of one UniProt protein, OWN_MATCHES for the others.
     """
     with openfile(filename, "rt") as read_handler:
-        return set(row["protein"] for row in csv.DictReader(read_handler, delimiter="\t") if row["match"] in matches)
+        return {row["protein"]: row["match"] for row in csv.DictReader(read_handler, delimiter="\t") if row["match"] in matches}
 
 
 def get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_index, strand, chrom_motifs, chrom_first_bases):
@@ -520,8 +522,8 @@ def main():
         parser.add_argument('--biomart_host', nargs="?", const="https://www.ensembl.org")
         parser.add_argument('--protein_match', nargs='?', default=None, required=False, type=argparse_nullable,
                             help="Table of uniprotPhosphosite_genomicCoordinates.py (--output_match). The proteins it leaves "
-                                 "without a match (ensembl and refseq modes), and the ones matched by ID that get no features "
-                                 "through that match (every mode), get the features that lie in their coding region in the "
+                                 "without a match (ensembl and refseq modes), and the ones that get no features through "
+                                 "their match (every mode), get the features that lie in their coding region in the "
                                  "same reading frame")
         parser.add_argument('--keep_both_sources', action="store_true",
                             help="Write a modification reported by both Swiss-Prot and PhosphoSitePlus once for each source, instead of only the Swiss-Prot row")
@@ -546,16 +548,19 @@ def main():
             protein_assoc = read_protein_association(args.protein_association)
 
         # Proteins that get the features at their position: the ones without a match to UniProt (reference modes;
-        # the novel ORFs of the long-read mode always did) and the ones matched by ID, when that match gives them
-        # no feature (an unreviewed entry without features, an alternative isoform without a canonical protein)
-        unmatched_proteins, id_proteins = set(), set()
+        # the novel ORFs of the long-read mode always did) and the matched ones, when their match gives them no
+        # feature (an unreviewed entry without features, an alternative isoform without a canonical protein, a
+        # piece without features inside it)
+        unmatched_proteins, matched_proteins = {}, {}
         if args.protein_match:
             if args.db.upper() != "MYTRANSCRIPTS":
                 unmatched_proteins = read_protein_matches(args.protein_match, NO_MATCH)
-            id_proteins = read_protein_matches(args.protein_match, ID_MATCHES)
+            matched_proteins = read_protein_matches(args.protein_match, OWN_MATCHES)
             first_base_index = index_motifs_by_first_codon(chrom_domains)
-        transcripts_by_position, empty_ids_by_position = set(), set()
-        count_by_position = count_empty_ids_by_position = count_empty_ids = count_other_frame = 0
+        transcripts_by_position, empty_matches_by_position = set(), set()
+        count_by_position = count_other_frame = 0
+        # Per kind of match: transcripts without features through the match, the ones that got them by position, and the features
+        count_empty_matches, count_rescued, count_rescued_features = Counter(), Counter(), Counter()
 
         # Start 
         with open(args.output, "w") as output_file:
@@ -763,24 +768,25 @@ def main():
                                         gtf_attributes # attribute
                                 ]))
 
-                    # The match by ID has priority when it gives features. A protein that gets none through it (its
-                    # entry has no features, or it is an alternative isoform of an entry without a canonical protein)
-                    # is treated as one without a match: it takes the features at its position. A protein with one
-                    # line through its match does not. In the long-read mode the protein is the ORF, named after
-                    # the isoform
+                    # A match has priority when it gives features. A protein that gets none through it (its entry
+                    # has no features, it is an alternative isoform of an entry without a canonical protein, or it
+                    # is a piece with no feature inside it) is treated as one without a match: it takes the features
+                    # at its position. A protein with one line through its match does not. In the long-read mode
+                    # the protein is the ORF, named after the isoform
                     protein_in_table = transcript_id if args.db.upper() == "MYTRANSCRIPTS" else transcript_protein_id
-                    if not transcript_rows and protein_in_table in id_proteins:
-                        count_empty_ids += 1
+                    if not transcript_rows and protein_in_table in matched_proteins:
+                        count_empty_matches[matched_proteins[protein_in_table]] += 1
                         transcript_rows = get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_index, transcript_exons_loc.strand,
                                                                chrom_domains[transcript_chr], first_base_index[transcript_chr])
                         if transcript_rows:
-                            empty_ids_by_position.add(transcript_id)
+                            empty_matches_by_position.add(transcript_id)
 
                     transcript_rows = drop_transferred_duplicates(transcript_rows)
                     if transcript_id in transcripts_by_position:
                         count_by_position += len(transcript_rows)
-                    if transcript_id in empty_ids_by_position:
-                        count_empty_ids_by_position += len(transcript_rows)
+                    if transcript_id in empty_matches_by_position:
+                        count_rescued[matched_proteins[protein_in_table]] += 1
+                        count_rescued_features[matched_proteins[protein_in_table]] += len(transcript_rows)
                     if not args.keep_both_sources:
                         rows_before = len(transcript_rows)
                         transcript_rows = drop_phosphosite_duplicates(transcript_rows)
@@ -790,9 +796,11 @@ def main():
             if unmatched_proteins:
                 logging.info(f"{len(transcripts_by_position)} transcripts whose protein has no match to UniProt got "
                              f"{count_by_position} features by genome position")
-            if id_proteins:
-                logging.info(f"{count_empty_ids} transcripts have a protein matched to UniProt by ID that gets no features through "
-                             f"that match. {len(empty_ids_by_position)} of them got {count_empty_ids_by_position} features by genome position")
+            for match in OWN_MATCHES:
+                if count_empty_matches[match]:
+                    logging.info(f"{count_empty_matches[match]} transcripts have a protein matched to UniProt ({match}) that gets no "
+                                 f"features through that match. {count_rescued[match]} of them got {count_rescued_features[match]} "
+                                 f"features by genome position")
             if args.db.upper() == "MYTRANSCRIPTS":
                 logging.info(f"{count_other_frame} features at the position of an ORF that no database has were left out "
                              f"because they are in another reading frame, with the same residues")
