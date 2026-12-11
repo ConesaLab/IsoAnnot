@@ -889,7 +889,7 @@ def test_dry_run_long_read_orfs_go_to_the_uniprot_step(dry_run, tmp_path, synthe
     """
     A long-read run with both databases places UniProt entries through the ORFs that SQANTI3 predicts, unless
     uniprot_anchor=links asks for the output of v0.9.3. The second script takes the match table with the default,
-    for the ORFs matched by ID that get no features through that match.
+    for the ORFs that get no features through their match.
     """
     result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", f"uniprot_anchor={anchor}")
     assert result.returncode == 0, result.stdout + result.stderr

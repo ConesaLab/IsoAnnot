@@ -309,38 +309,34 @@ def test_feature_by_position_has_one_note_when_it_was_placed_through_a_piece(run
     assert lines == [PHOSPHOSERINE_6.replace("PB.1.1", "NM_900001.1") + POSITION_NOTE]
 
 
-@pytest.mark.parametrize("options", [[], ["sequence"], ["fragment"]])
-def test_protein_matched_by_sequence_gets_nothing_by_position(run_script, synthetic_dir, tmp_path, options):
-    """
-    A protein matched to UniProt by its sequence, or as a piece, only gets the features placed through itself, also
-    when it has none. Without the table (uniprot_anchor links or sequence) nothing is placed by position.
-    """
-    if options:
-        options = ["--protein_match", match_table(tmp_path, [("NP_900001", options[0])])]
+def test_nothing_is_placed_by_position_without_the_match_table(run_script, synthetic_dir, tmp_path):
+    """Without the table (uniprot_anchor links or sequence) a protein only gets the features placed through itself."""
     lines, log = run_refseq_motifs(run_script, synthetic_dir, tmp_path,
-                                   [motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", "NP_900009")], *options)
+                                   [motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", "NP_900009")])
     assert lines == []
 
 
-@pytest.mark.parametrize("match", ["id", "id_isoform"])
-def test_protein_matched_by_id_without_features_gets_them_by_position(run_script, synthetic_dir, tmp_path, match):
+@pytest.mark.parametrize("match", ["id", "id_isoform", "sequence", "fragment"])
+def test_matched_protein_without_features_gets_them_by_position(run_script, synthetic_dir, tmp_path, match):
     """
-    The match by ID of NP_900001 gives it nothing: UniProt lists it for an unreviewed entry without features (id),
-    or for an alternative isoform of an entry whose canonical sequence has no protein matched by ID (id_isoform).
-    It is treated as a protein without a match, and gets the features that other proteins place at its codons.
+    The match of NP_900001 gives it nothing: UniProt lists it for an unreviewed entry without features (id), or for
+    an alternative isoform of an entry whose canonical sequence has no protein matched by ID (id_isoform); it has the
+    sequence of an entry without features (sequence); or it is a piece of a UniProt protein with no feature inside
+    it (fragment). It is treated as a protein without a match, and gets the features that other proteins place at
+    its codons.
     """
     motifs = [motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", "NP_900009"),
               motif_line("MOD_RES", "N-acetylserine", 1117, 1119, "S", "NP_900009")]
     lines, log = run_refseq_motifs(run_script, synthetic_dir, tmp_path, motifs,
                                    "--protein_match", match_table(tmp_path, [("NP_900001", match), ("NP_900009", "id")]))
     assert lines == [PHOSPHOSERINE_6.replace("PB.1.1", "NM_900001.1") + POSITION_NOTE]
-    assert ("1 transcripts have a protein matched to UniProt by ID that gets no features through that match. 1 of them "
+    assert (f"1 transcripts have a protein matched to UniProt ({match}) that gets no features through that match. 1 of them "
             "got 1 features by genome position") in log
 
 
-@pytest.mark.parametrize("match", ["id", "id_isoform"])
-def test_protein_matched_by_id_with_one_feature_takes_nothing_by_position(run_script, synthetic_dir, tmp_path, match):
-    """A protein that gets a feature through any of its matches by ID takes nothing by position: its lines do not change."""
+@pytest.mark.parametrize("match", ["id", "id_isoform", "sequence", "fragment"])
+def test_matched_protein_with_one_feature_takes_nothing_by_position(run_script, synthetic_dir, tmp_path, match):
+    """A protein that gets a feature through its match takes nothing by position: its lines do not change."""
     motifs = [motif_line("SITE", "Cleavage", 1110, 1112, "L", "NP_900001"),
               motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", "NP_900009")]
     lines, log = run_refseq_motifs(run_script, synthetic_dir, tmp_path, motifs,
@@ -348,11 +344,11 @@ def test_protein_matched_by_id_with_one_feature_takes_nothing_by_position(run_sc
     assert lines == ["NM_900001.1\tUniProtKB/Swiss-Prot_Phosphosite\tMOTIF\t4\t4\t.\t.\t.\tID=Site; Name=Site; Desc=Cleavage_SwissProt"]
 
 
-@pytest.mark.parametrize("match", ["id", "id_isoform"])
+@pytest.mark.parametrize("match", ["id", "id_isoform", "sequence"])
 def test_matched_long_read_orf_without_features_gets_them_by_position(run_script, synthetic_dir, tmp_path, match):
     """
-    The ORF has the sequence of ENSP_ISOFORM, which is matched by ID and places no feature. Without the table the
-    ORF gets nothing, as before.
+    The ORF has the sequence of ENSP_ISOFORM, which is matched by ID and places no feature (id, id_isoform), or the
+    sequence of a UniProt entry without features (sequence). Without the table the ORF gets nothing, as before.
     """
     motifs = [motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", "ENSP_OTHER")]
     assoc = ["PB.1.1\tP0SYA1\tswissprot\tsequence\n", "PB.1.1\tENSP_ISOFORM\tensembl\tsequence\n"]

@@ -1289,8 +1289,8 @@ rule get_uniprot_phosphosite_annotation:
         motif_info=rules.get_genomic_coordinates.output.domain,
         chr_ref = select_chromosome_names,
         protein_assoc=select_prot_assoc,
-        # The proteins without a match to UniProt, and the ones matched by ID that get nothing through that match,
-        # get features by genome position
+        # The proteins without a match to UniProt, and the ones that get nothing through their match, get
+        # features by genome position
         protein_match = rules.get_genomic_coordinates.output.match if uniprot_anchor == UNIPROT_ANCHOR_DEFAULT else []
     params:
         keep_version = config["transcript_versioned"],
