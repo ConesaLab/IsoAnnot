@@ -1316,7 +1316,7 @@ def test_dry_run_ensembl_mode_without_refseq(dry_run, tmp_path, keys, names_tabl
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert f"--refseq_fasta --ensembl_fasta {config_dir}/ensembl/Homo_sapiens.GRCh38.pep.all.fa " in coordinates
     assert f"--refseq_gtf --ensembl_gtf {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf " in coordinates
-    assert coordinates.endswith(f"{chr_ref}--biomart_host e115.ensembl.org --anchor links &> {tmp_path}/logs/Hsapiens/get_genomic_coordinates.log")
+    assert coordinates.endswith(f"{chr_ref}--biomart_host e115.ensembl.org --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {config_dir}/uniprot/uniprot_protein_match.tsv &> {tmp_path}/logs/Hsapiens/get_genomic_coordinates.log")
     assert "--refseq_fasta --ensembl_gtf " in planned_command(result.stdout, "parse_protein_databases.py")
     assert " --db ensembl --biomart_table " in planned_command(result.stdout, "layer_go.py")
     warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
