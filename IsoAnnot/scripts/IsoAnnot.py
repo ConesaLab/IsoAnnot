@@ -461,13 +461,20 @@ class ChromosomeMap:
         return [(k, self.get(k)) for k in self.keys()]
 
 
+# Sequence accessions of RefSeq (NC_000022.11, NW_003315950.1) and of GenBank (CM000684.2, KI270728.1)
+ACCESSION_REGEX = re.compile(r"^([A-Z]{2}_[0-9]+|[A-Z]{1,2}[0-9]{5,6}|[A-Z]{4,6}[0-9]{8,})(\.[0-9]+)?$")
+
+
 def chr_attribute(chrom):
     """
     The Chr= value of the GFF3: the chromosome with chr in front, as tappAS shows it (1 is chr1). A genome
-    that already writes chr1 keeps its name, instead of chrchr1.
+    that already writes chr1 keeps its name, instead of chrchr1. An accession is the real name of the
+    sequence and is written as it is (NC_000022.11, not chrNC_000022.11).
     """
     chrom = str(chrom)
-    return chrom if chrom.lower().startswith("chr") else f"chr{chrom}"
+    if chrom.lower().startswith("chr") or ACCESSION_REGEX.match(chrom):
+        return chrom
+    return f"chr{chrom}"
 
 
 def read_chr_ref_acc(filename, target_db="ensembl", target_names=None):

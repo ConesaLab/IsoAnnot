@@ -182,7 +182,18 @@ def test_table_of_a_run_has_the_genome_name_first_and_any_number_of_other_names(
     assert chrom_map.get("SIRV1", "SIRV1") == "SIRV1" and chrom_map.unmapped_queries == 1
 
 
-@pytest.mark.parametrize("chrom, expected", [("1", "chr1"), ("MT", "chrMT"), ("GL000195.1", "chrGL000195.1"),
-                                             ("chr1", "chr1"), ("Chr01", "Chr01")])
+@pytest.mark.parametrize("chrom, expected", [("1", "chr1"), ("MT", "chrMT"), ("2L", "chr2L"), ("chr1", "chr1"), ("Chr01", "Chr01")])
 def test_chr_attribute_does_not_repeat_chr(chrom, expected):
     assert chr_attribute(chrom) == expected
+
+
+@pytest.mark.parametrize("chrom", ["NC_000022.11", "NT_033779.5", "NW_003315950.1", "GL000195.1", "KI270728.1", "CM000684.2",
+                                   "JAHLSM010000012.1", "NC_000022"])
+def test_chr_attribute_writes_an_accession_as_it_is(chrom):
+    """An accession is the real name of the sequence, so it gets no chr in front."""
+    assert chr_attribute(chrom) == chrom
+
+
+@pytest.mark.parametrize("chrom", ["Chr22_mine", "scaffold_9", "SIRV1", "X", "LG12", "contig00012"])
+def test_chr_attribute_names_that_are_not_accessions(chrom):
+    assert chr_attribute(chrom) == ("chr" + chrom if not chrom.lower().startswith("chr") else chrom)

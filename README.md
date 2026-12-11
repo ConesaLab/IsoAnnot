@@ -234,7 +234,7 @@ The table of the run is written to `data/<Prefix>/config/chromosome_names.tsv`, 
 - Transcripts on sequences that the genome does not have, such as spike-ins (SIRV, ERCC) or scaffolds with the names of another source (`chrUn_GL000195v1`), are left out of the run. The log `logs/<Prefix>/check_chromosomes.log` has one warning with their number, and they are listed in `data/<Prefix>/config/isoforms_not_in_genome.tsv`.
 - The run stops when more than half of the transcripts are on such sequences: the GTF was then made on another genome, or it needs the table.
 
-In the GFF3, the `Chr=` value is the name of the genome with `chr` in front (`chr1` for `1`). A name that already starts with `chr` is written as it is.
+In the GFF3, the `Chr=` value is the name of the genome with `chr` in front (`chr1` for `1`). A name that already starts with `chr`, or that is an accession (`NC_000022.11`, `CM000684.2`), is written as it is.
 
 ### Using your own annotation as a reference
 
