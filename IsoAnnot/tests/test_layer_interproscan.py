@@ -72,3 +72,21 @@ def test_get_clan_descriptions_with_stray_bytes(tmp_path):
     with gzip.open(clan_file, "wb") as h:
         h.write(b"#=GF ID   LRR\n#=GF AC   CL0022.41\n#=GF DE   Leucine Rich Repeat\n#=GF CC   cytochrome c\x96dependent\n//\n")
     assert get_clan_descriptions(str(clan_file)) == {"CL0022": "Leucine Rich Repeat"}
+
+
+def test_sources_and_features_from_an_interproscan_578_xml(run_script, synthetic_dir, tmp_path):
+    """The XML of InterProScan 5.78 gives the same sources and features as the 5.62 one: tappAS and renameFeatures.py know these names."""
+    from test_parse_interproscan import INTERPROSCAN_578_XML
+    xml = tmp_path / "proteins.fa.xml"
+    xml.write_text(INTERPROSCAN_578_XML)
+    table = tmp_path / "parsed.tsv"
+    result = run_script("parseInterproscanXml.py", "--interproscan_files", xml, "--output", table)
+    assert result.returncode == 0, result.stderr
+    lines = run_layer(run_script, synthetic_dir, tmp_path, table.read_text())
+    assert lines == [
+        "ENST00000000001\tCOILS\tCOILED\t130\t150\t.\t.\t.\tID=Coil; Name=Coil; Desc=Coiled coil",
+        "ENST00000000001\tMOBIDB_LITE\tDISORDER\t70\t99\t.\t.\t.\tID=mobidb-lite; Name=disorder_prediction; Desc=consensus disorder prediction",
+        "ENST00000000001\tPFAM\tDOMAIN\t20\t60\t.\t.\t.\tID=PF07653; Name=SH3_2; Desc=Variant SH3 domain",
+        "ENST00000000001\tSIGNALP_EUK\tSIGNAL\t1\t20\t.\t.\t.\tID=SignalP-noTM; Name=SignalP-noTM; Desc=Signal Peptide",
+        "ENST00000000001\tTMHMM\tTRANSMEM\t100\t122\t.\t.\t.\tID=TMhelix; Name=Transmembrane Helix; Desc=Region of a membrane-bound protein predicted to be embedded in the membrane.",
+    ]
