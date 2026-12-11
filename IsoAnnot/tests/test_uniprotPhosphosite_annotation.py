@@ -158,6 +158,23 @@ def test_any_other_id_with_spaces_is_joined_and_reported_once(run_script, synthe
     assert log.count("ID with spaces") == 1 and "1 UniProt features had an ID with spaces" in log
 
 
+@pytest.mark.parametrize("description, desc", [
+    ("N-linked (GlcNAc...) asparagine", "N-Linked (Glcnac...) Asparagine"),
+    ("N-linked (GlcNAc...) (complex) asparagine; by host. Other note", "N-Linked (Glcnac...) (Complex) Asparagine"),
+    ("N-linked (GlcNAc...) asparagine {ECO:0000255}", "N-Linked (Glcnac...) Asparagine "),
+    ("N-linked (GlcNAc) asparagine. Other note", "N-Linked (Glcnac) Asparagine"),
+    ("N-linked (GlcNAc....) asparagine", "N-Linked (Glcnac...")])
+def test_three_dots_do_not_end_the_description(run_script, synthetic_dir, tmp_path, description, desc):
+    """
+    The description ended at the first full stop, so "N-linked (GlcNAc...) asparagine" was written as
+    "N-Linked (Glcnac". A single full stop, a semicolon and "{" still end it. Asparagine 5 of NP_900001 is the
+    codon 1113-1115.
+    """
+    lines, log = run_refseq_motifs(run_script, synthetic_dir, tmp_path,
+                                   [motif_line("CARBOHYD", description, 1113, 1115, "N", "NP_900001")])
+    assert lines == [f"NM_900001.1\tUniProtKB/Swiss-Prot_Phosphosite\tPTM\t5\t5\t.\t.\t.\tID=Carbohyd; Name=Carbohyd; Desc={desc}_SwissProt"]
+
+
 def psp_line(description, start, end, sequence, protein_id):
     """One PhosphoSitePlus line of uniprot_gcord_domainGenomic.txt, as uniprotPhosphosite_genomicCoordinates.py writes it."""
     return "\t".join(["MOD_RES", description, "1", "+", str(start), str(end), str(start), str(end), "1", "3", sequence,

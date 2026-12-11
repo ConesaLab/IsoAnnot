@@ -187,6 +187,9 @@ def get_uniprot_domains(domaingenomic_filename):
     output_dict = defaultdict(list)
 
     motif_regex = re.compile(r"^([^;\.{]+)") 
+    # The description ends at the first full stop, semicolon or "{". Three dots in a row are part of it, as in
+    # "N-linked (GlcNAc...) asparagine", which was cut to "N-linked (GlcNAc"
+    desc_regex = re.compile(r"^((?:\.\.\.|[^;\.{])+)")
     leading_note_regex = re.compile(r"^(\([^)]*\)\s*)+")
     # IDs that had spaces, which tappAS does not accept
     ids_with_spaces = Counter()
@@ -311,7 +314,7 @@ def get_uniprot_domains(domaingenomic_filename):
             }
 
             try:
-                motif_annotations['desc'] = motif_desc_assign.get(motif_id, motif_regex.match(line[1]).group(1).title())
+                motif_annotations['desc'] = motif_desc_assign.get(motif_id, desc_regex.match(line[1]).group(1).title())
             except:
                 motif_annotations['desc'] = line[1]
 
