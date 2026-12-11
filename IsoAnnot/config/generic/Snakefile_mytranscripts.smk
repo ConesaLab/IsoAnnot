@@ -83,9 +83,6 @@ def select_gtf_chromosome_names(wildcards):
 
 # The next three answer with one entry per reference database, so a run can later have one, both or more.
 # A database that is left out gives the rule an empty input.
-def _of_the_databases(files):
-    return {database: database_files for database, database_files in files.items() if has_database(database)}
-
 def select_reference_proteins(wildcards):
     return _of_the_databases({"ensembl": rules.get_ensembl_proteins.output.fa,
                               "refseq": rules.prepare_refseq_proteins.output})

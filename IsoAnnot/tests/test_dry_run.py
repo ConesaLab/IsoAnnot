@@ -979,13 +979,14 @@ def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, 
                         "The UTRsite motifs of every group of organisms are kept"]
 
 
-def hsapiens_config_without(tmp_path, prefixes, keys="removed"):
+def hsapiens_config_without(tmp_path, prefixes, keys="removed", database="mytranscripts"):
     """
-    The human long-read configuration without the keys that start with one of the prefixes. They are removed,
-    or kept without a value ("empty"), which is how a user switches off a database of a species config.
+    The human configuration of a mode (the long-read one by default) without the keys that start with one of the
+    prefixes. They are removed, or kept without a value ("empty"), which is how a user switches off a database
+    of a species config.
     """
     import yaml
-    with open(os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "hsapiens", "config.yaml")) as handle:
+    with open(os.path.join(ISOANNOT_DIR, "config", database, "hsapiens", "config.yaml")) as handle:
         config = yaml.safe_load(handle)
     if keys == "empty":
         config = {key: None if key.startswith(prefixes) else value for key, value in config.items()}
@@ -995,17 +996,21 @@ def hsapiens_config_without(tmp_path, prefixes, keys="removed"):
     configfile.write_text(yaml.safe_dump(config))
     snakefile = tmp_path / "Snakefile.smk"
     snakefile.write_text(f'configfile: "{configfile}"\n\n'
-                         f'include: "{os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_mytranscripts.smk")}"\n')
+                         f'include: "{os.path.join(ISOANNOT_DIR, "config", "generic", f"Snakefile_{database}.smk")}"\n')
     return str(snakefile), str(configfile)
+
+
+# The two addresses of the RefSeq database. NCBI's table of chromosome names (refseq_chr_accessions) is not one of them
+REFSEQ_DATABASE = ("refseq_gtf", "refseq_proteins")
 
 
 @pytest.mark.parametrize("keys", ["removed", "empty"])
 def test_dry_run_only_ensembl(dry_run, tmp_path, synthetic_dir, keys):
     """
-    A long-read run with Ensembl and no RefSeq: no RefSeq file is downloaded, the scripts get no chromosome
-    table and no RefSeq proteins, and the ORFs of SQANTI3 also place the UniProt entries. The miRNA layer
-    needs the chromosome table of NCBI, so it is left out. RefSeq keys without a value (refseq_gtf:) plan
-    the same run as no RefSeq keys.
+    A long-read run with Ensembl and no RefSeq key at all: no RefSeq file is downloaded, the scripts get no
+    chromosome table and no RefSeq proteins, and the ORFs of SQANTI3 also place the UniProt entries. The miRNA
+    layer needs the chromosome table of NCBI, which is gone with the other keys, so it is left out. RefSeq keys
+    without a value (refseq_gtf:) plan the same run as no RefSeq keys.
     """
     snakefile, configfile = hsapiens_config_without(tmp_path, ("refseq_",), keys)
     result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", snakefile=snakefile, configfile=configfile)
@@ -1027,11 +1032,34 @@ def test_dry_run_only_ensembl(dry_run, tmp_path, synthetic_dir, keys):
 
 
 @pytest.mark.parametrize("keys", ["removed", "empty"])
+def test_dry_run_only_ensembl_keeps_the_mirna_layer(dry_run, tmp_path, synthetic_dir, keys):
+    """
+    A long-read run with Ensembl, without the two RefSeq addresses and with NCBI's table of chromosome names: the
+    table alone is not "some of the RefSeq addresses", and the miRNA layer, which needs it and the miRWalk keys,
+    is kept. Nothing else of RefSeq is downloaded.
+    """
+    snakefile, configfile = hsapiens_config_without(tmp_path, REFSEQ_DATABASE, keys)
+    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", snakefile=snakefile, configfile=configfile)
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert [rule for rule in jobs if "refseq" in rule] == ["get_refseq_acc"]
+    for rule in ("layer_mirna_bs", "get_mirna_bs_annotation", "run_mirwalk2gen", "get_mirwalk", "get_gtf_mirwalk", "chromosome_names"):
+        assert jobs[rule] == 1, rule
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    assert (f"--genome {config_dir}/ensembl/Homo_sapiens.GRCh38.dna.primary_assembly.fa --ncbi_table {config_dir}/refseq/chr2acc --user_table "
+            f"--output {config_dir}/chromosome_names.tsv ") in planned_command(result.stdout, "chromosome_names.py")
+    assert f"--chr_ref {config_dir}/chromosome_names.tsv " in planned_command(result.stdout, "mirna_bs_genomic_coord.py")
+    assert "--refseq_fasta --ensembl_fasta " in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert not [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
+
+
+@pytest.mark.parametrize("keys", ["removed", "empty"])
 def test_dry_run_only_refseq(dry_run, tmp_path, synthetic_dir, keys):
     """
     A long-read run with RefSeq and no Ensembl: the user gives the genome, and the reference of SQANTI3 is the
-    RefSeq GTF with the chromosome names of the genome. GO and Reactome are left out. Ensembl keys without a
-    value plan the same run as no Ensembl keys.
+    RefSeq GTF with the chromosome names of the genome. GO and Reactome are kept, because BioMart does not need
+    the Ensembl files: the gene of an isoform is then the gene name of RefSeq, so it is looked for by name.
+    Ensembl keys without a value plan the same run as no Ensembl keys.
     """
     snakefile, configfile = hsapiens_config_without(tmp_path, ("ensembl_",), keys)
     genome = synthetic_dir / "genome.fa"
@@ -1040,8 +1068,12 @@ def test_dry_run_only_refseq(dry_run, tmp_path, synthetic_dir, keys):
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert not [rule for rule in jobs if "ensembl" in rule]
-    assert "layer_go" not in jobs and "layer_reactome" not in jobs and "get_biomart_table" not in jobs
+    assert jobs["layer_go"] == 1 and jobs["layer_reactome"] == 1 and jobs["get_biomart_table"] == 1
     assert jobs["layer_mirna_bs"] == 1 and jobs["layer_uniprot"] == 1
+    assert " --db mytranscripts --gene_column name --biomart_table " in planned_command(result.stdout, "layer_go.py")
+    assert " --db mytranscripts --gene_column name --biomart_table " in planned_command(result.stdout, "layer_reactome.py")
+    # No Ensembl GTF, so no release to compare with the one of BioMart
+    assert "--ensembl_gtf_url" not in planned_command(result.stdout, "save_biomart_tables.py")
     config_dir = f"{tmp_path}/data/Hsapiens/config"
     assert (f"--gtfs {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf --chr_ref {config_dir}/chromosome_names.tsv "
             f"--output {config_dir}/custom/reference_annotation.gtf ") in planned_command(result.stdout, "merge_reference_gtfs.py")
@@ -1053,8 +1085,59 @@ def test_dry_run_only_refseq(dry_run, tmp_path, synthetic_dir, keys):
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert f"--refseq_fasta {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_protein.faa --ensembl_fasta --uniprot_parsed " in coordinates
     assert "--extra_fasta " in coordinates
-    warnings = [line.split(":")[1].strip() for line in result.stderr.splitlines() if line.startswith("WARNING")]
-    assert warnings == ["The GO layer is left out", "The Reactome layer is left out"]
+    assert not [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
+
+
+@pytest.mark.parametrize("config, kept", [([], False), (["biomart_table=TABLE"], True)])
+def test_dry_run_only_refseq_without_biomart(dry_run, tmp_path, synthetic_dir, config, kept):
+    """
+    Without the BioMart dataset of the species, the GO and Reactome layers of a run are left out with one warning
+    each, instead of a BioMart query without a dataset in the middle of the run. A table on disk keeps them.
+    """
+    snakefile, configfile = hsapiens_config_without(tmp_path, ("ensembl_", "biomart_"))
+    table = tmp_path / "genes_and_go.tsv"
+    table.write_text("Gene stable ID\tGene name\tGO term accession\tGO term name\tGO domain\n")
+    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", f"genome_fasta={synthetic_dir / 'genome.fa'}",
+                     *[value.replace("TABLE", str(table)) for value in config], snakefile=snakefile, configfile=configfile)
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert "get_biomart_table" not in jobs
+    assert ("layer_go" in jobs, "layer_reactome" in jobs, "get_reactome" in jobs) == (kept, kept, kept)
+    warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
+    if kept:
+        assert not warnings
+        assert f" --gene_column name --biomart_table {table} " in planned_command(result.stdout, "layer_go.py")
+    else:
+        assert warnings == [
+            f"WARNING: The {layer} layer is left out: it reads a table of genes and GO terms, and the configuration has no "
+            f"biomart_dataset (the BioMart dataset of the species) and no biomart_table (a table on disk)."
+            for layer in ("GO", "Reactome")]
+
+
+def test_dry_run_no_database_with_a_table_of_the_user(dry_run_no_database, tmp_path):
+    """
+    A run with no database and a table of genes and GO terms of the user (biomart_table): the GO layer is kept,
+    and the gene of an isoform, which is the gene ID the user wrote in the annotation, is looked for in both gene
+    columns. Reactome also needs the name of the species, which chooses the pathways of its file.
+    """
+    table = tmp_path / "genes_and_go.tsv"
+    table.write_text("Gene stable ID\tGO term accession\tGO term name\tGO domain\n")
+    asked = [f"biomart_table={table}", "layer_go=si", "reactome=https://host/p/Ensembl2Reactome.txt"]
+    result = dry_run_no_database(*asked)
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert jobs["layer_go"] == 1 and "get_biomart_table" not in jobs
+    assert "layer_reactome" not in jobs and "get_reactome" not in jobs
+    assert f" --db mytranscripts --gene_column any --biomart_table {table} " in planned_command(result.stdout, "layer_go.py")
+    assert ("WARNING: The Reactome layer is left out: the pathways of the Reactome file are chosen by the name of the "
+            "species (species: a scientific name, such as Danio rerio).") in result.stderr.splitlines()
+    assert "The GO layer is left out" not in result.stderr
+
+    result = dry_run_no_database(*asked, "species=Danio rerio")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert job_counts(result.stdout)["layer_reactome"] == 1
+    assert (f" --species 'Danio rerio' --db mytranscripts --gene_column any --biomart_table {table} "
+            in planned_command(result.stdout, "layer_reactome.py"))
 
 
 @pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
@@ -1117,8 +1200,16 @@ def test_dry_run_some_empty_database_keys_stop(dry_run, synthetic_dir):
     """A database with only some of its keys empty is a mistake, and the message names the keys."""
     result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", "refseq_gtf=")
     assert result.returncode != 0
-    assert ("ERROR: The configuration has refseq_chr_accessions, refseq_proteins but not refseq_gtf. Give all the refseq "
+    assert ("ERROR: The configuration has refseq_proteins but not refseq_gtf. Give all the refseq "
             "addresses of the species, or none of them to run without that database.") in " ".join((result.stdout + result.stderr).split())
+    assert "Job stats:" not in result.stdout
+
+
+def test_dry_run_refseq_without_the_table_of_ncbi_stops(dry_run, synthetic_dir):
+    """The RefSeq annotation is read with NCBI's table of chromosomes, so a run with RefSeq and without it stops at the start."""
+    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", "refseq_chr_accessions=")
+    assert result.returncode != 0
+    assert "ERROR: The configuration has the RefSeq addresses but no refseq_chr_accessions" in result.stdout + result.stderr
     assert "Job stats:" not in result.stdout
 
 
@@ -1169,18 +1260,86 @@ def test_dry_run_genome_fasta_with_ensembl_stops(dry_run, synthetic_dir):
     assert "ERROR: genome_fasta is for runs without the Ensembl database." in result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("database", ["ensembl", "refseq"])
-def test_dry_run_reference_modes_need_both_databases(dry_run, tmp_path, database):
-    """The reference modes still need the files of both databases, and say so instead of a KeyError."""
-    import yaml
-    with open(os.path.join(ISOANNOT_DIR, "config", database, "hsapiens", "config.yaml")) as handle:
-        config = {key: value for key, value in yaml.safe_load(handle).items() if not key.startswith("refseq_")}
-    configfile = tmp_path / "config.yaml"
-    configfile.write_text(yaml.safe_dump(config))
-    snakefile = tmp_path / "Snakefile.smk"
-    snakefile.write_text(f'configfile: "{configfile}"\n\n'
-                         f'include: "{os.path.join(ISOANNOT_DIR, "config", "generic", f"Snakefile_{database}.smk")}"\n')
-    result = dry_run(database, snakefile=str(snakefile), configfile=str(configfile))
+@pytest.mark.parametrize("keys, names_table", [(("refseq_",), False), (REFSEQ_DATABASE, True)])
+def test_dry_run_ensembl_mode_without_refseq(dry_run, tmp_path, keys, names_table):
+    """
+    --database ensembl with the Ensembl addresses alone: nothing of the RefSeq database is downloaded, and the
+    UniProt entries are placed through the Ensembl proteins. GO and Reactome are kept. The miRNA layer is kept
+    when the configuration still has NCBI's table of chromosome names, and left out with one warning without it;
+    referenceSQANTI.py then takes the sequences of the genome as the chromosomes.
+    """
+    snakefile, configfile = hsapiens_config_without(tmp_path, keys, database="ensembl")
+    result = dry_run("ensembl", snakefile=snakefile, configfile=configfile)
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert [rule for rule in jobs if "refseq" in rule] == (["get_refseq_acc"] if names_table else [])
+    for rule in ("run_refsqanti", "layer_go", "layer_reactome", "layer_uniprot", "layer_repeatmasker", "layer_nls",
+                 "layer_interproscan", "layer_utrscan", "reference_protein_assoc", "renameFeatures"):
+        assert jobs[rule] == 1, rule
+    assert ("layer_mirna_bs" in jobs, "chromosome_names" in jobs) == (names_table, names_table)
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    chr_ref = f"--chr_ref {config_dir}/chromosome_names.tsv " if names_table else "--chr_ref "
+    assert f"{chr_ref}--database ensembl " in planned_command(result.stdout, "referenceSQANTI.py")
+    coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert f"--refseq_fasta --ensembl_fasta {config_dir}/ensembl/Homo_sapiens.GRCh38.pep.all.fa " in coordinates
+    assert f"--refseq_gtf --ensembl_gtf {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf " in coordinates
+    assert coordinates.endswith(f"{chr_ref}--biomart_host e115.ensembl.org --anchor links &> {tmp_path}/logs/Hsapiens/get_genomic_coordinates.log")
+    assert "--refseq_fasta --ensembl_gtf " in planned_command(result.stdout, "parse_protein_databases.py")
+    assert " --db ensembl --biomart_table " in planned_command(result.stdout, "layer_go.py")
+    warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
+    assert warnings == ([] if names_table else [
+        "WARNING: The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no refseq_chr_accessions."])
+
+
+def test_dry_run_refseq_mode_without_ensembl(dry_run, tmp_path, synthetic_dir):
+    """
+    --database refseq with the RefSeq addresses alone: the genome is the one of the user, the table of chromosome
+    names gives the RefSeq annotation the names of that genome, and nothing is downloaded from Ensembl's FTP.
+    Every layer is kept: GO and Reactome look the gene up by its name in the BioMart table, as with Ensembl.
+    """
+    snakefile, configfile = hsapiens_config_without(tmp_path, ("ensembl_",), database="refseq")
+    genome = synthetic_dir / "genome.fa"
+    result = dry_run("refseq", f"genome_fasta={genome}", snakefile=snakefile, configfile=configfile)
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert not [rule for rule in jobs if "ensembl" in rule]
+    for rule in ("run_refsqanti", "prepare_refseq_transcripts", "layer_go", "layer_reactome", "get_biomart_table", "layer_uniprot",
+                 "layer_mirna_bs", "layer_repeatmasker", "layer_nls", "layer_interproscan", "layer_utrscan", "renameFeatures"):
+        assert jobs[rule] == 1, rule
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    names = f"{config_dir}/chromosome_names.tsv"
+    gtf = f"{config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf"
+    assert (f"--genome {genome} --ncbi_table {config_dir}/refseq/chr2acc --user_table --all_sequences --output {names} "
+            in planned_command(result.stdout, "chromosome_names.py"))
+    assert f"--gtf_file {gtf} --reference_file {genome} --chr_ref {names} --database refseq " in planned_command(result.stdout, "referenceSQANTI.py")
+    assert f"--gtf {gtf} --genome {genome} --chr_ref {names} " in planned_command(result.stdout, "transcripts_from_genome.py")
+    assert f"--chr_ref {names} " in planned_command(result.stdout, "layer_exons.py")
+    coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert f"--refseq_fasta {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_protein.faa --ensembl_fasta --uniprot_parsed " in coordinates
+    assert f"--refseq_gtf {gtf} --ensembl_gtf --output_protein " in coordinates
+    assert " --db refseq --biomart_table " in planned_command(result.stdout, "layer_go.py")
+    assert "--ensembl_gtf_url" not in planned_command(result.stdout, "save_biomart_tables.py")
+    assert not [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
+
+
+@pytest.mark.parametrize("database, removed, config, message", [
+    ("ensembl", ("ensembl_",), [],
+     "ERROR: --database ensembl annotates the transcripts of that database, and the configuration has no "
+     "ensembl_reference, ensembl_gtf, ensembl_proteins. Only --database mytranscripts runs without them."),
+    ("refseq", ("refseq_",), [],
+     "ERROR: --database refseq annotates the transcripts of that database, and the configuration has no "
+     "refseq_gtf, refseq_proteins. Only --database mytranscripts runs without them."),
+    ("refseq", ("ensembl_",), [],
+     "ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: --genome genome.fa"),
+    ("refseq", ("ensembl_gtf",), [],
+     "ERROR: The configuration has ensembl_reference, ensembl_proteins but not ensembl_gtf."),
+    ("ensembl", ("refseq_chr",), [],
+     "ERROR: The configuration has the RefSeq addresses but no refseq_chr_accessions"),
+])
+def test_dry_run_reference_modes_say_what_is_missing(dry_run, tmp_path, database, removed, config, message):
+    """A reference mode needs its own database, and a run without the Ensembl genome needs the genome of the user."""
+    snakefile, configfile = hsapiens_config_without(tmp_path, removed, database=database)
+    result = dry_run(database, *config, snakefile=snakefile, configfile=configfile)
     assert result.returncode != 0
-    assert (f"ERROR: --database {database} needs the Ensembl and RefSeq addresses of the species, and the configuration has no "
-            f"refseq_chr_accessions, refseq_gtf, refseq_proteins.") in " ".join((result.stdout + result.stderr).split())
+    assert message in " ".join((result.stdout + result.stderr).split())
+    assert "Job stats:" not in result.stdout

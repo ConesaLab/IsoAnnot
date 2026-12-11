@@ -86,7 +86,112 @@ def test_layer_go_rejects_a_table_that_is_not_saved_by_isoannot(run_script, synt
     result = run_script("layer_go.py", "--classification_file", synthetic_dir / "ensembl_sqanti_classification.txt",
                         "--db", "ensembl", "--biomart_table", table, "--output", tmp_path / "layer_go.gtf")
     assert result.returncode != 0
-    assert "is not a saved BioMart table: columns Gene stable ID, Gene name, GO term accession, GO term name, GO domain are missing" in result.stderr
+    assert "is not a saved BioMart table: columns Gene name, GO term accession, GO term name, GO domain are missing" in result.stderr
+    assert "layer_go reads a tab-separated table with the columns Gene name, GO term accession, GO term name, GO domain" in result.stderr
+
+
+def classification_with_gene(synthetic_dir, tmp_path, gene):
+    """The synthetic classification with another gene for its two SYNA transcripts, as another annotation would name it."""
+    classification = tmp_path / "classification.txt"
+    classification.write_text((synthetic_dir / "ensembl_sqanti_classification.txt").read_text().replace("\tSYNA\t", f"\t{gene}\t"))
+    return classification
+
+
+NUCLEUS_LINES = [f"{transcript}\tGeneOntology\tC\t.\t.\t.\t.\t.\tID=GO:0005634; Name=nucleus"
+                 for transcript in ["ENST00000000001", "ENST00000000002"]]
+
+
+def test_layer_go_gene_column_name_in_a_long_read_run(run_script, synthetic_dir, tmp_path):
+    """
+    A long-read run with RefSeq and no Ensembl: SQANTI3 gives the gene name of RefSeq, so --gene_column name
+    looks it up in Gene name, where --db mytranscripts alone would look for an Ensembl gene ID and find nothing.
+    """
+    classification = synthetic_dir / "ensembl_sqanti_classification.txt"
+    output = tmp_path / "layer_go.gtf"
+    result = run_script("layer_go.py", "--classification_file", classification, "--db", "mytranscripts",
+                        "--biomart_table", write_table(tmp_path), "--output", output)
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == ""
+    assert "The layer is empty: no gene of the classification was found in the column Gene stable ID" in result.stderr
+
+    result = run_script("layer_go.py", "--classification_file", classification, "--db", "mytranscripts", "--gene_column", "name",
+                        "--biomart_table", write_table(tmp_path), "--output", output)
+    assert result.returncode == 0, result.stderr
+    assert len(output.read_text().splitlines()) == 4
+    assert "1 of the 4 genes of the classification got lines in the layer. They were looked for in the column Gene name" in result.stderr
+
+
+@pytest.mark.parametrize("gene, table, lines", [
+    # The gene ID of the annotation of the user is in the first column, and the table has no gene names
+    ("MYGENE1", "Gene stable ID\tGO term accession\tGO term name\tGO domain\nMYGENE1\tGO:0005634\tnucleus\tcellular_component\n", NUCLEUS_LINES),
+    # A table with gene names only, for an annotation whose gene IDs are the names
+    ("SYNA", "Gene name\tGO term accession\tGO term name\tGO domain\nSYNA\tGO:0005634\tnucleus\tcellular_component\n", NUCLEUS_LINES),
+    # A saved BioMart table and an annotation with Ensembl gene IDs: the ID is found first, so the terms of the
+    # other gene ID with the same name are not added
+    ("ENSG00000099999", SAVED_TABLE, NUCLEUS_LINES),
+    # GENCODE writes the gene ID with its version
+    ("ENSG00000099999.4", SAVED_TABLE, NUCLEUS_LINES),
+    ("OTHER", SAVED_TABLE, []),
+])
+def test_layer_go_gene_column_any(run_script, synthetic_dir, tmp_path, gene, table, lines):
+    """A run with the annotation of the user alone: its gene is looked for in Gene stable ID and then in Gene name."""
+    output = tmp_path / "layer_go.gtf"
+    result = run_script("layer_go.py", "--classification_file", classification_with_gene(synthetic_dir, tmp_path, gene),
+                        "--db", "mytranscripts", "--gene_column", "any", "--biomart_table", write_table(tmp_path, table), "--output", output)
+    assert result.returncode == 0, result.stderr
+    assert output.read_text().splitlines() == lines
+
+
+@pytest.mark.parametrize("gene_column, table, message", [
+    ("any", "gene\tGO term accession\tGO term name\tGO domain\n", "has no column with the genes: Gene stable ID (the gene IDs of the annotation of the run) or Gene name."),
+    ("any", "Gene stable ID\tGO term accession\n", "columns GO term name, GO domain are missing"),
+    ("name", "Gene stable ID\tGO term accession\tGO term name\tGO domain\n", "columns Gene name are missing"),
+])
+def test_layer_go_stops_on_a_table_without_its_columns(run_script, synthetic_dir, tmp_path, gene_column, table, message):
+    output = tmp_path / "layer_go.gtf"
+    result = run_script("layer_go.py", "--classification_file", synthetic_dir / "ensembl_sqanti_classification.txt",
+                        "--db", "mytranscripts", "--gene_column", gene_column, "--biomart_table", write_table(tmp_path, table), "--output", output)
+    assert result.returncode != 0
+    assert message in result.stderr
+
+
+REACTOME_FILE = ("ENSG00000000001\tR-HSA-1\thttps://reactome.org/R-HSA-1\tPathway one\tTAS\tHomo sapiens\n"
+                 "ENSG00000099999\tR-HSA-9\thttps://reactome.org/R-HSA-9\tPathway nine\tTAS\tHomo sapiens\n")
+
+
+@pytest.mark.parametrize("gene, gene_column, pathways", [
+    # By gene name, as in a long-read run with RefSeq: the pathways of the two Ensembl genes named SYNA
+    ("SYNA", "name", ["R-HSA-1", "R-HSA-9"]),
+    ("SYNA", "any", ["R-HSA-1", "R-HSA-9"]),
+    ("ENSG00000099999", "any", ["R-HSA-9"]),
+    ("ENSG00000099999.4", "any", ["R-HSA-9"]),
+    ("ENSG00000099999", "name", []),
+    # The Reactome file names its genes by Ensembl gene ID: a gene ID of the user that the table does not pair with one gets nothing
+    ("MYGENE1", "any", []),
+])
+def test_layer_reactome_gene_column(run_script, synthetic_dir, tmp_path, gene, gene_column, pathways):
+    reactome = tmp_path / "Ensembl2Reactome.txt"
+    reactome.write_text(REACTOME_FILE)
+    output = tmp_path / "layer_reactome.gtf"
+    result = run_script("layer_reactome.py", "--reactome_file", reactome,
+                        "--classification_file", classification_with_gene(synthetic_dir, tmp_path, gene),
+                        "--species", "Homo sapiens", "--db", "mytranscripts", "--gene_column", gene_column,
+                        "--biomart_table", write_table(tmp_path), "--output", output)
+    assert result.returncode == 0, result.stderr
+    assert [line.split("ID=")[1].split(";")[0] for line in output.read_text().splitlines()] == pathways * 2
+
+
+def test_layer_reactome_needs_both_gene_columns(run_script, synthetic_dir, tmp_path):
+    """The Reactome file is read by Ensembl gene ID, so a table without that column cannot feed the layer."""
+    reactome = tmp_path / "Ensembl2Reactome.txt"
+    reactome.write_text(REACTOME_FILE)
+    table = write_table(tmp_path, "Gene name\tGO term accession\tGO term name\tGO domain\nSYNA\tGO:0005634\tnucleus\tcellular_component\n")
+    result = run_script("layer_reactome.py", "--reactome_file", reactome,
+                        "--classification_file", synthetic_dir / "ensembl_sqanti_classification.txt",
+                        "--species", "Homo sapiens", "--db", "mytranscripts", "--gene_column", "any",
+                        "--biomart_table", table, "--output", tmp_path / "layer_reactome.gtf")
+    assert result.returncode != 0
+    assert "columns Gene stable ID are missing. layer_reactome reads a tab-separated table with the columns Gene stable ID, Gene name" in result.stderr
 
 
 def test_save_biomart_table_writes_what_the_layers_read(tmp_path):

@@ -49,14 +49,16 @@ def is_feature_enabled(key, default=True):
 
 
 # A run uses a database when the species config has its addresses. A long-read run (mytranscripts) can use both
-# databases, one or none, and the user's custom annotation takes the place of what is missing. The reference
-# modes (ensembl, refseq) still need both
+# databases, one or none, and the user's custom annotation takes the place of what is missing. A reference
+# mode (ensembl, refseq) needs its own database, and uses the other one when the configuration has it.
+# NCBI's table of chromosome names (refseq_chr_accessions) is not one of the RefSeq addresses: the miRNA layer
+# of a run without RefSeq reads it too
 DATABASE_KEYS = {"ensembl": ["ensembl_reference", "ensembl_gtf", "ensembl_proteins"],
-                 "refseq": ["refseq_chr_accessions", "refseq_gtf", "refseq_proteins"]}
+                 "refseq": ["refseq_gtf", "refseq_proteins"]}
 
 # A database is switched off by giving its keys without a value (refseq_gtf: in the YAML, or --config refseq_gtf=),
 # which is read as None. The download rules expect a text, so an address without a value becomes an empty text
-for key in DATABASE_KEYS["ensembl"] + DATABASE_KEYS["refseq"] + ["ensembl_cdna", "refseq_cdna"]:
+for key in DATABASE_KEYS["ensembl"] + DATABASE_KEYS["refseq"] + ["refseq_chr_accessions", "ensembl_cdna", "refseq_cdna"]:
     if key in config and config[key] is None:
         config[key] = ""
 
@@ -68,11 +70,18 @@ def has_database(name):
                  f"Give all the {name} addresses of the species, or none of them to run without that database.")
     return bool(given)
 
-if db in ("ensembl", "refseq"):
-    missing_keys = [key for keys in DATABASE_KEYS.values() for key in keys if not config.get(key)]
-    if missing_keys:
-        sys.exit(f"ERROR: --database {db} needs the Ensembl and RefSeq addresses of the species, and the configuration "
-                 f"has no {', '.join(missing_keys)}. Only --database mytranscripts runs with one database or with none.")
+def _of_the_databases(files):
+    """Of a dictionary with one entry per database, the entries of the databases of the run."""
+    return {database: database_files for database, database_files in files.items() if has_database(database)}
+
+if db in ("ensembl", "refseq") and not has_database(db):
+    sys.exit(f"ERROR: --database {db} annotates the transcripts of that database, and the configuration has no "
+             f"{', '.join(DATABASE_KEYS[db])}. Only --database mytranscripts runs without them.")
+
+# prepare_refseq_gtf reads it to know which sequences of the RefSeq annotation are chromosomes
+if has_database("refseq") and not config.get("refseq_chr_accessions"):
+    sys.exit("ERROR: The configuration has the RefSeq addresses but no refseq_chr_accessions: the address of NCBI's "
+             "table of the chromosomes of the assembly (chr2acc), which the RefSeq annotation is read with.")
 
 def user_genome():
     """The genome FASTA of the user (genome_fasta). A run without the Ensembl database needs it."""
@@ -116,10 +125,14 @@ def unavailable_layers():
     with a warning, instead of stopping the run in the middle.
     """
     reasons = {}
-    if not has_database("ensembl"):
-        for key, layer in [("layer_go", "GO"), ("reactome", "Reactome")]:
-            if is_feature_enabled(key, False):
-                reasons[key] = f"The {layer} layer is left out: BioMart gives its terms by Ensembl gene, and this run has no Ensembl annotation."
+    # BioMart is a web service: it gives the table of any species of Ensembl, also to a run without the Ensembl files
+    for key, layer in [("layer_go", "GO"), ("reactome", "Reactome")]:
+        if is_feature_enabled(key, False) and not (config.get("biomart_table") or config.get("biomart_dataset")):
+            reasons[key] = (f"The {layer} layer is left out: it reads a table of genes and GO terms, and the configuration has no "
+                            f"biomart_dataset (the BioMart dataset of the species) and no biomart_table (a table on disk).")
+    if is_feature_enabled("reactome", False) and "reactome" not in reasons and not config.get("species"):
+        reasons["reactome"] = ("The Reactome layer is left out: the pathways of the Reactome file are chosen by the name of the "
+                               "species (species: a scientific name, such as Danio rerio).")
     if config.get("mirna_regions_to_use"):
         missing = [key for key in ("mirwalk_urls", "rna_fasta_mirwalk", "gtf_mirwalk", "refseq_chr_accessions") if not config.get(key)]
         if missing:
@@ -131,6 +144,18 @@ def unavailable_layers():
         reasons["repeat_masker"] = ("The RepeatMasker layer is left out: RepeatMasker needs the species (species: a name that "
                                     "Dfam knows, such as Danio rerio).")
     return reasons
+
+def biomart_gene_column():
+    """
+    The column of the BioMart table where layer_go.py and layer_reactome.py look for the gene of an isoform, when it
+    is not the one of the mode: the Ensembl gene ID in a long-read run and the gene name in the reference modes.
+    A long-read run without the Ensembl annotation has no Ensembl gene IDs. With RefSeq, SQANTI3 gives the gene_id
+    of the RefSeq annotation, which is the gene name. With the annotation of the user alone it is the gene ID the
+    user wrote, which can be either, so both columns are tried.
+    """
+    if db != "mytranscripts" or has_database("ensembl"):
+        return ""
+    return " --gene_column name" if has_database("refseq") else " --gene_column any"
 
 skipped_layers = unavailable_layers()
 for reason in skipped_layers.values():
@@ -1551,12 +1576,13 @@ rule layer_go:
     output:
         _output_layer_db("layer_go", lambda x: config.get("biomart_dataset", []))
     params:
-        db=config.get("db")
+        db=config.get("db"),
+        gene_column=biomart_gene_column()
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_go.log")
     shell:
         """
-        {install_dir}/scripts/layer_go.py --classification_file {input.classification_file} --output {output} --db {params.db} --biomart_table {input.biomart_table} &> {log}
+        {install_dir}/scripts/layer_go.py --classification_file {input.classification_file} --output {output} --db {params.db}{params.gene_column} --biomart_table {input.biomart_table} &> {log}
         """
 
 
@@ -1637,14 +1663,15 @@ rule layer_reactome:
         biomart_table=select_biomart_table
     params:
         species=config.get("species") or "",
-        db=config.get("db")
+        db=config.get("db"),
+        gene_column=biomart_gene_column()
     output:
         _output_layer_db("layer_reactome", external_rule=rules.get_reactome.output)
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_reactome.log")
     shell:
         """
-        {install_dir}/scripts/layer_reactome.py --reactome_file {input.reactome_file} --classification_file {input.classification_file} --species {params.species:q} --db {params.db} --biomart_table {input.biomart_table} --output {output} &> {log}
+        {install_dir}/scripts/layer_reactome.py --reactome_file {input.reactome_file} --classification_file {input.classification_file} --species {params.species:q} --db {params.db}{params.gene_column} --biomart_table {input.biomart_table} --output {output} &> {log}
         """
 
 

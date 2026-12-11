@@ -12,7 +12,7 @@ Reactome entries).
 
 import argparse, sys, os, logging, csv
 import pandas as pd
-from IsoAnnot import openfile, read_biomart_table
+from IsoAnnot import openfile, read_biomart_table, biomart_gene_columns, rows_of_gene, log_genes_found, BIOMART_GENE_COLUMNS
 from t2goAnnotationFile import get_structural_classification_df
 
 
@@ -55,6 +55,8 @@ def main():
         parser.add_argument('--species', nargs=None, required=True)
         parser.add_argument('--db', nargs=None, required=True)
         parser.add_argument('--biomart_table', required=True, help='Table written by save_biomart_tables.py, with the BioMart answer of the Ensembl release in use')
+        parser.add_argument('--gene_column', choices=list(BIOMART_GENE_COLUMNS), default=None,
+                            help='Where the gene of an isoform is looked for: id (Gene stable ID), name (Gene name) or any (the ID, then the name). By default, id with --db mytranscripts and name otherwise')
 
         args = parser.parse_args()
 
@@ -66,34 +68,36 @@ def main():
 
         # Get ENSG-Gene_name conversion from the BioMart table and connect it with
         # the reactome dataframe
-        gene_name_table = read_biomart_table(args.biomart_table, "layer_reactome")[['Gene stable ID', 'Gene name']].drop_duplicates()
+        # The Reactome file names the genes by their Ensembl gene ID, so the table always needs both columns
+        gene_name_table = read_biomart_table(args.biomart_table, "layer_reactome", ['Gene stable ID', 'Gene name'])[['Gene stable ID', 'Gene name']].drop_duplicates()
         gene_name_table.rename(columns={'Gene stable ID': 'ensembl_gene_id', 'Gene name': 'gene_name'}, inplace=True)
         gene_name_table = gene_name_table.dropna()
         reactome_info = pd.merge(reactome_info, gene_name_table, how='inner', on='ensembl_gene_id')
         
         # Select the appropriate gene identifier column based on the database choice
-        if args.db == "mytranscripts":
-            gene_column = "ensembl_gene_id"
-        else:
-            gene_column = "gene_name"
+        table_columns = biomart_gene_columns(args.db, args.gene_column)
+        gene_columns = [{"Gene stable ID": "ensembl_gene_id", "Gene name": "gene_name"}[column] for column in table_columns]
         # Reactome lists a gene-pathway pair once per evidence code (IEA, TAS), and a gene name can have
         # several Ensembl IDs, so the same pathway was written several times for one transcript
-        reactome_info = reactome_info.drop_duplicates([gene_column, "reactome_ID"])
+        reactome_tables = [(gene_column, reactome_info.drop_duplicates([gene_column, "reactome_ID"])) for gene_column in gene_columns]
 
         # For each transcript, annotate Reactome entries linked to its associated gene 
         with open(args.output, "w") as output_file:
             logging.info(f"Starting Reactome conversion to GTF {args.output}")
             output_file_tsv = csv.writer(output_file, delimiter="\t")
+            genes_found = set()
             for transcript, info in transcript_info.items():
-                select_gene = reactome_info.loc[reactome_info[gene_column] == info["ref_gene_name"]]
+                select_gene = rows_of_gene(reactome_tables, info["ref_gene_name"], without_version=args.gene_column == "any")
                 if select_gene.empty:
                     continue
+                genes_found.add(info["ref_gene_name"])
                 select_gene_dict = select_gene.to_dict(orient="records")
                 for record in select_gene_dict:  
                     reactome_id = record["reactome_ID"]
                     pathway = record["pathway"]
                     write_output(transcript,reactome_id, pathway, output_file_tsv)
-
+        log_genes_found("layer_reactome", len(genes_found), {info["ref_gene_name"] for info in transcript_info.values()},
+                        table_columns, args.biomart_table)
 
     except Exception as ex:
         logging.error(str(ex), exc_info=True)
