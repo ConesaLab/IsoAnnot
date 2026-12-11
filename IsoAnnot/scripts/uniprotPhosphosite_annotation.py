@@ -18,11 +18,21 @@ from IsoAnnot import openfile, strand_table, get_consecutive_parts, argparse_nul
 from Bio.SeqFeature import SeqFeature, FeatureLocation
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
-from uniprotPhosphosite_genomicCoordinates import get_fasta_sequences
+from uniprotPhosphosite_genomicCoordinates import get_fasta_sequences, feature_in_alternative_cds
 from CoordinateMapper.CoordinateMapper import CoordinateMapper
 
 # Size of the genomic bins used to find the motifs that overlap a transcript
 MOTIF_BIN_SIZE = 100000
+
+# Notes at the end of the Desc of the features that do not come from a protein matched to UniProt by its ID or
+# by its whole sequence. They are in Desc, which tappAS shows, and not in ID, which it reads as an identifier
+FRAGMENT_NOTE = " (from a fragment of UniProt {uniprot_id})"
+POSITION_NOTE = " (placed by genome position)"
+TRANSFER_NOTE_REGEX = re.compile(r" \((from a fragment of UniProt \S+|placed by genome position)\)$")
+# Matches of the protein match table that leave a protein without features
+NO_MATCH = ("none", "several_fragments")
+# Match by ID to an alternative isoform of an entry whose canonical sequence has no protein matched by ID
+ISOFORM_MATCH = "id_isoform"
 
 
 def get_coding_transcripts(classification_filename, protein_sequences):
@@ -248,7 +258,9 @@ def get_uniprot_domains(domaingenomic_filename):
                 'feature': motif_feature_assign.get(motif_type, motif_type),
                 'desc': None,
                 'name': motif_name_assign.get(motif_id, motif_id).title(),
-                'database': database
+                'database': database,
+                # "fragment:<UniProt ID>" in the rows placed through a protein that is a piece of the UniProt one
+                'fragment_of': line[15].split(":", 1)[1] if len(line) > 15 and line[15].startswith("fragment:") else None
             }
 
             try:
@@ -333,6 +345,115 @@ def index_motifs(chrom_domains):
     return(protein_index, bin_index)
 
 
+def index_motifs_by_first_codon(chrom_domains):
+    """
+    Indexes the motifs of each chromosome by the genomic position of their first base, in the direction of
+    their strand. A transcript finds the motifs that start at one of its codons with one lookup per codon.
+
+    Returns:
+        -first_base_index (dict): chromosome -> (strand, position) -> positions of the motifs in the sorted list
+    """
+    first_base_index = {}
+    for chrom_id, motif_records in chrom_domains.items():
+        chrom_index = defaultdict(list)
+        for position, motif_record in enumerate(motif_records):
+            motif_location = motif_record.features[0].location
+            first_base = int(motif_location.end) - 1 if motif_location.strand == -1 else int(motif_location.start)
+            chrom_index[(motif_location.strand, first_base)].append(position)
+        first_base_index[chrom_id] = chrom_index
+
+    return(first_base_index)
+
+
+def read_protein_matches(filename, matches):
+    """
+    Proteins with one of these matches in the table of uniprotPhosphosite_genomicCoordinates.py (--output_match):
+    NO_MATCH for the ones it could not match by ID, by identical sequence or as a piece of one UniProt protein.
+    """
+    with openfile(filename, "rt") as read_handler:
+        return set(row["protein"] for row in csv.DictReader(read_handler, delimiter="\t") if row["match"] in matches)
+
+
+def get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_index, strand, chrom_motifs, chrom_first_bases):
+    """
+    Features that other proteins place inside the coding region of a transcript. The codons of the feature have
+    to be codons of the transcript, one after the other and in the same reading frame (the check of the
+    alternative UniProt isoforms), and the residues have to be the same. The rows say that they were placed by
+    genome position.
+
+    Args:
+        -cds_in_order (list): genomic positions of the CDS, in the order of the protein
+        -cds_index (dict): {genomic position: position in the CDS}
+        -chrom_motifs (list): motifs of the chromosome of the transcript
+        -chrom_first_bases (dict): their index by first base (index_motifs_by_first_codon)
+
+    Returns:
+        -rows (list): (motif annotations, output row)
+    """
+    motif_positions = set()
+    for codon_start in cds_in_order[::3]:
+        motif_positions.update(chrom_first_bases.get((strand, codon_start), []))
+
+    rows = []
+    for motif_record in (chrom_motifs[position] for position in sorted(motif_positions)):
+        motif_bases = sorted(motif_record.features[0].location, reverse=strand < 0)
+        if not feature_in_alternative_cds(motif_bases, cds_index):
+            continue
+        first_aa_position = cds_index[motif_bases[0]] // 3
+        last_aa_position = first_aa_position + len(motif_record.seq)
+        if motif_record.seq == transcript_record.seq[first_aa_position:last_aa_position]:
+            rows.append((motif_record.annotations, [
+                transcript_id, #seqname
+                "UniProtKB/Swiss-Prot_Phosphosite", # source
+                motif_record.annotations.get('feature'), # feature
+                first_aa_position + 1, # start (1-based)
+                last_aa_position, # end
+                ".", # score
+                ".", # strand
+                ".", # frame
+                get_motif_attributes(motif_record.annotations, by_position=True) # attribute
+            ]))
+
+    return(rows)
+
+
+def get_motif_attributes(annotations, by_position=False):
+    """
+    Attributes of a feature in the layer. A feature placed by genome position, or through a protein that is a
+    piece of the UniProt one, says so at the end of its Desc.
+    """
+    note = ""
+    if by_position:
+        note = POSITION_NOTE
+    elif annotations.get("fragment_of"):
+        note = FRAGMENT_NOTE.format(uniprot_id=annotations["fragment_of"])
+
+    return f'ID={annotations["id"]}; Name={annotations["name"]}; Desc={annotations["desc"]}_{annotations["database"]}{note}'
+
+
+def drop_transferred_duplicates(transcript_rows):
+    """
+    Leaves out the rows with a note of transfer that are repeated, or that the transcript also has without the
+    note: a long-read ORF takes the features at its position from every protein, and the ones placed through
+    a piece of a UniProt protein are a repetition of the ones placed through the whole protein. The rows
+    without a note are not touched.
+
+    Args:
+        -transcript_rows (list): (motif annotations, output row) of the features of one transcript
+    """
+    plain_rows = set(tuple(row) for annotations, row in transcript_rows if not TRANSFER_NOTE_REGEX.search(row[8]))
+    kept_rows, seen_rows = [], set()
+    for annotations, row in transcript_rows:
+        without_note = tuple(row[:8] + [TRANSFER_NOTE_REGEX.sub("", row[8])])
+        if without_note != tuple(row):
+            if tuple(row) in seen_rows or without_note in plain_rows:
+                continue
+            seen_rows.add(tuple(row))
+        kept_rows.append((annotations, row))
+
+    return(kept_rows)
+
+
 def drop_phosphosite_duplicates(transcript_rows):
     """
     Leaves out the PhosphoSitePlus rows of a transcript that Swiss-Prot also reports: same feature,
@@ -396,6 +517,11 @@ def main():
         parser.add_argument('--db', nargs=None, required=True)
         parser.add_argument('--protein_association', nargs='?', default=False, required=False, type=argparse_nullable)
         parser.add_argument('--biomart_host', nargs="?", const="https://www.ensembl.org")
+        parser.add_argument('--protein_match', nargs='?', default=None, required=False, type=argparse_nullable,
+                            help="Table of uniprotPhosphosite_genomicCoordinates.py (--output_match). The proteins it leaves "
+                                 "without a match (ensembl and refseq modes), and the ones matched to an alternative UniProt "
+                                 "isoform that get no features through it (every mode), get the features that lie in their "
+                                 "coding region in the same reading frame")
         parser.add_argument('--keep_both_sources', action="store_true",
                             help="Write a modification reported by both Swiss-Prot and PhosphoSitePlus once for each source, instead of only the Swiss-Prot row")
 
@@ -417,6 +543,18 @@ def main():
         protein_assoc = None
         if args.protein_association:
             protein_assoc = read_protein_association(args.protein_association)
+
+        # Proteins that get the features at their position: the ones without a match to UniProt (reference modes;
+        # the novel ORFs of the long-read mode always did) and the ones matched by ID to an alternative isoform,
+        # when that match gives them no feature
+        unmatched_proteins, isoform_proteins = set(), set()
+        if args.protein_match:
+            if args.db.upper() != "MYTRANSCRIPTS":
+                unmatched_proteins = read_protein_matches(args.protein_match, NO_MATCH)
+            isoform_proteins = read_protein_matches(args.protein_match, (ISOFORM_MATCH,))
+            first_base_index = index_motifs_by_first_codon(chrom_domains)
+        transcripts_by_position, isoforms_by_position = set(), set()
+        count_by_position = count_isoforms_by_position = count_other_frame = 0
 
         # Start 
         with open(args.output, "w") as output_file:
@@ -449,6 +587,10 @@ def main():
                     cds_loc_position = sum(cds_locations)
                     cds_cm = CoordinateMapper(SeqFeature(cds_loc_position, type="CDS"))              
 
+                    # The CDS in the order of the protein, to check the reading frame of the features taken by position
+                    cds_in_order = all_transcript_positions[cds_start_offset:cds_end_offset]
+                    cds_index = {gpos: cpos for cpos, gpos in enumerate(cds_in_order)}
+
                     # Select the motifs of the chromosome that this transcript can get
                     transcript_chr = transcript_exons.get('chr')
                     if args.db.upper() == "MYTRANSCRIPTS":
@@ -477,6 +619,15 @@ def main():
                         motif_positions = protein_index[transcript_chr].get(transcript_protein_id, [])
 
                     transcript_rows = []
+                    # A protein without a match to UniProt takes the features that other proteins place inside its
+                    # coding region, as the novel ORFs of the long-read mode do
+                    if args.db.upper() != "MYTRANSCRIPTS" and transcript_protein_id in unmatched_proteins:
+                        transcript_rows = get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_index, transcript_exons_loc.strand,
+                                                               chrom_domains[transcript_chr], first_base_index[transcript_chr])
+                        if transcript_rows:
+                            transcripts_by_position.add(transcript_id)
+                        motif_positions = []
+
                     # The motifs are visited in the order of the chromosome (sorted by start)
                     for motif_record in (chrom_domains[transcript_chr][position] for position in sorted(motif_positions)):
                         motif = motif_record.features[0]
@@ -513,7 +664,7 @@ def main():
                                             transcript_sequence = transcript_record.seq[first_aa_position:last_aa_position]
                                             if motif_record.seq == transcript_sequence:
                                                 annotations = motif_record.annotations
-                                                gtf_attributes = f'ID={annotations["id"]}; Name={annotations["name"]}; Desc={annotations["desc"]}_{annotations["database"]}'
+                                                gtf_attributes = get_motif_attributes(annotations)
 
                                                 transcript_rows.append((annotations, [
                                                     transcript_id, #seqname
@@ -556,8 +707,13 @@ def main():
                                         # Extract the motif sequence and, if it matches the one in the input file, annotate it
                                         transcript_sequence = transcript_record.seq[first_aa_position:last_aa_position]
                                         if motif_record.seq == transcript_sequence:
+                                            # The codons of the feature have to be codons of the ORF: in another reading
+                                            # frame, a feature of one residue can have the same residue by chance
+                                            if not feature_in_alternative_cds(sorted(motif.location, reverse=transcript_exons_loc.strand < 0), cds_index):
+                                                count_other_frame += 1
+                                                continue
                                             annotations = motif_record.annotations
-                                            gtf_attributes = f'ID={annotations["id"]}; Name={annotations["name"]}; Desc={annotations["desc"]}_{annotations["database"]}'
+                                            gtf_attributes = get_motif_attributes(annotations)
                 
                                             transcript_rows.append((annotations, [
                                                 transcript_id, #seqname
@@ -592,7 +748,7 @@ def main():
                                 transcript_sequence = transcript_record.seq[first_aa_position:last_aa_position]
                                 if motif_record.seq == transcript_sequence:
                                     annotations = motif_record.annotations
-                                    gtf_attributes = f'ID={annotations["id"]}; Name={annotations["name"]}; Desc={annotations["desc"]}_{annotations["database"]}'
+                                    gtf_attributes = get_motif_attributes(annotations)
 
                                     transcript_rows.append((annotations, [
                                         transcript_id, #seqname
@@ -606,12 +762,36 @@ def main():
                                         gtf_attributes # attribute
                                 ]))
 
+                    # A protein matched by ID to an alternative UniProt isoform, of an entry whose canonical sequence
+                    # has no protein matched by ID, gets nothing through that match. Only then, it takes the features
+                    # at its position. In the long-read mode the protein is the ORF, named after the isoform
+                    protein_in_table = transcript_id if args.db.upper() == "MYTRANSCRIPTS" else transcript_protein_id
+                    if not transcript_rows and protein_in_table in isoform_proteins:
+                        transcript_rows = get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_index, transcript_exons_loc.strand,
+                                                               chrom_domains[transcript_chr], first_base_index[transcript_chr])
+                        if transcript_rows:
+                            isoforms_by_position.add(transcript_id)
+
+                    transcript_rows = drop_transferred_duplicates(transcript_rows)
+                    if transcript_id in transcripts_by_position:
+                        count_by_position += len(transcript_rows)
+                    if transcript_id in isoforms_by_position:
+                        count_isoforms_by_position += len(transcript_rows)
                     if not args.keep_both_sources:
                         rows_before = len(transcript_rows)
                         transcript_rows = drop_phosphosite_duplicates(transcript_rows)
                         count_both_sources += rows_before - len(transcript_rows)
                     output_file_tsv.writerows(row for annotations, row in transcript_rows)
 
+            if unmatched_proteins:
+                logging.info(f"{len(transcripts_by_position)} transcripts whose protein has no match to UniProt got "
+                             f"{count_by_position} features by genome position")
+            if isoform_proteins:
+                logging.info(f"{len(isoforms_by_position)} transcripts whose protein is matched to an alternative UniProt isoform "
+                             f"that gives it no features got {count_isoforms_by_position} features by genome position")
+            if args.db.upper() == "MYTRANSCRIPTS":
+                logging.info(f"{count_other_frame} features at the position of an ORF that no database has were left out "
+                             f"because they are in another reading frame, with the same residues")
             if not args.keep_both_sources:
                 logging.info(f"{count_both_sources} PhosphoSitePlus modifications were left out because Swiss-Prot reports the same "
                              f"modification at the same position (--keep_both_sources writes both)")
