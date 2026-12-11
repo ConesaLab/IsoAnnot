@@ -676,7 +676,7 @@ def test_uniprot_feature_with_a_note_of_transfer_reaches_the_gff3(synthetic_dir,
     layers = make_layers(run_script, synthetic_dir, classification, tmp_path)
     uniprot = tmp_path / "layer_uniprot.gtf"
     line = "ENST00000000001\tUniProtKB/Swiss-Prot_Phosphosite\tPTM\t{0}\t{0}\t.\t.\t.\tID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt{1}\r\n"
-    uniprot.write_text(line.format(6, "") + line.format(37, " (from a fragment of UniProt P0SYA1)") + line.format(65, " (placed by genome position)"))
+    uniprot.write_text(line.format(6, "") + line.format(37, " (piece of P0SYA1)") + line.format(65, " (by position)"))
     result = run_script("t2goAnnotationFile.py", "--classification_file", classification, "--input_transcripts", layers["nmd"],
                         "--input_genomic", layers["exons"], layers["junctions"], "--input_protein", layers["go"], uniprot,
                         "--output", tmp_path / "annotation.gff3")
@@ -686,8 +686,8 @@ def test_uniprot_feature_with_a_note_of_transfer_reaches_the_gff3(synthetic_dir,
     rows = [row for row in read_tsv(tmp_path / "annotation.gff3_mod") if row[1] == "UniProtKB/Swiss-Prot_Phosphosite"]
     assert [(len(row), row[0], row[3], row[8]) for row in rows] == [
         (9, "ENST00000000001", "6", "ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt; PosType=P"),
-        (9, "ENST00000000001", "37", "ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt (from a fragment of UniProt P0SYA1); PosType=P"),
-        (9, "ENST00000000001", "65", "ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt (placed by genome position); PosType=P")]
+        (9, "ENST00000000001", "37", "ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt (piece of P0SYA1); PosType=P"),
+        (9, "ENST00000000001", "65", "ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt (by position); PosType=P")]
 
 
 def test_rename_features_invalid_pos_type(run_script, tmp_path):

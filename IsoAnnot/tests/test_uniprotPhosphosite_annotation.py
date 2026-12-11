@@ -261,7 +261,7 @@ def test_matched_long_read_orf_without_ensembl_or_refseq(run_script, synthetic_d
 
 ### Features that do not come from a protein matched to UniProt by its ID or by its whole sequence ###
 
-POSITION_NOTE = " (placed by genome position)"
+POSITION_NOTE = " (by position)"
 
 
 def match_table(tmp_path, rows):
@@ -276,7 +276,7 @@ def test_feature_placed_through_a_piece_of_a_uniprot_protein_says_so_in_desc(run
     """The note is in Desc, which tappAS shows. The ID stays the one of any other phosphoserine, without spaces."""
     fragment_row = motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", "NP_900001").rstrip("\n") + "\t\tfragment:P0SYA1\n"
     lines, log = run_refseq_motifs(run_script, synthetic_dir, tmp_path, [fragment_row])
-    assert lines == [PHOSPHOSERINE_6.replace("PB.1.1", "NM_900001.1") + " (from a fragment of UniProt P0SYA1)"]
+    assert lines == [PHOSPHOSERINE_6.replace("PB.1.1", "NM_900001.1") + " (piece of P0SYA1)"]
 
 
 @pytest.mark.parametrize("match", ["none", "several_fragments"])
@@ -384,7 +384,7 @@ def test_long_read_orf_gets_a_feature_once_when_a_whole_protein_and_a_piece_plac
                                   ["PB.1.1\tProtein_PB.1.1\tnovel\tsequence\n"])
     assert sorted(lines) == sorted([PHOSPHOSERINE_6,
                                     "PB.1.1\tUniProtKB/Swiss-Prot_Phosphosite\tMOTIF\t4\t4\t.\t.\t.\t"
-                                    "ID=Site; Name=Site; Desc=Cleavage_SwissProt (from a fragment of UniProt P0SYA1)"])
+                                    "ID=Site; Name=Site; Desc=Cleavage_SwissProt (piece of P0SYA1)"])
 
 
 def run_tiers_on_the_synthetic_dataset(run_script, synthetic_dir, tmp_path, anchor):
@@ -458,7 +458,7 @@ def test_tiers_on_the_synthetic_dataset(run_script, synthetic_dir, tmp_path):
     # Tier 2: NP_900002.1 has the sequence of A0A0S1YNA6. It gets the features of that entry, not the ones of P0SYA1
     assert layer["NM_900002.1"] == [("PTM", 86, 86, "ID=Phosphotyrosine; Name=Phosphotyrosine; Desc=Phosphotyrosine_SwissProt")]
     # Tier 3: the region is cut by the start of the piece, and serine 6 is before it
-    note = " (from a fragment of UniProt P0SYA1)"
+    note = " (piece of P0SYA1)"
     assert layer["XM_900007.1"] == [("BINDING", 16, 16, binding + note), ("PTM", 3, 3, phosphoserine + note), ("PTM", 31, 31, phosphoserine + note)]
     # Tier 4: every feature of the position but the one on the residue that differs
     assert layer["XM_900008.1"] == [("MOTIF", 31, 45, region + POSITION_NOTE), ("PTM", 6, 6, phosphoserine + POSITION_NOTE),

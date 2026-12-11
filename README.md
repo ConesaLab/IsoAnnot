@@ -968,12 +968,12 @@ The features of tiers 3 and 4 say so at the end of their `Desc`, which is the te
 
 ```
 NM_900001.1	UniProtKB/Swiss-Prot_Phosphosite	PTM	37	37	.	.	.	ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt; PosType=P
-XM_900007.1	UniProtKB/Swiss-Prot_Phosphosite	PTM	3	3	.	.	.	ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt (from a fragment of UniProt P0SYA1); PosType=P
-XM_900008.1	UniProtKB/Swiss-Prot_Phosphosite	PTM	37	37	.	.	.	ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt (placed by genome position); PosType=P
+XM_900007.1	UniProtKB/Swiss-Prot_Phosphosite	PTM	3	3	.	.	.	ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt (piece of P0SYA1); PosType=P
+XM_900008.1	UniProtKB/Swiss-Prot_Phosphosite	PTM	37	37	.	.	.	ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt (by position); PosType=P
 ```
 
-* `(from a fragment of UniProt P0SYA1)`: the feature was placed through a protein that is a piece of the UniProt protein `P0SYA1` (tier 3).
-* `(placed by genome position)`: the protein of the transcript has no match (tier 4), or is matched by ID to an alternative isoform that gives it no features, and the feature comes from another protein at the same codons.
+* `(piece of P0SYA1)`: the feature was placed through a protein that is a piece of the UniProt protein `P0SYA1` (tier 3).
+* `(by position)`: the protein of the transcript has no match (tier 4), or is matched by ID to an alternative isoform that gives it no features, and the feature comes from another protein at the same codons.
 * A partial match does not change the protein ID of the transcript: the `CDS` and `protein` lines keep the ID described above, and never get the UniProt ID of the protein they are a piece of.
 
 `data/<Prefix>/config/uniprot/uniprot_protein_match.tsv` lists every protein of the run (Ensembl, RefSeq, your own annotation and, in `mytranscripts` mode, the ORFs of your isoforms) with its match:

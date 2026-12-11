@@ -26,9 +26,9 @@ MOTIF_BIN_SIZE = 100000
 
 # Notes at the end of the Desc of the features that do not come from a protein matched to UniProt by its ID or
 # by its whole sequence. They are in Desc, which tappAS shows, and not in ID, which it reads as an identifier
-FRAGMENT_NOTE = " (from a fragment of UniProt {uniprot_id})"
-POSITION_NOTE = " (placed by genome position)"
-TRANSFER_NOTE_REGEX = re.compile(r" \((from a fragment of UniProt \S+|placed by genome position)\)$")
+FRAGMENT_NOTE = " (piece of {uniprot_id})"
+POSITION_NOTE = " (by position)"
+TRANSFER_NOTE_REGEX = re.compile(r" \((piece of \S+|by position)\)$")
 # Matches of the protein match table that leave a protein without features
 NO_MATCH = ("none", "several_fragments")
 # Match by ID to an alternative isoform of an entry whose canonical sequence has no protein matched by ID
