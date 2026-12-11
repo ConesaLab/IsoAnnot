@@ -515,21 +515,68 @@ BIOMART_TABLE_ATTRIBUTES = ["ensembl_gene_id", "external_gene_name", "go_id", "n
 BIOMART_TABLE_COLUMNS = ["Gene stable ID", "Gene name", "GO term accession", "GO term name", "GO domain"]
 
 
-def read_biomart_table(filename, layer_name="biomart"):
+# The columns where the gene of an isoform is looked for (--gene_column of layer_go.py and layer_reactome.py)
+BIOMART_GENE_COLUMNS = {"id": ["Gene stable ID"], "name": ["Gene name"], "any": ["Gene stable ID", "Gene name"]}
+
+
+def read_biomart_table(filename, layer_name="biomart", columns=BIOMART_TABLE_COLUMNS):
     """
     Reads a table written by save_biomart_tables.py: the one the get_biomart_table rule downloads, or the
     one of the biomart_table config key. Empty cells become NA, as in a BioMart answer.
+
+    :param columns: the columns the caller reads. A table of the user only needs these.
     """
     import logging
     import pandas as pd
 
     table = pd.read_csv(filename, sep="\t", dtype=str, keep_default_na=False, na_values=[""])
-    missing = [col for col in BIOMART_TABLE_COLUMNS if col not in table.columns]
+    missing = [col for col in columns if col not in table.columns]
     if missing:
         raise ValueError(f"{filename} is not a saved BioMart table: columns {', '.join(missing)} are missing. "
-                         f"Write it with scripts/save_biomart_tables.py.")
+                         f"{layer_name} reads a tab-separated table with the columns {', '.join(columns)}, named so "
+                         f"in its first line. scripts/save_biomart_tables.py writes the one of a species of Ensembl.")
     logging.info(f"[{layer_name}] Using the saved BioMart table {filename} ({len(table)} rows)")
     return table
+
+
+def biomart_gene_columns(db, gene_column=None):
+    """
+    The columns where the gene of an isoform is looked for, in order. Without --gene_column it is the column of
+    the mode: SQANTI3 gives the Ensembl gene ID to the isoforms of a long-read run, and the reference modes
+    write the gene name.
+    """
+    return BIOMART_GENE_COLUMNS[gene_column or ("id" if db == "mytranscripts" else "name")]
+
+
+def rows_of_gene(tables, gene, without_version=False):
+    """
+    The rows of a gene in the first table that has it. tables is a list of (gene column, table).
+
+    :param without_version: also look for the gene without its version (ENSG00000100345.22), for annotations
+                            that write it, such as GENCODE
+    """
+    names = [gene]
+    if without_version and normalize_id(gene) != gene:
+        names.append(normalize_id(gene))
+    for name in names:
+        for column, table in tables:
+            rows = table.loc[table[column] == name]
+            if not rows.empty:
+                return rows
+    return rows
+
+
+def log_genes_found(layer_name, n_found, genes, columns, table_file):
+    """One line with the number of genes of the classification that got lines in the layer, and one warning when none did."""
+    import logging
+
+    where = f"the column {' or '.join(columns)} of {table_file}"
+    logging.info(f"[{layer_name}] {n_found} of the {len(genes)} genes of the classification got lines in the layer. "
+                 f"They were looked for in {where}")
+    if genes and not n_found:
+        logging.warning(f"[{layer_name}] The layer is empty: no gene of the classification was found in {where}. "
+                        f"The table has to name the genes as the annotation of the run does, for example "
+                        f"{', '.join(sorted(genes)[:3])}.")
 
 
 def merge_fasta_dicts(fasta_files):

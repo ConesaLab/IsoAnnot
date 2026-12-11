@@ -111,3 +111,17 @@ def test_genome_with_other_chromosome_names_stops_the_run(run_script, synthetic_
     # Every non-comment GTF line is looked up, gene lines included (66 in ensembl.gtf, 54 in refseq.gtf), and every lookup fails
     assert f"{lookups}/{lookups} chromosome lookups failed" in result.stderr
     assert [path for path in outputs.values() if path.exists()] == []
+
+
+def test_ensembl_mode_without_a_table_of_chromosome_names(run_script, synthetic_dir, tmp_path):
+    """
+    --database ensembl without RefSeq has no table of chromosome names (--chr_ref without a value): the sequences
+    of the genome are the chromosomes, and the tables are the ones of a run with NCBI's table.
+    """
+    outputs = {name: tmp_path / f"sqanti_{name}.txt" for name in ("classification", "junctions", "NMD")}
+    result = run_script("referenceSQANTI.py", "--gtf_file", synthetic_dir / "ensembl.gtf", "--reference_file", synthetic_dir / "genome.fa",
+                        "--chr_ref", "--database", "ensembl", "--output_classification", outputs["classification"],
+                        "--output_junctions", outputs["junctions"], "--output_nmd", outputs["NMD"])
+    assert result.returncode == 0, result.stderr
+    for name, output in outputs.items():
+        assert output.read_text() == (synthetic_dir / f"ensembl_sqanti_{name}.txt").read_text(), name

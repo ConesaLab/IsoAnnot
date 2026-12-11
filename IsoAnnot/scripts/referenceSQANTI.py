@@ -343,9 +343,12 @@ def main():
 	output_NMD_file = args.output_nmd
 
 	genome_dicc = fasta_parser(genome)
-	# The genome is always the Ensembl one, also in refseq mode, so chromosomes are translated to Ensembl
-	# names and must exist in the genome. Translating to RefSeq names wrote an empty table.
+	# The chromosomes are translated to the names of the genome of the run (the Ensembl one, or the genome of the
+	# user in a run without Ensembl) and must exist in it. Translating to RefSeq names wrote an empty table.
 	refseqChrom = read_chr_ref_acc(args.chr_ref, target_db="ensembl", target_names=genome_dicc)
+	if not args.chr_ref:
+		# A run without a table of chromosome names (Ensembl alone): the chromosomes are the sequences of the genome
+		refseqChrom.add_target_names()
 
 	transcript_dicc = gtf_parsing(gtf_file, ref_type, refseqChrom)
 

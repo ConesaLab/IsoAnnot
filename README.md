@@ -164,7 +164,7 @@ cd IsoAnnot
 - `refseq` - RefSeq (NCBI) database reference files  
 - `mytranscripts` - Your own custom transcript files (e.g., from PacBio sequencing)
 
-Both ensembl and refseq will automatically download all required files. The "mytranscripts" option is designed for custom transcript files.
+Both ensembl and refseq will automatically download all required files. The "mytranscripts" option is designed for custom transcript files. A run does not need both databases: see [Running with one database](#running-with-one-database).
 
 ### Example: Ensembl Reference Annotation
 
@@ -289,14 +289,72 @@ What such a run writes:
 | NLS (NucImport) | With an `nls_model`. The models are for human and mouse |
 | RepeatMasker | When the configuration has `species`, a name that Dfam knows |
 | UTR motifs (UTRscan) | Yes. Without `taxonomy_lineage` the motifs of every group of organisms are kept (see note 10) |
-| GO, Reactome | No: BioMart gives them by Ensembl gene |
+| GO | With a table of the genes and their GO terms (`biomart_table`), or with the BioMart dataset of the species (`biomart_dataset`). See [GO and Reactome without the Ensembl annotation](#go-and-reactome-without-the-ensembl-annotation) |
+| Reactome | With the same table, `reactome` and `species`, and only for genes that the table pairs with an Ensembl gene ID |
 | miRNA binding sites | No: miRWalk gives them on RefSeq mRNAs |
 
 - A layer that the configuration asks for and the run cannot make is left out, with a `WARNING` line at the start of the run that says why.
 - To add the UniProt proteome, the species or the addresses of one database (only Ensembl, or only RefSeq), copy `config/mytranscripts/custom/config.yaml`, fill it in and give it with `--configfile` (and `--species custom` when the run has no `--genome`). A database is used when the configuration has all its addresses. With only some of them the run stops.
 - An annotation without `CDS` lines has no proteins, so the UniProt features are placed only through the ORFs that SQANTI3 predicts for your isoforms: an isoform gets them when its ORF, or the ORF of another isoform of the run, has exactly the sequence of the UniProt entry, and an isoform whose ORF differs from it gets fewer UniProt features than with the proteins of the annotation, or none.
-- With only RefSeq, the genome you give must use the chromosome names of Ensembl (`1`, `22`), as the RefSeq annotation is translated to them.
-- `--database ensembl` and `--database refseq` still need both databases.
+
+#### Running with one database
+
+The species configurations shipped with IsoAnnot have the addresses of both databases, and a run uses both. A run also works with one of them, in the three modes. A database is used when the configuration has all its addresses: `ensembl_reference`, `ensembl_gtf` and `ensembl_proteins` for Ensembl, `refseq_gtf` and `refseq_proteins` for RefSeq. To leave a database out, remove its keys from a copy of the species configuration, or give them without a value (`refseq_gtf:` in the file, or `--config refseq_gtf= refseq_proteins=`). With only some of the addresses of a database the run stops.
+
+- `--database ensembl` needs the Ensembl addresses and `--database refseq` the RefSeq ones.
+- **Without Ensembl, give the genome** with `--genome` (not gzipped), in any mode: the genome of the other runs is the Ensembl one. It can name the chromosomes `1`, `chr1` or `NC_000001.11` (see [Chromosome names](#chromosome-names)).
+- `refseq_chr_accessions`, NCBI's table of the chromosomes of the assembly (`chr2acc`), is not one of the RefSeq addresses. A run with RefSeq needs it. A run without RefSeq should keep it: the miRNA layer reads it, and `--database ensembl` uses it to leave out the mitochondrion, as a run with both databases does.
+
+```bash
+# The RefSeq transcripts of a species that is not in Ensembl, with a configuration that has no Ensembl addresses
+./isoannot.sh --database refseq --species mybug --outputdir isoannot_results --genome genome.fa
+```
+
+What each run keeps. "Yes" is the result of the run with both databases:
+
+| Layer | `ensembl`, no RefSeq | `refseq`, no Ensembl | `mytranscripts`, no RefSeq | `mytranscripts`, no Ensembl |
+|---|---|---|---|---|
+| Exons, junctions, NMD, UTR motifs, repeats, protein domains, NLS | Yes | Yes | Yes | Yes. SQANTI3 classifies the isoforms against the RefSeq annotation |
+| GO, Reactome | Yes | Yes | Yes | Yes, by gene name (see below) |
+| UniProt features, PTMs and UniProt protein IDs | Through the Ensembl proteins | Through the RefSeq proteins | Through the Ensembl proteins and the ORFs of your isoforms | Through the RefSeq proteins and the ORFs of your isoforms |
+| miRNA binding sites | Yes, with `refseq_chr_accessions` | Yes | Yes, with `refseq_chr_accessions` | Yes |
+
+- **UniProt.** A UniProt entry reaches a transcript through a protein of a database that UniProt links to the entry. With one database, the entries that UniProt only links to a protein of the other one are not placed, so some transcripts have fewer UniProt features than in the run with both.
+- **miRNA binding sites** do not need the RefSeq database. They need the miRWalk keys (`mirwalk_urls`, `rna_fasta_mirwalk`, `gtf_mirwalk`, which are NCBI files with addresses of their own) and `refseq_chr_accessions`. Without one of them the layer is left out, with a `WARNING` line that names the missing key.
+- **`--database ensembl` without `refseq_chr_accessions`** annotates the transcripts on every sequence of the genome, the mitochondrion included.
+
+#### GO and Reactome without the Ensembl annotation
+
+The GO and Reactome layers read one table with the genes and their GO terms. IsoAnnot downloads it from BioMart, a web service of Ensembl that needs none of the Ensembl files (`biomart_dataset`, `biomart_host`), or reads the one you give with `biomart_table` (see note 6 of [Configuration Parameters Explained](#configuration-parameters-explained)). Without `biomart_dataset` and without `biomart_table` the two layers are left out, with a `WARNING` line.
+
+The gene of each isoform is looked for in a column of the table that depends on the annotation of the run:
+
+| Run | The gene of an isoform is | Column of the table |
+|---|---|---|
+| `mytranscripts` with the Ensembl annotation | its Ensembl gene ID (`ENSG00000100345`) | `Gene stable ID` |
+| `ensembl`, `refseq` | its gene name (`MYH9`) | `Gene name` |
+| `mytranscripts` with RefSeq and no Ensembl | the `gene_id` of the RefSeq annotation, which is the gene name | `Gene name` |
+| `mytranscripts` with your annotation alone | the gene ID of your annotation | `Gene stable ID`, and `Gene name` when it is not there. An ID with a version (`ENSG00000100345.22`) is also looked for without it |
+
+A table of your own is tab-separated, with these column names in its first line and one row per gene and GO term:
+
+| Column | What to write | Needed by |
+|---|---|---|
+| `Gene stable ID` | The gene ID | GO, in the runs that look for it. Reactome, always, and it has to be the Ensembl gene ID |
+| `Gene name` | The gene name | GO, in the runs that look for it. Reactome, always |
+| `GO term accession` | `GO:0005634` | GO |
+| `GO term name` | `nucleus` | GO |
+| `GO domain` | `biological_process`, `molecular_function` or `cellular_component` | GO |
+
+```
+Gene stable ID	GO term accession	GO term name	GO domain
+MYGENE1	GO:0005634	nucleus	cellular_component
+MYGENE1	GO:0003677	DNA binding	molecular_function
+```
+
+- The layer stops, and names the columns, when the table lacks one that it needs. With your annotation alone, one of the two gene columns is enough for GO.
+- The log of each layer (`layer_go.log`, `layer_reactome.log`) gives the number of genes that got terms, and a warning when none did: the table then names the genes in another way than the annotation.
+- **Reactome** publishes its pathways by Ensembl gene ID (the file of `reactome`), and chooses those of the species by its name (`species`). A table of your own feeds the layer only when it gives the Ensembl gene ID of each gene in `Gene stable ID` and the gene as your annotation names it in `Gene name` (or when your annotation uses the Ensembl gene IDs). For a species that Reactome does not have, there are no pathways to write.
 
 ### Adding your own features
 
@@ -656,7 +714,7 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 | `transcript_versioned` | Whether transcripts have version numbers | `True` or `False` |
 | `refseq_protein_dir` | RefSeq protein directory URL | FTP directory URL |
 | `refseq_protein_fasta` | RefSeq protein FASTA URL | URL to .faa.gz file |
-| `refseq_chr_accessions` | RefSeq chromosome accessions file | URL to accession mapping file |
+| `refseq_chr_accessions` | NCBI's table of the chromosomes of the assembly and their accessions (`chr2acc`). The RefSeq annotation and the miRNA layer are read with it, so keep it in a run without RefSeq (see [Running with one database](#running-with-one-database)) | URL to accession mapping file |
 | `refseq_gtf` | RefSeq GTF annotation file URL | URL to .gtf.gz file |
 | `uniprot_fasta` | UniProt FASTA files (list) | List of URLs, or of files on disk (absolute path, gzipped or not) |
 | `uniprot_dat` | UniProt DAT files (list) | List of URLs, or of files on disk (absolute path, gzipped or not) |
@@ -671,7 +729,7 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 | `utrscan_taxon_filter` | Keep a UTRsite motif only when the species belongs to the group of organisms it is described in (see note 10) | `True` by default; `False` keeps the motifs of every group |
 | `repeat_masker` | Include the RepeatMasker layer | `True` by default; `False` to leave it out (see note 5) |
 | `repeatmasker_dfam` | Dfam repeat families RepeatMasker searches | `curated` (default) or `all` for curated and uncurated (see note 5) |
-| `biomart_table` | BioMart table saved before, read by the GO and Reactome layers instead of downloading it (optional, see note 6) | `/abs/path/hsapiens_e115_biomart.tsv` |
+| `biomart_table` | Table of genes and GO terms read by the GO and Reactome layers instead of downloading it from BioMart: one saved before (optional, see note 6), or one of your own (see [GO and Reactome without the Ensembl annotation](#go-and-reactome-without-the-ensembl-annotation)) | `/abs/path/hsapiens_e115_biomart.tsv` |
 | `mirna_regions_to_use` | Regions of each isoform where miRNA binding sites are kept (see note 8); an empty list skips the miRNA layer | `["3UTR", "noncoding"]` by default; also `5UTR`, `CDS` |
 | `mirna_mirbase_set` | miRNAs whose sites are kept | `high_confidence` (default) or `all` |
 | `mirna_site_types` | Seed match types kept | `canonical` (default), `canonical_6mer` or `all` |
@@ -714,6 +772,7 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
        --biomart_dataset hsapiens_gene_ensembl --output /abs/path/hsapiens_e115_biomart.tsv
    ```
    Run it in the `isoannotpy` environment.
+   - BioMart needs none of the Ensembl files, so the two layers are also made in a run without the Ensembl database. The columns of the table, and the column where the gene of an isoform is looked for in each kind of run, are in [GO and Reactome without the Ensembl annotation](#go-and-reactome-without-the-ensembl-annotation).
 
 7. **Transcript sequences of the reference modes**: in ensembl and refseq mode, UTRScan, RepeatMasker and the miRNA layer read the transcripts spliced from the genome (`ensembl_reference`) with the exons of the annotation (`ensembl_gtf` or `refseq_gtf`), so every transcript of the annotation has a sequence and its positions match the exons of the GFF3. The FASTA files of the databases are not used, and the `ensembl_cdna` and `refseq_cdna` keys are ignored.
    - **Ensembl**: `cdna.all.fa` has no lncRNAs or other non-coding RNAs (39% of the transcripts of human release 115), so they had no UTRScan motif, repeat or miRNA site. The sequences of the transcripts it does have are the same as the ones built from the genome.
