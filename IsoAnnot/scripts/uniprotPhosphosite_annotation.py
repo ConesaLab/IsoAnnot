@@ -110,6 +110,7 @@ def get_genepred_exons(genepred_filename, match_file=None):
 
             exons_start = line[8].split(",")[:-1] 
             exons_end = line[9].split(",")[:-1]
+            exon_frames = line[14].split(",")[:-1] if len(line) > 14 else []
 
             # Exclude transcript without strand information
             if len(strand):
@@ -118,13 +119,57 @@ def get_genepred_exons(genepred_filename, match_file=None):
                 # Change to 1-based coordinates and end+1 to include the last position 
                 transcript_locations = [FeatureLocation(int(e_start)+1, int(e_end)+1, strand) for e_start, e_end in zip(exons_start, exons_end)]
                 location_object = sum(transcript_locations)
-                output_dict[transcript_id] = {"chr": chrom, "location": location_object}
+                output_dict[transcript_id] = {"chr": chrom, "location": location_object,
+                                              "phase": get_first_codon_phase(exon_frames, strand)}
 
     # A table that does not know the chromosomes of the transcripts leaves them without motifs
     if match_file:
         chr_conversion.check_unmapped("uniprotPhosphosite_annotation.py")
 
     return(output_dict)
+
+
+def get_first_codon_phase(exon_frames, strand):
+    """
+    Bases of the CDS before its first complete codon: 1 or 2 when the CDS starts inside a codon (an incomplete
+    5' end, cds_start_NF in Ensembl), 0 otherwise. It is the phase of the first CDS line of the GTF, which
+    gtfToGenePred -genePredExt keeps as the frame of each exon: the position in the codon of the first CDS
+    base of the exon (frame 2 is phase 1, frame 1 is phase 2), or -1 for an exon without CDS.
+
+    Args:
+        -exon_frames (list): frames of the exons, in the order of the genome (empty without -genePredExt)
+        -strand (int): 1 or -1
+    """
+    coding_frames = [int(frame) for frame in exon_frames if frame not in ("-1", "")]
+    if not coding_frames:
+        return 0
+    first_frame = coding_frames[-1] if strand == -1 else coding_frames[0]
+
+    return (3 - first_frame) % 3
+
+
+def get_codon_numbering(cds_length, phase, protein_sequence):
+    """
+    Says which residue of the protein of the file the first complete codon of the CDS is, so that the features
+    taken by position get the residue numbers of that protein. A CDS that starts inside a codon has the residue
+    of the incomplete codon as an X in Ensembl, UniProt and the proteins of custom_gene_models.py, so its first
+    complete codon is residue 2.
+
+    The protein has to have one residue per codon. A residue more is accepted for an incomplete last codon, and
+    a residue less for a CDS that includes the stop codon (SQANTI3, GFF3).
+
+    Returns:
+        the residue of the first complete codon (0-based: 0, or 1 after the X), or None when the protein and the
+        CDS do not fit, and the numbering cannot be trusted
+    """
+    protein_length = len(protein_sequence.rstrip("*"))
+    first_residue = 1 if phase and protein_sequence.startswith("X") else 0
+    codons, bases_left = divmod(cds_length - phase, 3)
+    difference = protein_length - first_residue - codons
+    if difference == 0 or difference == -1 or (difference == 1 and bases_left):
+        return first_residue
+
+    return None
 
 
 def get_uniprot_domains(domaingenomic_filename):
@@ -142,6 +187,9 @@ def get_uniprot_domains(domaingenomic_filename):
     output_dict = defaultdict(list)
 
     motif_regex = re.compile(r"^([^;\.{]+)") 
+    # The description ends at the first full stop, semicolon or "{". Three dots in a row are part of it, as in
+    # "N-linked (GlcNAc...) asparagine", which was cut to "N-linked (GlcNAc"
+    desc_regex = re.compile(r"^((?:\.\.\.|[^;\.{])+)")
     leading_note_regex = re.compile(r"^(\([^)]*\)\s*)+")
     # IDs that had spaces, which tappAS does not accept
     ids_with_spaces = Counter()
@@ -266,7 +314,7 @@ def get_uniprot_domains(domaingenomic_filename):
             }
 
             try:
-                motif_annotations['desc'] = motif_desc_assign.get(motif_id, motif_regex.match(line[1]).group(1).title())
+                motif_annotations['desc'] = motif_desc_assign.get(motif_id, desc_regex.match(line[1]).group(1).title())
             except:
                 motif_annotations['desc'] = line[1]
 
@@ -377,7 +425,8 @@ def read_protein_matches(filename, matches):
         return {row["protein"]: row["match"] for row in csv.DictReader(read_handler, delimiter="\t") if row["match"] in matches}
 
 
-def get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_index, strand, chrom_motifs, chrom_first_bases):
+def get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_index, strand, chrom_motifs, chrom_first_bases,
+                         phase=0, first_residue=0):
     """
     Features that other proteins place inside the coding region of a transcript. The codons of the feature have
     to be codons of the transcript, one after the other and in the same reading frame (the check of the
@@ -389,20 +438,22 @@ def get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_ind
         -cds_index (dict): {genomic position: position in the CDS}
         -chrom_motifs (list): motifs of the chromosome of the transcript
         -chrom_first_bases (dict): their index by first base (index_motifs_by_first_codon)
+        -phase (int): bases of the CDS before its first complete codon (get_first_codon_phase)
+        -first_residue (int): residue of the protein, 0-based, of the first complete codon (get_codon_numbering)
 
     Returns:
         -rows (list): (motif annotations, output row)
     """
     motif_positions = set()
-    for codon_start in cds_in_order[::3]:
+    for codon_start in cds_in_order[phase::3]:
         motif_positions.update(chrom_first_bases.get((strand, codon_start), []))
 
     rows = []
     for motif_record in (chrom_motifs[position] for position in sorted(motif_positions)):
         motif_bases = sorted(motif_record.features[0].location, reverse=strand < 0)
-        if not feature_in_alternative_cds(motif_bases, cds_index):
+        if not feature_in_alternative_cds(motif_bases, cds_index, phase):
             continue
-        first_aa_position = cds_index[motif_bases[0]] // 3
+        first_aa_position = (cds_index[motif_bases[0]] - phase) // 3 + first_residue
         last_aa_position = first_aa_position + len(motif_record.seq)
         if motif_record.seq == transcript_record.seq[first_aa_position:last_aa_position]:
             rows.append((motif_record.annotations, [
@@ -525,6 +576,9 @@ def main():
                                  "without a match (ensembl and refseq modes), and the ones that get no features through "
                                  "their match (every mode), get the features that lie in their coding region in the "
                                  "same reading frame")
+        parser.add_argument('--output_skipped', nargs='?', default=None, required=False, type=argparse_nullable,
+                            help="Table with the transcripts that took no features by position because their protein does "
+                                 "not have one residue per codon of the CDS")
         parser.add_argument('--keep_both_sources', action="store_true",
                             help="Write a modification reported by both Swiss-Prot and PhosphoSitePlus once for each source, instead of only the Swiss-Prot row")
 
@@ -559,6 +613,8 @@ def main():
             first_base_index = index_motifs_by_first_codon(chrom_domains)
         transcripts_by_position, empty_matches_by_position = set(), set()
         count_by_position = count_other_frame = 0
+        # Transcripts that take nothing by position, because their protein and their CDS do not fit
+        skipped_transcripts = []
         # Per kind of match: transcripts without features through the match, the ones that got them by position, and the features
         count_empty_matches, count_rescued, count_rescued_features = Counter(), Counter(), Counter()
 
@@ -596,6 +652,11 @@ def main():
                     # The CDS in the order of the protein, to check the reading frame of the features taken by position
                     cds_in_order = all_transcript_positions[cds_start_offset:cds_end_offset]
                     cds_index = {gpos: cpos for cpos, gpos in enumerate(cds_in_order)}
+                    # The phase is the one of the CDS of the reference GTF. In the long-read mode the CDS is the ORF
+                    # of SQANTI3, which starts at a complete codon whatever the GTF of the isoforms says
+                    cds_phase = 0 if args.db.upper() == "MYTRANSCRIPTS" else transcript_exons.get("phase", 0)
+                    first_residue = get_codon_numbering(len(cds_in_order), cds_phase, str(transcript_record.seq))
+                    position_skipped = False
 
                     # Select the motifs of the chromosome that this transcript can get
                     transcript_chr = transcript_exons.get('chr')
@@ -613,7 +674,8 @@ def main():
                         else:
                             # Novel ORF: motifs in the genomic bins of the transcript
                             motif_positions = set()
-                            for bin_id in range(int(transcript_exons_loc.start) // MOTIF_BIN_SIZE, int(transcript_exons_loc.end) // MOTIF_BIN_SIZE + 1):
+                            position_skipped = first_residue is None
+                            for bin_id in [] if position_skipped else range(int(transcript_exons_loc.start) // MOTIF_BIN_SIZE, int(transcript_exons_loc.end) // MOTIF_BIN_SIZE + 1):
                                 motif_positions.update(bin_index[transcript_chr].get(bin_id, []))
                     else:
                         # Keep version for EnsemblPlants
@@ -628,8 +690,11 @@ def main():
                     # A protein without a match to UniProt takes the features that other proteins place inside its
                     # coding region, as the novel ORFs of the long-read mode do
                     if args.db.upper() != "MYTRANSCRIPTS" and transcript_protein_id in unmatched_proteins:
-                        transcript_rows = get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_index, transcript_exons_loc.strand,
-                                                               chrom_domains[transcript_chr], first_base_index[transcript_chr])
+                        position_skipped = first_residue is None
+                        if not position_skipped:
+                            transcript_rows = get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_index, transcript_exons_loc.strand,
+                                                                   chrom_domains[transcript_chr], first_base_index[transcript_chr],
+                                                                   cds_phase, first_residue)
                         if transcript_rows:
                             transcripts_by_position.add(transcript_id)
                         motif_positions = []
@@ -776,10 +841,18 @@ def main():
                     protein_in_table = transcript_id if args.db.upper() == "MYTRANSCRIPTS" else transcript_protein_id
                     if not transcript_rows and protein_in_table in matched_proteins:
                         count_empty_matches[matched_proteins[protein_in_table]] += 1
-                        transcript_rows = get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_index, transcript_exons_loc.strand,
-                                                               chrom_domains[transcript_chr], first_base_index[transcript_chr])
+                        position_skipped = first_residue is None
+                        if not position_skipped:
+                            transcript_rows = get_rows_by_position(transcript_id, transcript_record, cds_in_order, cds_index, transcript_exons_loc.strand,
+                                                                   chrom_domains[transcript_chr], first_base_index[transcript_chr],
+                                                                   cds_phase, first_residue)
                         if transcript_rows:
                             empty_matches_by_position.add(transcript_id)
+                    # The residue numbers of the features by position come from counting the codons of the CDS.
+                    # When the protein of the file does not have one residue per codon, the count cannot be trusted
+                    if position_skipped:
+                        skipped_transcripts.append([transcript_id, transcript_record.name, len(str(transcript_record.seq).rstrip("*")),
+                                                    len(cds_in_order), cds_phase])
 
                     transcript_rows = drop_transferred_duplicates(transcript_rows)
                     if transcript_id in transcripts_by_position:
@@ -801,12 +874,24 @@ def main():
                     logging.info(f"{count_empty_matches[match]} transcripts have a protein matched to UniProt ({match}) that gets no "
                                  f"features through that match. {count_rescued[match]} of them got {count_rescued_features[match]} "
                                  f"features by genome position")
+            if skipped_transcripts:
+                logging.warning(f"{len(skipped_transcripts)} transcripts took no UniProt features by genome position, because their "
+                                f"protein does not have one residue per codon of their CDS, so the residue numbers cannot be "
+                                f"trusted (e.g. {', '.join(row[0] for row in skipped_transcripts[:5])})."
+                                + (f" They are listed in {args.output_skipped}" if args.output_skipped else ""))
             if args.db.upper() == "MYTRANSCRIPTS":
                 logging.info(f"{count_other_frame} features at the position of an ORF that no database has were left out "
                              f"because they are in another reading frame, with the same residues")
             if not args.keep_both_sources:
                 logging.info(f"{count_both_sources} PhosphoSitePlus modifications were left out because Swiss-Prot reports the same "
                              f"modification at the same position (--keep_both_sources writes both)")
+
+        if args.output_skipped:
+            with open(args.output_skipped + ".tmp", "w") as output_skipped:
+                output_skipped.write("transcript\tprotein\tprotein_residues\tcds_bases\tfirst_codon_phase\n")
+                for row in skipped_transcripts:
+                    output_skipped.write("\t".join(str(value) for value in row) + "\n")
+            os.replace(args.output_skipped + ".tmp", args.output_skipped)
 
     except Exception as ex:
         logging.error(str(ex))

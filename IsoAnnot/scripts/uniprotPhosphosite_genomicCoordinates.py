@@ -570,7 +570,7 @@ def get_isoforms_without_canonical(uniprot_id, canonical_cds, alternative_cds, r
             if not (canonical_cds if (uniprot_id, cds.qualifiers['ref']) in rescued else linked_canonical)])
 
 
-def feature_in_alternative_cds(feature_positions, cds_index):
+def feature_in_alternative_cds(feature_positions, cds_index, phase=0):
     """
     Checks if an alternative isoform has a feature placed through the canonical CDS: its codons have to
     be in the CDS of the isoform, one after the other and in the same reading frame.
@@ -578,9 +578,10 @@ def feature_in_alternative_cds(feature_positions, cds_index):
     Args:
         feature_positions (list): genomic positions of the feature, in the order of the canonical CDS
         cds_index (dict): {genomic position: position in the CDS} of the alternative isoform
+        phase (int): bases of the CDS before its first complete codon (1 or 2 when it starts inside a codon)
     """
     first_position = cds_index.get(feature_positions[0])
-    if first_position is None or first_position % 3 != 0:
+    if first_position is None or (first_position - phase) % 3 != 0:
         return False
 
     return all(cds_index.get(gpos) == first_position + offset for offset, gpos in enumerate(feature_positions))

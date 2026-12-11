@@ -1300,12 +1300,14 @@ rule get_uniprot_phosphosite_annotation:
         # A PTM reported by Swiss-Prot and PhosphoSitePlus is written once, as Swiss-Prot, unless ptm_both_sources is on
         both_sources = "--keep_both_sources" if is_feature_enabled("ptm_both_sources", default=False) else ""
     output:
-        os.path.join(path_output, "data", prefix, "output", "{db}", "uniprot_Phosphosite_info.txt")
+        os.path.join(path_output, "data", prefix, "output", "{db}", "uniprot_Phosphosite_info.txt"),
+        # Transcripts that took no features by position because their protein and their CDS do not fit
+        skipped=os.path.join(path_output, "data", prefix, "output", "{db}", "uniprot_position_skipped.tsv")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "get_uniprot_phosphosite_annotation.log")
     shell:           
         """
-        {install_dir}/scripts/uniprotPhosphosite_annotation.py --orf_fasta {input.fasta_orf} --classification_file {input.classification} --genepred_file {input.gene_prediction} --uniprotmotif_file {input.motif_info} --chr_ref {input.chr_ref} --protein_association {input.protein_assoc} --keep_version {params.keep_version} --db {wildcards.db} --biomart_host {params.biomart_host}{params.protein_match} {params.both_sources} --output {output} &> {log}
+        {install_dir}/scripts/uniprotPhosphosite_annotation.py --orf_fasta {input.fasta_orf} --classification_file {input.classification} --genepred_file {input.gene_prediction} --uniprotmotif_file {input.motif_info} --chr_ref {input.chr_ref} --protein_association {input.protein_assoc} --keep_version {params.keep_version} --db {wildcards.db} --biomart_host {params.biomart_host}{params.protein_match} {params.both_sources} --output {output[0]} --output_skipped {output.skipped} &> {log}
         """
 
 
@@ -1718,9 +1720,9 @@ rule layer_mirna_bs:
 
 rule layer_uniprot:
     input:
-        uniprot_file=rules.get_uniprot_phosphosite_annotation.output,
+        uniprot_file=rules.get_uniprot_phosphosite_annotation.output[0],
     output:
-        _output_layer_db("layer_uniprot", external_rule=rules.get_uniprot_phosphosite_annotation.output)
+        _output_layer_db("layer_uniprot", external_rule=rules.get_uniprot_phosphosite_annotation.output[0])
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_uniprot.log")
     # Whole-line dedup, as in layer_mirna_bs. A PTM reported by both Swiss-Prot and PhosphoSitePlus has
