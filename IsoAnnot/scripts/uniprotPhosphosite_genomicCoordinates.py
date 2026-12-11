@@ -257,8 +257,9 @@ def write_protein_matches(filename, run_proteins, linked_proteins, linked_twins,
     (id), by identical sequence (sequence), as an exact piece of one UniProt protein (fragment, with the
     residues of the UniProt protein that it has), as a piece found at several places (several_fragments,
     which places no features) or not at all (none). The proteins of isoform_only are matched by the
-    cross-references to an alternative isoform that gives them no features (id_isoform):
-    uniprotPhosphosite_annotation.py gives them the features at their position.
+    cross-references to an alternative isoform that gives them no features (id_isoform).
+    uniprotPhosphosite_annotation.py gives the features at their position to the proteins with id or
+    id_isoform that get none through the match.
     """
     with open(filename + ".tmp", "w") as output_match:
         output_match.write("protein\tmatch\tuniprot\tuniprot_residues\n")
