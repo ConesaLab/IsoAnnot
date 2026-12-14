@@ -30,10 +30,13 @@ GEMINI.md
 LEARNINGS.gemini.md
 *.gemini*
 .gemini/
-docs/
 
-# Ignore local development directory
+# Ignore local development directory and notes
 dev/
+notes/
+
+# Ignore the documentation site built by MkDocs
+site/
 
 
 # Ignore NucImport results left in the jar folder by older runs

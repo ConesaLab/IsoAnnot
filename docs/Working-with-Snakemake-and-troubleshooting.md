@@ -1,0 +1,141 @@
+### Table of contents:
+
+* <a href="#snakemake">Working with Snakemake</a>
+
+    * <a href="#unlock">Unlocking the working directory</a>
+
+    * <a href="#resume">Resuming interrupted runs</a>
+
+    * <a href="#dryrun">Dry run (preview)</a>
+
+    * <a href="#force">Force re-run</a>
+
+    * <a href="#cores">Adjusting CPU cores</a>
+
+    * <a href="#options">Common Snakemake options</a>
+
+* <a href="#troubleshooting">Troubleshooting</a>
+
+______________________________________________________________________
+
+<a name="snakemake"></a>
+
+## Working with Snakemake
+
+IsoAnnot uses Snakemake for workflow management. Here are common Snakemake operations:
+
+<a name="unlock"></a>
+
+### Unlocking the working directory
+
+While a run lasts, its folder is locked, so a second run started in the same folder by mistake stops at once instead of overwriting the files of the first. A run that was killed (a cluster time limit, a crash) leaves the lock behind. Remove it with `--unlock`, with the same options as the run, and then start the run again:
+
+```bash
+./isoannot.sh \
+    --database <db> \
+    --species <species> \
+    --outputdir <run folder> \
+    --unlock
+./isoannot.sh \
+    --database <db> \
+    --species <species> \
+    --outputdir <run folder>
+```
+
+<a name="resume"></a>
+
+### Resuming interrupted runs
+
+If execution stops, IsoAnnot will automatically resume from the last completed step on the next run. Completed steps are not re-executed.
+
+<a name="dryrun"></a>
+
+### Dry run (preview)
+
+To see which steps will be executed without running them:
+
+1. Edit the last line of `IsoAnnot/isoannot.sh` and add `-n`:
+    ```bash
+    exec snakemake ... -n
+    ```
+
+2. Run the pipeline
+
+3. Remove `-n` to execute normally
+
+<a name="force"></a>
+
+### Force re-run
+
+To force IsoAnnot to re-execute all steps:
+
+1. Edit the last line of `IsoAnnot/isoannot.sh` and add `-F`:
+    ```bash
+    exec snakemake ... -F
+    ```
+
+2. Run the pipeline
+
+3. Remove `-F` for subsequent runs
+
+<a name="cores"></a>
+
+### Adjusting CPU cores
+
+To change the number of CPU cores used:
+
+1. Edit the last line of `IsoAnnot/isoannot.sh`
+2. Modify the `--cores` parameter (default is 8):
+    ```bash
+    exec snakemake ... --cores 16  # Use 16 cores
+    ```
+
+<a name="options"></a>
+
+### Common Snakemake options
+
+Add these to the last line of `isoannot.sh` after the existing parameters:
+
+| Option | Description |
+|--------|-------------|
+| `-n` or `--dry-run` | Show what would be done without executing |
+| `-F` or `--force` | Force re-execution of all steps |
+| `--cores N` | Use N CPU cores |
+| `-p` | Print shell commands (already included) |
+| `--rerun-incomplete` | Re-run incomplete jobs (already included) |
+
+<a name="troubleshooting"></a>
+
+## Troubleshooting
+
+**Problem**: "The snakefile or configfile requested do not exist"
+
+- **Solution**: Ensure config files exist for your species at `config/<database>/<species>/`
+
+**Problem**: InterProScan not found
+
+- **Solution**: Run `./InterproScan_install.sh` (see [InterProScan](Dependencies-and-installation.md#interproscan)) or verify `interproscan_path` in `config/generic/config.yaml`. `./InterproScan_install.sh --check` lists what is missing from an install
+
+**Problem**: "No match of MOBIDB_LITE in ... proteins" (or of another analysis) in `logs/<Prefix>/<db>/parse_interproscan.log`
+
+- **Solution**: InterProScan ended without error, but one of its analyses gave no result at all. With 1000 proteins or more IsoAnnot takes it as a failed analysis and stops; with fewer it is a warning, because a few proteins may really have no match. Look for errors in `run_interproscan.log`, check the install with `./InterproScan_install.sh --check`, and run InterProScan on a few proteins on the same computer
+
+**Problem**: "Analysis SignalP_EUK does not exist or is deactivated" (or TMHMM) in `run_interproscan.log`
+
+- **Solution**: SignalP or TMHMM are not installed inside InterProScan. Install InterProScan again with the installation script, which adds them
+
+**Problem**: "CHROMOSOME CONSISTENCY ERROR" in `logs/<Prefix>/check_chromosomes.log`
+
+- **Solution**: More than half of the transcripts of your GTF are on sequences that the genome of the run does not have. If the GTF names the chromosomes in a way of its own, give the table of names with `--chromosome_names` (see [Chromosome names](Chromosome-names.md)). Otherwise, build the isoforms on the genome of the run
+
+**Problem**: Out of memory errors
+
+- **Solution**: Increase available RAM or reduce the number of cores used
+
+**Problem**: Download errors for database files
+
+- **Solution**: Check internet connection and verify URLs in config file are current
+
+**Problem**: Snakemake directory locked
+
+- **Solution**: Run `isoannot.sh` with `--unlock` (see [Unlocking the working directory](#unlock))
