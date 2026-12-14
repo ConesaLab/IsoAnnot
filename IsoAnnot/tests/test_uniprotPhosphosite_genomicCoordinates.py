@@ -27,7 +27,7 @@ def cds_lines(protein_id, exons):
                    for start, end in exons)
 
 
-def run_genomic_coordinates(run_script, tmp_path, gtf_text, ensembl_fasta, anchor="links"):
+def run_genomic_coordinates(run_script, tmp_path, gtf_text, ensembl_fasta, anchor="links", phosphosite=True):
     """Runs the script on the synthetic gene and returns its log and the rows of the domain file."""
     files = {"uniprot.fasta": UNIPROT_FASTA, "pep.fa": ensembl_fasta, "parsed.txt": PARSED,
              "phosphosite.txt": PHOSPHOSITE, "ensembl.gtf": gtf_text}
@@ -35,7 +35,8 @@ def run_genomic_coordinates(run_script, tmp_path, gtf_text, ensembl_fasta, ancho
         (tmp_path / name).write_text(text)
     result = run_script("uniprotPhosphosite_genomicCoordinates.py", "--uniprot_fasta", tmp_path / "uniprot.fasta",
                         "--ensembl_fasta", tmp_path / "pep.fa", "--uniprot_parsed", tmp_path / "parsed.txt",
-                        "--phosphosite_files", tmp_path / "phosphosite.txt", "--ensembl_gtf", tmp_path / "ensembl.gtf",
+                        *(["--phosphosite_files", tmp_path / "phosphosite.txt"] if phosphosite else []),
+                        "--ensembl_gtf", tmp_path / "ensembl.gtf",
                         "--biomart_host", "https://www.ensembl.org", "--output_protein", tmp_path / "protein.txt",
                         "--output_domain", tmp_path / "domain.txt", "--anchor", anchor)
     assert result.returncode == 0, result.stderr
@@ -60,6 +61,13 @@ def test_alternative_isoform_gets_the_features_at_the_codons_of_the_canonical_pr
     assert places[ISOFORM] == [("Phosphoserine", "107", "109", "S"), ("Phosphoserine", "304", "306", "S"),
                                ("phosphotyrosine", "307", "309", "Y")]
     assert "match an alternative UniProt isoform" not in log
+
+
+def test_without_phosphosite_tables_only_the_uniprot_features_are_written(run_script, tmp_path):
+    """The PhosphoSitePlus tables are the user's to download: a run without them keeps the UniProt features."""
+    gtf = cds_lines(CANONICAL, [(101, 112), (201, 212), (301, 312)])
+    log, rows = run_genomic_coordinates(run_script, tmp_path, gtf, f">{CANONICAL}.1 pep\nMASKTTTTGSYW\n", phosphosite=False)
+    assert [row[1] for row in rows] == ["Phosphoserine", "Phosphothreonine", "Phosphoserine", "Disordered"]
 
 
 def test_alternative_isoform_in_another_reading_frame_gets_no_feature(run_script, tmp_path):

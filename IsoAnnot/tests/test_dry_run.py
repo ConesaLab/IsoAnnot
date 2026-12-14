@@ -16,6 +16,10 @@ ISOANNOT_DIR = os.path.dirname(main_path)
 SNAKEMAKE = os.environ.get("ISOANNOT_SNAKEMAKE") or shutil.which("snakemake")
 
 
+PHOSPHOSITE_TABLES = ["Acetylation_site_dataset", "Methylation_site_dataset", "O-GalNAc_site_dataset", "O-GlcNAc_site_dataset",
+                      "Phosphorylation_site_dataset", "Sumoylation_site_dataset", "Ubiquitination_site_dataset"]
+
+
 @pytest.fixture
 def dry_run(tmp_path):
     """
@@ -26,8 +30,16 @@ def dry_run(tmp_path):
     if not SNAKEMAKE or not os.path.isfile(SNAKEMAKE):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
 
-    def _run(database, *config, snakefile=None, configfile=None):
+    def _run(database, *config, snakefile=None, configfile=None, phosphosite=True):
         config_dir = os.path.join(ISOANNOT_DIR, "config", database, "hsapiens")
+        # The PhosphoSitePlus tables are the user's to download: the run gets a folder with the seven, as a user
+        # who has them, unless the test is about them
+        if phosphosite and not any(str(item).startswith("phosphosite_dir=") for item in config):
+            tables = tmp_path / "phosphosite_tables"
+            tables.mkdir(exist_ok=True)
+            for table in PHOSPHOSITE_TABLES:
+                (tables / table).write_text("")
+            config = (*config, f"phosphosite_dir={tables}")
         cmd = [SNAKEMAKE, "-n", "-p",
                "--snakefile", snakefile or os.path.join(config_dir, "Snakefile.smk"),
                "--configfile", configfile or os.path.join(config_dir, "config.yaml"),
@@ -1376,3 +1388,29 @@ def test_dry_run_reference_modes_say_what_is_missing(dry_run, tmp_path, database
     assert result.returncode != 0
     assert message in " ".join((result.stdout + result.stderr).split())
     assert "Job stats:" not in result.stdout
+
+
+def test_dry_run_reads_the_phosphosite_tables_of_the_user(dry_run, tmp_path):
+    """
+    The PhosphoSitePlus tables are not part of IsoAnnot: the run reads the ones it finds in phosphosite_dir, as
+    they are downloaded (.gz) or decompressed, and warns about the ones that are not there.
+    """
+    folder = tmp_path / "phosphosite"
+    folder.mkdir()
+    (folder / "Phosphorylation_site_dataset.gz").write_text("")
+    (folder / "Acetylation_site_dataset").write_text("")
+    result = dry_run("ensembl", f"phosphosite_dir={folder}")
+    assert result.returncode == 0, result.stderr
+    command = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert f" --phosphosite_files {folder}/Acetylation_site_dataset {folder}/Phosphorylation_site_dataset.gz --refseq_gtf" in command
+    assert "of 5 of the 7 tables are left out" in result.stderr
+    assert "Ubiquitination_site_dataset" in result.stderr
+
+
+def test_dry_run_without_phosphosite_tables(dry_run):
+    """Without the tables the UniProt features are written alone, and one warning says where the tables go."""
+    result = dry_run("ensembl", phosphosite=False)
+    assert result.returncode == 0, result.stderr
+    assert "--phosphosite_files" not in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert result.stderr.count("WARNING: The PhosphoSitePlus modifications") == 1
+    assert "layer_uniprot" in result.stdout

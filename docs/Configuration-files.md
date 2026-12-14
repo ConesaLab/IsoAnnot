@@ -256,6 +256,7 @@ reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReacto
 | `uniprot_dat` | UniProt DAT files (list) | List of URLs, or of files on disk (absolute path, gzipped or not) |
 | `reactome` | Reactome pathway mapping file URL | URL or pathway-specific URL; `no` to skip the layer |
 | `layer_go` | Include Gene Ontology layer | `si`, `yes` or `true` to include; `no`, `false` or omit to skip |
+| `phosphosite_dir` | Folder with the PhosphoSitePlus tables you downloaded (see [PhosphoSitePlus files](Dependencies-and-installation.md#psp)) | `phosphosite/` in the shared folder by default. Without the tables only the UniProt features are written |
 | `ptm_both_sources` | Write a modification reported by both Swiss-Prot and PhosphoSitePlus once for each source | `False` by default: one row, with Swiss-Prot as the source |
 | `custom_annotation` | Your own annotation, a GFF3 or a GTF (absolute path), or several files (a list, or separated by commas after `--config`): gene models used as a reference in `mytranscripts` mode, and features of your own (see [Using your own annotation as a reference](Using-your-own-annotation-as-a-reference.md) and [Adding your own features](Adding-your-own-features.md)) | `/abs/path/my_annotation.gff3` |
 | `genome_fasta` | The genome FASTA of a run without the Ensembl database, not gzipped (see [Running without Ensembl and RefSeq](Using-your-own-annotation-as-a-reference.md#nodb)). Not accepted when the configuration has the Ensembl addresses | `/abs/path/genome.fa` |

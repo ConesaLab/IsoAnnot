@@ -5,6 +5,9 @@ nls_chunks: 50
 nls_java_memory: 2g
 # Reuse NucImport results of earlier runs in this output folder (data/global/nucimport_cache), keyed by protein sequence
 nls_cache: True
+# Folder with the PhosphoSitePlus tables you downloaded from https://www.phosphosite.org (default: phosphosite/ in the
+# shared folder). Without the tables the run writes the UniProt features alone
+# phosphosite_dir: /abs/phosphosite
 # A modification reported by both Swiss-Prot and PhosphoSitePlus is written once, with Swiss-Prot as the source.
 # True writes one row for each source
 ptm_both_sources: False
