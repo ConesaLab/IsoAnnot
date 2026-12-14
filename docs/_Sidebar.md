@@ -1,0 +1,10 @@
+**Wiki index**
+* [Dependencies and installation](Dependencies-and-installation.md)
+* [Version history](Version-history.md)
+* [Running IsoAnnot](Running-IsoAnnot.md)
+* [Using your own annotation as a reference](Using-your-own-annotation-as-a-reference.md)
+* [Adding your own features](Adding-your-own-features.md)
+* [Chromosome names](Chromosome-names.md)
+* [Configuration files](Configuration-files.md)
+* [Understanding the output of IsoAnnot](Understanding-the-output-of-IsoAnnot.md)
+* [Working with Snakemake and troubleshooting](Working-with-Snakemake-and-troubleshooting.md)

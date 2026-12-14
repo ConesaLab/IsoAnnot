@@ -1,0 +1,187 @@
+### Table of contents:
+
+* <a href="#requirements">Requirements</a>
+
+    * <a href="#computational">Computational requirements</a>
+
+    * <a href="#software">Software prerequisites</a>
+
+* <a href="#prerequisites">Installation prerequisites</a>
+
+    * <a href="#conda">Installing Conda</a>
+
+    * <a href="#snakemake">Installing Snakemake</a>
+
+    * <a href="#external">External software</a>
+
+        * <a href="#utrscan">1. UTRScan</a>
+
+        * <a href="#interproscan">2. InterProScan</a>
+
+        * <a href="#psp">3. PhosphoSitePlus files</a>
+
+* <a href="#installation">Installation</a>
+
+______________________________________________________________________
+
+<a name="requirements"></a>
+
+## Requirements
+
+<a name="computational"></a>
+
+### Computational requirements
+
+The computational requirements to run IsoAnnot may vary depending on the organism of interest and the size of the transcriptome you want to annotate. 
+
+**Reference benchmark** (Human transcriptome):
+
+- **Transcriptome size**: 252,205 isoforms
+- **CPU cores**: 8 cores
+- **Memory**: 12 GB RAM
+- **Disk space**: 14 GB
+- **Execution time**: ~20 hours
+
+The number of cores can be modified by editing the `--cores` parameter in the last line of `IsoAnnot/isoannot.sh` (default is 8 cores).
+
+<a name="software"></a>
+
+### Software prerequisites
+
+IsoAnnot requires the following software to be installed before use:
+
+1. **Operating System**: GNU/Linux (tested and supported)
+2. **Python**: Python 3 (managed automatically by conda)
+3. **Conda**: For dependency management
+4. **Snakemake**: Workflow management system (version 8; IsoAnnot is developed and tested with 8.28)
+
+<a name="prerequisites"></a>
+
+## Installation prerequisites
+
+<a name="conda"></a>
+
+### Installing Conda
+
+Conda is required for automatic dependency management. IsoAnnot has been tested under GNU/Linux and is built using conda environments.
+
+**Installation steps:**
+
+1. Download and install Miniconda or Anaconda following the official instructions:
+    - Official Conda installation guide: https://docs.conda.io/projects/conda/en/latest/user-guide/install/index.html
+
+2. Verify conda installation:
+    ```bash
+    conda --version
+    ```
+
+<a name="snakemake"></a>
+
+### Installing Snakemake
+
+After installing conda, you need to install Snakemake. IsoAnnot includes a pre-configured environment file for this purpose.
+
+**Option 1: Using the included snakemake.yaml file** (Recommended)
+
+```bash
+cd IsoAnnot
+conda env create -f snakemake.yaml
+conda activate snakemake
+```
+
+**Option 2: Manual installation via conda**
+
+Follow the official Snakemake installation guide: https://snakemake.readthedocs.io/en/stable/getting_started/installation.html
+
+```bash
+conda create -n snakemake -c conda-forge -c bioconda snakemake=8
+conda activate snakemake
+```
+
+<a name="external"></a>
+
+### External software
+
+The workflow uses different programs to generate annotations. While many dependencies are automatically installed by conda, some require manual installation:
+
+<a name="utrscan"></a>
+
+#### 1. UTRScan
+
+- **Status**: Currently bundled with IsoAnnot
+- **Action required**: None (already included)
+
+<a name="interproscan"></a>
+
+#### 2. InterProScan
+
+InterProScan is used for protein domain and functional annotation. IsoAnnot uses InterProScan **5.78-109.0**, the last release of InterProScan 5, and runs five of its analyses: Pfam, Coils, MobiDB-lite, SignalP 4.1 and TMHMM 2.0c.
+
+**What you need:**
+
+- About 6.6 GB of download, and more than that once it is decompressed. The folder can be outside IsoAnnot (see `--dir` below).
+- **SignalP 4.1** and **TMHMM 2.0c**. They are licensed programs, free for academic use, and InterProScan does not include them. Accept their licences and download the Linux packages yourself: [SignalP 4.1](https://services.healthtech.dtu.dk/cgi-bin/sw_request?software=signalp&version=4.1&packageversion=4.1g&platform=Linux) (`signalp-4.1g.Linux.tar.gz`) and [TMHMM 2.0c](https://services.healthtech.dtu.dk/cgi-bin/sw_request?software=tmhmm&version=2.0c&packageversion=2.0c&platform=Linux) (`tmhmm-2.0c.Linux.tar.gz`). The newer SignalP and DeepTMHMM do not work with InterProScan 5.
+- Perl 5 on the computer that runs IsoAnnot. Java 11 and Python 3 come with the conda environment of the InterProScan step.
+
+**Installation:**
+
+1. Run the installation script with the two packages:
+    ```bash
+    cd IsoAnnot
+    ./InterproScan_install.sh \
+        --signalp /path/to/signalp-4.1g.Linux.tar.gz \
+        --tmhmm /path/to/tmhmm-2.0c.Linux.tar.gz
+    ```
+    It downloads the release, checks its MD5, adds SignalP and TMHMM, and checks at the end that nothing is missing. If the install is incomplete it stops and lists what is missing.
+
+2. On a computer without internet access, download `interproscan-5.78-109.0-64-bit.tar.gz` from the [InterProScan FTP](https://ftp.ebi.ac.uk/pub/software/unix/iprscan/5/5.78-109.0/) elsewhere and give it with `--tarball`.
+
+**Updating from an older InterProScan:** IsoAnnot v1.0 reads the output of InterProScan 5.62 as well, but we recommend updating: with 5.62 the disordered regions of MobiDB-lite change with the computer (two of its predictors need `python2`, and it says nothing when they cannot start), and Coils writes false coiled coils at the end of some proteins. Install the new release in a new folder, taking SignalP and TMHMM from the old one:
+
+```bash
+mv software/interproscan software/interproscan-5.62
+./InterproScan_install.sh --licensed-from software/interproscan-5.62
+```
+The Pfam domains and the disordered regions of a protein can change with the update: Pfam goes from 35.0 to 38.2, and MobiDB-lite is a new implementation.
+
+**Configuration:**
+
+- Default location: `IsoAnnot/software/interproscan/`
+- To install elsewhere, use `--dir /path/to/interproscan` (the folder must not exist) and run IsoAnnot with `--config interproscan_path=/path/to/interproscan/interproscan.sh`, or set `interproscan_path` in `config/generic/config.yaml`
+- `./InterproScan_install.sh --check` (with `--dir` if needed) checks an install at any time
+
+**Important**: SignalP keeps the absolute path of its folder. If you move the IsoAnnot or the InterProScan folder, run `./InterproScan_install.sh --fix-paths` (with `--dir` if needed).
+
+<a name="psp"></a>
+
+#### 3. PhosphoSitePlus files
+
+IsoAnnot retrieves post-translational modification information from the PhosphoSitePlus database.
+
+- **Status**: Necessary files are included in the IsoAnnot package
+- **Updates**: Download manually from https://www.phosphosite.org/staticDownloads if you need updated files
+
+<a name="installation"></a>
+
+## Installation
+
+IsoAnnot is distributed as a compressed file containing the proper directory structure.
+
+**Installation steps:**
+
+1. Extract the package to your desired installation folder:
+    ```bash
+    tar -xzf IsoAnnot.tar.gz
+    cd IsoAnnot
+    ```
+
+2. Ensure all prerequisites are installed (see [Installation prerequisites](#prerequisites))
+
+3. Install external software (see [External software](#external))
+
+4. Activate the snakemake conda environment:
+    ```bash
+    conda activate snakemake
+    ```
+
+You're now ready to run IsoAnnot!
