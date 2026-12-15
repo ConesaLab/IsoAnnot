@@ -34,6 +34,8 @@ The computational requirements, and the details of each program, are in [Depende
        --tmhmm /path/to/tmhmm-2.0c.Linux.tar.gz
    ```
 
+4. Optional: download the [PhosphoSitePlus](https://www.phosphosite.org) tables with your login into `~/.isoannot/phosphosite/`. Without them IsoAnnot writes the UniProt features alone.
+
 Every step is explained in [Dependencies and installation](docs/Dependencies-and-installation.md).
 
 ## Examples
@@ -102,4 +104,4 @@ For issues, questions, or contributions:
 
 ## License
 
-IsoAnnot is distributed under the [GNU General Public License v3.0](LICENSE). The programs and data files it includes or downloads keep their own licences.
+IsoAnnot is distributed under the [GNU General Public License v3.0](LICENSE). The programs and data files it includes or downloads keep their own licences, listed in [Licences of the programs and data](docs/Dependencies-and-installation.md#licences). Two of them, PhosphoSitePlus and miRWalk, are for non-commercial use only.

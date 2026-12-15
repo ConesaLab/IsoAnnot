@@ -311,6 +311,34 @@ def mirwalk_reference(config_key, run_name, decompressed=False):
 dfam_dir = download_dir(f"{config.get('dfam_url', '')}/", "dfam")
 repeatmasker_dir = download_dir(config.get("repeatmasker_url", ""), "repeatmasker")
 nucimport_cache_dir = os.path.join(path_shared or run_global_dir, "nucimport_cache")
+
+# The tables of PhosphoSitePlus (https://www.phosphosite.org). They are not part of IsoAnnot: their licence asks every
+# user to download them with a login, so the run reads the ones it finds in this folder
+PHOSPHOSITE_TABLES = ["Acetylation_site_dataset", "Methylation_site_dataset", "O-GalNAc_site_dataset", "O-GlcNAc_site_dataset",
+                      "Phosphorylation_site_dataset", "Sumoylation_site_dataset", "Ubiquitination_site_dataset"]
+phosphosite_dir = config.get("uniprot_phosphosite_dir") or os.path.join(path_shared or run_global_dir, "phosphosite")
+
+def phosphosite_files():
+    """
+    The PhosphoSitePlus tables of phosphosite_dir, as they are downloaded (.gz) or decompressed. Without them the
+    run writes the UniProt features alone, with a warning.
+    """
+    found, missing = [], []
+    for table in PHOSPHOSITE_TABLES:
+        files = [name for name in (table, f"{table}.gz") if os.path.isfile(os.path.join(phosphosite_dir, name))]
+        if files:
+            found.append(os.path.join(phosphosite_dir, files[0]))
+        else:
+            missing.append(table)
+    return found, missing
+
+phosphosite_tables, phosphosite_missing = phosphosite_files()
+if phosphosite_missing and layer_on("uniprot"):
+    phosphosite_what = ("The PhosphoSitePlus modifications are left out: no table" if not phosphosite_tables else
+                        f"The PhosphoSitePlus modifications of {len(phosphosite_missing)} of the {len(PHOSPHOSITE_TABLES)} tables are left out: no")
+    print(f"WARNING: {phosphosite_what} {', '.join(phosphosite_missing)} in {phosphosite_dir}. Download the tables from "
+          f"https://www.phosphosite.org (Downloads, with your login) into that folder, or give their folder with "
+          f"uniprot_phosphosite_dir. The UniProt features are written without them.", file=sys.stderr)
 # The BioMart table is named after the BioMart it comes from: e115.ensembl.org is the archive of release 115
 biomart_host = config.get("biomart_host") or "www.ensembl.org"
 biomart_source = f"BioMart {biomart_host}, dataset {config.get('biomart_dataset')}"
@@ -1263,14 +1291,7 @@ rule get_genomic_coordinates:
         uniprot_fasta = _uniprot_files("uniprot_fasta"),
         refseq_fasta = lambda x: select_reference_proteins(x).get("refseq", []),
         ensembl_fasta = lambda x: select_reference_proteins(x).get("ensembl", []),
-        phosphosite_files = [
-            os.path.join(install_dir, "data/global/PSP_data/Acetylation_site_dataset"),
-            os.path.join(install_dir, "data/global/PSP_data/Methylation_site_dataset"),
-            os.path.join(install_dir, "data/global/PSP_data/O-GalNAc_site_dataset"),
-            os.path.join(install_dir, "data/global/PSP_data/O-GlcNAc_site_dataset"),
-            os.path.join(install_dir, "data/global/PSP_data/Phosphorylation_site_dataset"),
-            os.path.join(install_dir, "data/global/PSP_data/Sumoylation_site_dataset"),
-            os.path.join(install_dir, "data/global/PSP_data/Ubiquitination_site_dataset")],
+        phosphosite_files = phosphosite_tables,
         refseq_gtf = lambda x: select_reference_protein_gtfs(x).get("refseq", []),
         ensembl_gtf = lambda x: select_reference_protein_gtfs(x).get("ensembl", []),
         uniprot_parsed = rules.prepare_uniprot_data.output,
@@ -1285,12 +1306,13 @@ rule get_genomic_coordinates:
         biomart_host = config.get("biomart_host", []),
         anchor = uniprot_match,
         # Empty when there are none, so a run without them has no empty options
-        extras = lambda wildcards, input: f" --extra_fasta {input.extra_fasta} --extra_gtf {input.extra_gtf}" if input.extra_fasta else ""
+        extras = lambda wildcards, input: f" --extra_fasta {input.extra_fasta} --extra_gtf {input.extra_gtf}" if input.extra_fasta else "",
+        phosphosite = lambda wildcards, input: f" --phosphosite_files {input.phosphosite_files}" if input.phosphosite_files else ""
     log:
         os.path.join(path_output, "logs", prefix, "get_genomic_coordinates.log")
     shell:
         """
-        {install_dir}/scripts/uniprotPhosphosite_genomicCoordinates.py --uniprot_fasta {input.uniprot_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_fasta {input.ensembl_fasta} --uniprot_parsed {input.uniprot_parsed} --phosphosite_files {input.phosphosite_files} --refseq_gtf {input.refseq_gtf} --ensembl_gtf {input.ensembl_gtf}  --output_protein {output.protein} --output_domain {output.domain} --chr_ref {input.chr_ref} --biomart_host {params.biomart_host} --anchor {params.anchor} --output_match {output.match}{params.extras} &> {log}
+        {install_dir}/scripts/uniprotPhosphosite_genomicCoordinates.py --uniprot_fasta {input.uniprot_fasta} --refseq_fasta {input.refseq_fasta} --ensembl_fasta {input.ensembl_fasta} --uniprot_parsed {input.uniprot_parsed}{params.phosphosite} --refseq_gtf {input.refseq_gtf} --ensembl_gtf {input.ensembl_gtf}  --output_protein {output.protein} --output_domain {output.domain} --chr_ref {input.chr_ref} --biomart_host {params.biomart_host} --anchor {params.anchor} --output_match {output.match}{params.extras} &> {log}
         """
         
 

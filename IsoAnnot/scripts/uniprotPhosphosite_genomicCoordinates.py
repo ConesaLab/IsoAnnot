@@ -609,7 +609,9 @@ def main():
         parser.add_argument("--output_match", required=False, default=None,
                             help="Table with the match of every protein of the run to UniProt: id, sequence, fragment, "
                                  "several_fragments or none")
-        parser.add_argument("--phosphosite_files", nargs="+", required=True)
+        parser.add_argument("--phosphosite_files", nargs="*", default=[],
+                            help="Tables of PhosphoSitePlus (https://www.phosphosite.org), plain or gzipped. Without them "
+                                 "only the UniProt features are written")
         parser.add_argument("--uniprot_parsed", required=True)
         parser.add_argument("--uniprot_valid_features", 
                             default=["ACT_SITE", "BINDING", "CARBOHYD", "COILED", "COMPBIAS", "CROSSLNK",

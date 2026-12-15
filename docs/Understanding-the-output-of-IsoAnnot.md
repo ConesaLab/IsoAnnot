@@ -112,7 +112,7 @@ The output GFF3 file integrates information from multiple sources:
 **Post-translational modifications**:
 
 - Phosphorylation sites
-- Other PTMs from PhosphoSitePlus
+- Other PTMs from PhosphoSitePlus, when the run has its tables (see [PhosphoSitePlus files](Dependencies-and-installation.md#psp))
 
 <a name="proteinids"></a>**Protein IDs**: the `CDS` and `protein` lines of a coding transcript have the same attributes, for example `ID=Q9HBE1-4; Desc=ENSP00000215919`.
 
