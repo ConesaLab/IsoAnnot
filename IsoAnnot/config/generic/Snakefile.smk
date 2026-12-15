@@ -334,9 +334,11 @@ def phosphosite_files():
 
 phosphosite_tables, phosphosite_missing = phosphosite_files()
 if phosphosite_missing and layer_on("uniprot"):
-    print(f"WARNING: The PhosphoSitePlus modifications of {len(phosphosite_missing)} of the {len(PHOSPHOSITE_TABLES)} tables are left out: "
-          f"{phosphosite_dir} has no {', '.join(phosphosite_missing)}. Download them from https://www.phosphosite.org "
-          f"(Downloads, with your login) into that folder, or give the folder with uniprot_phosphosite_dir.", file=sys.stderr)
+    phosphosite_what = ("The PhosphoSitePlus modifications are left out: no table" if not phosphosite_tables else
+                        f"The PhosphoSitePlus modifications of {len(phosphosite_missing)} of the {len(PHOSPHOSITE_TABLES)} tables are left out: no")
+    print(f"WARNING: {phosphosite_what} {', '.join(phosphosite_missing)} in {phosphosite_dir}. Download the tables from "
+          f"https://www.phosphosite.org (Downloads, with your login) into that folder, or give their folder with "
+          f"uniprot_phosphosite_dir. The UniProt features are written without them.", file=sys.stderr)
 # The BioMart table is named after the BioMart it comes from: e115.ensembl.org is the archive of release 115
 biomart_host = config.get("biomart_host") or "www.ensembl.org"
 biomart_source = f"BioMart {biomart_host}, dataset {config.get('biomart_dataset')}"

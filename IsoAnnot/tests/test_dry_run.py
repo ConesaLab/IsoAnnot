@@ -1600,5 +1600,5 @@ def test_dry_run_without_phosphosite_tables(dry_run):
     result = dry_run("ensembl", phosphosite=False)
     assert result.returncode == 0, result.stderr
     assert "--phosphosite_files" not in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
-    assert result.stderr.count("WARNING: The PhosphoSitePlus modifications") == 1
+    assert result.stderr.count("WARNING: The PhosphoSitePlus modifications are left out: no table Acetylation_site_dataset") == 1
     assert "layer_uniprot" in result.stdout
