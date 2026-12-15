@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from operator import itemgetter
 
 # isoannot.sh reads the version from this line: keep it as __version__ = "x.y.z"
-__version__ = "0.9.3"
+__version__ = "1.0.0"
 
 # Values of uniprot_match (config) and of --anchor (uniprotPhosphosite_genomicCoordinates.py). The first one
 # is the default: the match by ID first, and the later tiers for the proteins left without a match. The

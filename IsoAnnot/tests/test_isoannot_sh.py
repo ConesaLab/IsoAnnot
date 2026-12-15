@@ -61,7 +61,7 @@ def config_tokens(argv):
     """
     start = argv.index("--config") + 1
     end = argv.index("--directory")
-    return [token for token in argv[start:end] if not token.startswith(("shareddir=", "species="))]
+    return [token for token in argv[start:end] if not token.startswith(("shareddir=", "species=", "check_install="))]
 
 
 @pytest.mark.parametrize("config_args", [
@@ -166,7 +166,8 @@ def test_outputdir_is_required(tmp_path):
     result = subprocess.run(["bash", LAUNCHER, "--species", "hsapiens"], cwd=tmp_path,
                             capture_output=True, text=True)
     assert result.returncode == 1
-    assert result.stdout.splitlines() == ["You need to provide the folder of the run with --outputdir"]
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == ["ERROR: You need to provide the folder of the run with --outputdir"]
 
 
 def test_snakemake_works_in_the_run_folder(launch):
@@ -344,10 +345,14 @@ def test_isoforms_is_a_config_key(launch, files, filename):
 
 
 def launch_stops(tmp_path, *args):
-    """Runs isoannot.sh with arguments that stop it before snakemake. Returns its output lines."""
+    """
+    Runs isoannot.sh with arguments that stop it before snakemake. Returns the lines of its message, which goes
+    to the standard error and starts with ERROR.
+    """
     result = subprocess.run(["bash", LAUNCHER, *args], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 1, result.stdout + result.stderr
-    return result.stdout.splitlines()
+    assert result.stdout == "" and result.stderr.startswith("ERROR: ")
+    return result.stderr.removeprefix("ERROR: ").splitlines()
 
 
 def test_species_is_required(tmp_path):
@@ -483,13 +488,29 @@ def test_skip_needs_a_value(tmp_path):
     assert len(lines) == 1 and "--skip" in lines[0]
 
 
+def test_force_runs_every_job_again(launch):
+    """--force is Snakemake's --forceall. Without it the option is not there."""
+    run = ("--species", "hsapiens", "--outputdir", "/abs/out", "--databases", "ensembl")
+    assert "--forceall" in launch(*run, "--force")
+    assert "--forceall" not in launch(*run)
+    assert "--forceall" not in launch(*run, "--force", "--unlock")
+
+
+def test_real_run_checks_the_install(launch):
+    """A run that executes jobs asks the rules to check that InterProScan is installed. A dry run does not."""
+    run = ("--species", "hsapiens", "--outputdir", "/abs/out", "--databases", "ensembl")
+    assert "check_install=true" in launch(*run)
+    assert "check_install=true" not in launch(*run, "--dry-run")
+    assert "check_install=true" not in launch(*run, "--unlock")
+
+
 def test_help_prints_the_options_and_starts_nothing(launch):
     """--help needs no other option. It names every option of the launcher and does not start snakemake."""
     lines = launch("--help")
     assert lines[0] == ("Usage: isoannot.sh --species <species> --outputdir <folder> [--isoforms <file>] "
                         "[--databases <list>] [options]")
     options = {line.split()[0] for line in lines if line.startswith("  --")}
-    assert options == {"--databases", "--species", "--outputdir", "--isoforms", "--annotation", "--genome", "--chromosome_names", "--scientific_name", "--skip",
+    assert options == {"--databases", "--species", "--outputdir", "--isoforms", "--annotation", "--genome", "--chromosome_names", "--scientific_name", "--skip", "--force",
                        "--shareddir", "--scratch", "--config", "--cores", "--dry-run", "--configfile", "--snakefile",
                        "--unlock", "--version", "--help"}
     assert "--snakefile" not in [line.strip() for line in lines]
@@ -500,7 +521,7 @@ def test_help_prints_the_options_and_starts_nothing(launch):
 def test_named_options_plan_a_run_with_no_database(tmp_path):
     """
     The arguments the launcher builds from the named options are a run that Snakemake can plan: the snakemake
-    of this test is the real one with -n added. Two annotation files, relative paths and the name of the species.
+    of this test is the real one, in a dry run (--dry-run), which does not need InterProScan. Two annotation files, relative paths and the name of the species.
     """
     snakemake = os.environ.get("ISOANNOT_SNAKEMAKE") or shutil.which("snakemake")
     if not snakemake or not os.path.isfile(snakemake):
@@ -508,13 +529,13 @@ def test_named_options_plan_a_run_with_no_database(tmp_path):
     bin_dir, work_dir = tmp_path / "bin", tmp_path / "work"
     bin_dir.mkdir()
     work_dir.mkdir()
-    (bin_dir / "snakemake").write_text(f'#!/bin/sh\nexec "{snakemake}" -n "$@"\n')
+    (bin_dir / "snakemake").write_text(f'#!/bin/sh\nexec "{snakemake}" "$@"\n')
     (bin_dir / "snakemake").chmod(0o755)
     synthetic = os.path.join(ISOANNOT_DIR, "tests", "fixtures", "synthetic")
     for name in ("genome.fa", "ensembl.gtf"):
         shutil.copy(os.path.join(synthetic, name), work_dir / name)
     (work_dir / "m6A.gff3").write_text("1\tmy_exp\tm6A_site\t1100\t1100\t.\t+\t.\tID=m6A_1\n")
-    result = subprocess.run(["bash", LAUNCHER, "--species", "mybug", "--outputdir", "out", "--shareddir", "shared",
+    result = subprocess.run(["bash", LAUNCHER, "--dry-run", "--species", "mybug", "--outputdir", "out", "--shareddir", "shared",
                              "--genome", "genome.fa", "--annotation", "ensembl.gtf", "--annotation", "m6A.gff3",
                              "--isoforms", "ensembl.gtf", "--scientific_name", "Danio rerio"], cwd=work_dir, capture_output=True, text=True,
                             env=dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}"))

@@ -175,16 +175,12 @@ def test_dry_run_uniprot_anchor(dry_run, tmp_path, config, anchor):
 
 
 @pytest.mark.parametrize("value", ["both", "tiered"])
-def test_dry_run_stops_with_the_anchors_of_the_development_versions(dry_run, value):
-    """
-    uniprot_match=both matched every protein by ID and by sequence, and tiered was the first name of the
-    default. Neither was in a release.
-    """
+def test_dry_run_stops_with_a_match_that_is_not_one(dry_run, value):
+    """uniprot_match takes three values. The names of the development versions (both, tiered) are not among them."""
     result = dry_run("ensembl", f"uniprot_match={value}")
     assert result.returncode != 0
     output = " ".join((result.stdout + result.stderr).split())
     assert f"ERROR: uniprot_match is {value}, and it has to be {UNIPROT_ANCHOR_DEFAULT}, links or sequence." in output
-    assert f"were replaced by {UNIPROT_ANCHOR_DEFAULT}." in output
 
 
 def planned_command(output, script):
@@ -353,7 +349,7 @@ def test_dry_run_repeatmasker_dfam_invalid(dry_run):
     """A repeatmasker_dfam value other than curated or all stops the run and names the valid values."""
     result = dry_run("ensembl", "repeatmasker_dfam=uncurated")
     assert result.returncode != 0
-    assert "repeatmasker_dfam must be curated or all, not 'uncurated'." in result.stdout + result.stderr
+    assert "ERROR: repeatmasker_dfam is uncurated, and it has to be curated or all." in result.stdout + result.stderr
 
 
 def test_dry_run_refseq_transcripts_from_genome(dry_run, tmp_path):
@@ -459,7 +455,7 @@ def test_dry_run_mirna_options(dry_run, config, mirbase_file, site_types):
 def test_dry_run_mirna_bad_option(dry_run):
     result = dry_run("ensembl", "mirna_site_types=strong")
     assert result.returncode != 0
-    assert "mirna_site_types must be one of canonical, canonical_6mer, all, not 'strong'." in result.stdout + result.stderr
+    assert "ERROR: mirna_site_types is strong, and it has to be canonical, canonical_6mer or all." in result.stdout + result.stderr
 
 
 def test_dry_run_mirna_regions(dry_run, tmp_path):
@@ -782,10 +778,10 @@ def test_dry_run_custom_annotation_without_features(dry_run, tmp_path, synthetic
 
 
 def test_dry_run_custom_annotation_that_does_not_exist(dry_run, tmp_path):
-    """The custom annotation is read while the job graph is built, so a wrong path stops the run there with its name."""
+    """A file of the user that is not there stops the run before any job, with its key and its name."""
     result = dry_run("ensembl", f"annotation={tmp_path}/typo.gff3")
     assert result.returncode != 0
-    assert f"ERROR: The custom annotation {tmp_path}/typo.gff3 does not exist." in result.stdout + result.stderr
+    assert f"ERROR: The annotation file does not exist: {tmp_path}/typo.gff3" in result.stdout + result.stderr
     assert "Job stats:" not in result.stdout
 
 
@@ -1272,7 +1268,7 @@ def test_dry_run_only_refseq_fasta_input(dry_run, tmp_path, synthetic_dir):
     (("genome", "isoforms"), [],
      "so it needs your annotation of the species as the reference"),
     (("annotation", "isoforms"), ["genome=/data/genome.fa.gz"],
-     "ERROR: genome has to be a plain FASTA, because SQANTI3 does not read a gzipped genome."),
+     "2. genome has to be a plain FASTA, because SQANTI3 does not read a gzipped genome."),
     (("genome", "annotation", "isoforms"), ["ensembl_gtf=https://host/p/annotation.gtf.gz"],
      "ERROR: The configuration has ensembl_gtf but not ensembl_genome, ensembl_proteins."),
 ])
@@ -1453,6 +1449,33 @@ def test_unknown_config_key_stops_the_run(dry_run):
     assert "Job stats:" not in output
 
 
+def test_every_problem_of_the_configuration_is_reported_together(dry_run, tmp_path):
+    """Wrong values, a file that is not there and a layer that does not exist stop the run once, with all of them."""
+    result = dry_run("ensembl", "nls_chunks=0", "uniprot_match=both", f"biomart_table={tmp_path}/missing.tsv",
+                     "skip_layers=pfam", "nls_threshold_cnls=30")
+    assert result.returncode != 0
+    assert result.stderr.splitlines() == [
+        "ERROR: The configuration of the run has 5 problems, so the run is not started:",
+        "  1. --skip takes the layers go, reactome, interproscan, uniprot, nls, utrscan, repeatmasker, mirna, and this is not one of them: pfam.",
+        "  2. uniprot_match is both, and it has to be id_first, links or sequence.",
+        "  3. nls_chunks is 0, and it has to be a whole number from 1.",
+        "  4. nls_threshold_cnls is 30, and it has to be a number from 0 to 1.",
+        f"  5. The biomart_table file does not exist: {tmp_path}/missing.tsv"]
+    assert "Job stats:" not in result.stdout
+
+
+def test_run_that_executes_jobs_needs_interproscan(dry_run, tmp_path):
+    """
+    check_install, which isoannot.sh sets in a run that is not a dry run, stops the run when InterProScan is not
+    installed, unless the run leaves its layer out.
+    """
+    result = dry_run("ensembl", "check_install=true", f"interproscan_path={tmp_path}/interproscan.sh")
+    assert result.returncode != 0
+    assert f"ERROR: InterProScan is not installed: {tmp_path}/interproscan.sh does not exist or cannot be run." in result.stderr
+    result = dry_run("ensembl", "check_install=true", f"interproscan_path={tmp_path}/interproscan.sh", "skip_layers=interproscan")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.fixture
 def dry_run_of_a_run(dry_run):
     """Dry run with the Snakefile isoannot.sh gives to every run, which finds the mode from the isoforms and the databases."""
@@ -1522,7 +1545,11 @@ def test_databases_none_needs_the_files_of_the_user(dry_run_of_a_run, synthetic_
     isoforms = f"isoforms={synthetic_dir / 'ensembl.gtf'}"
     result = dry_run_of_a_run(isoforms, "databases=none")
     assert result.returncode != 0
-    assert "ERROR: The run uses no database" in result.stdout + result.stderr
+    assert (result.stdout + result.stderr).splitlines()[-3:-1] == [
+        "ERROR: The configuration of the run has 2 problems, so the run is not started:",
+        "  1. The run uses no database (the configuration has no Ensembl or RefSeq addresses, or the run asked for "
+        "--databases none), so it needs your annotation of the species as the reference: --annotation annotation.gff3 "
+        "(a GFF3 or a GTF), or --config annotation=/abs/annotation.gff3"]
     result = dry_run_of_a_run(isoforms, "databases=none", f"genome={synthetic_dir / 'genome.fa'}",
                               f"annotation={synthetic_dir / 'ensembl.gtf'}")
     assert result.returncode == 0, result.stdout + result.stderr

@@ -14,13 +14,37 @@ sys.path.insert(0, os.path.join(install_dir, "scripts"))
 from run_record import write_run_record
 from IsoAnnot import has_feature_lines
 from config_keys import check_config_keys
+from config_check import config_problems, stop_on_problems
 from run_settings import DATABASE_KEYS, isoforms_format, run_databases, skipped_layers
 
 # A key that IsoAnnot does not know (a typo in --config or in a config file) stops the run before any job
 check_config_keys(config, workflow.configfiles)
 
-# The isoforms of the user are a GTF or a FASTA: the file says which, and a file that is neither stops the run here
-isoforms_are = isoforms_format(config) if MODE == "mytranscripts" else None
+# The rest of the configuration is checked here, before any job, and every problem is reported in one message:
+# the databases, the layers left out, the isoforms, the values of the keys, the files and the addresses
+problems = []
+
+def checked(check, *arguments):
+    """The result of a check that stops on a problem, which is kept for the message instead."""
+    try:
+        return check(*arguments)
+    except SystemExit as stop:
+        problems.append(str(stop).removeprefix("ERROR: "))
+
+# The databases of the run (--databases), the main one first: both, one or none. The main database is the one
+# that is annotated in the ensembl and refseq modes, and the one SQANTI3 compares the isoforms of the user with
+# in a long-read run (mytranscripts), where the custom annotation of the user takes the place of what is missing.
+# Without --databases the run uses the databases whose addresses are in the species config
+databases = checked(run_databases, config, MODE)
+# Every layer is made by default. A run leaves layers out with --skip (skip_layers)
+skip_layers = checked(skipped_layers, config)
+# The isoforms of the user are a GTF or a FASTA: the file says which
+isoforms_are = checked(isoforms_format, config) if MODE == "mytranscripts" else None
+# Without the databases of the run the rest cannot be checked. A wrong --skip does not hide the other problems
+if databases is not None:
+    problems += [problem for problem in config_problems(config, MODE, databases, skip_layers or [], install_dir)
+                 if problem not in problems]
+stop_on_problems(problems)
 
 def is_fasta_input():
     if MODE in ["ensembl", "refseq"]:
@@ -76,12 +100,7 @@ for key in DATABASE_KEYS["ensembl"] + DATABASE_KEYS["refseq"] + ["refseq_chromos
     if key in config and config[key] is None:
         config[key] = ""
 
-# The databases of the run (--databases), the main one first: both, one or none. The main database is the one
-# that is annotated in the ensembl and refseq modes, and the one SQANTI3 compares the isoforms of the user with
-# in a long-read run (mytranscripts), where the custom annotation of the user takes the place of what is missing.
-# Without --databases the run uses the databases whose addresses are in the species config.
 # Kept in the configuration, so the record of the run (isoannot_run.yaml) says which ones were used
-databases = run_databases(config, db)
 config["databases"] = databases
 main_database = databases[0] if databases else None
 
@@ -96,26 +115,12 @@ def _of_the_databases(files):
     """Of a dictionary with one entry per database, the entries of the databases of the run."""
     return {database: database_files for database, database_files in files.items() if has_database(database)}
 
-# prepare_refseq_gtf reads it to know which sequences of the RefSeq annotation are chromosomes
-if has_database("refseq") and not config.get("refseq_chromosome_names"):
-    sys.exit("ERROR: The configuration has the RefSeq addresses but no refseq_chromosome_names: the address of NCBI's "
-             "table of the chromosomes of the assembly (chr2acc), which the RefSeq annotation is read with.")
-
 def user_genome():
-    """The genome FASTA of the user (genome). A run without the Ensembl database needs it."""
-    genome = config.get("genome")
-    if has_database("ensembl"):
-        if genome:
-            sys.exit("ERROR: genome is for runs without the Ensembl database. This run uses the Ensembl genome of "
-                     "the species config (ensembl_genome), so leave genome out, or leave Ensembl out of --databases.")
-        return None
-    if not genome:
-        sys.exit("ERROR: The run does not use the Ensembl database, so it needs the genome of the species: "
-                 "--genome genome.fa, or --config genome=/abs/genome.fa")
-    if str(genome).endswith(".gz"):
-        sys.exit(f"ERROR: genome has to be a plain FASTA, because SQANTI3 does not read a gzipped genome. "
-                 f"Decompress it first: gunzip -k {genome}")
-    return genome
+    """
+    The genome FASTA of the user (genome), which a run without the Ensembl database needs. None with Ensembl.
+    The check of the configuration (genome_problems) has made sure that it is there and that it is not gzipped.
+    """
+    return None if has_database("ensembl") else config.get("genome")
 
 def chromosome_names_table():
     """
@@ -136,14 +141,6 @@ def config_list(key):
     if isinstance(value, str):
         value = value.split(",")
     return [str(item).strip() for item in value if str(item).strip()]
-
-# Every layer is made by default. A run leaves layers out with --skip (skip_layers)
-skip_layers = skipped_layers(config)
-
-# The key only holds the address of the file: the value that used to turn the layer off stops the run
-if str(config.get("reactome_pathways", "")).strip().lower() in ("no", "false", "off", "0", "none"):
-    sys.exit(f"ERROR: reactome_pathways is the address of the Reactome file, and its value is {config.get('reactome_pathways')}. "
-             f"To leave the Reactome layer out, use --skip reactome.")
 
 def unavailable_layers():
     """
@@ -363,12 +360,6 @@ def _uniprot_downloads():
     """(address, file) of the UniProt files that are downloaded, the .dat ones first."""
     return [(url, uniprot_file) for key in ("uniprot_dat", "uniprot_fasta")
             for url, uniprot_file in zip(config_list(key), _uniprot_files(key)) if is_address(url)]
-
-for uniprot_key in ("uniprot_dat", "uniprot_fasta"):
-    for uniprot_file in config_list(uniprot_key):
-        if not is_address(uniprot_file) and not os.path.isfile(uniprot_file):
-            sys.exit(f"ERROR: The {uniprot_key} file {uniprot_file} does not exist. Give a web address, or the full path "
-                     f"of a file on disk.")
 
 def select_dfam_files(wildcards):
     # The root file holds the taxonomy and is always needed. The uncurated files (partitions 0 and 1 in Dfam 4.0)
@@ -649,11 +640,8 @@ rule merge_reference_gtfs:
         {install_dir}/scripts/merge_reference_gtfs.py --gtfs {input.gtfs} --chr_ref {input.chr_ref} --output {output} &> {log}
         """
 
-from IsoAnnot import UNIPROT_ANCHOR_DEFAULT, UNIPROT_ANCHORS
+from IsoAnnot import UNIPROT_ANCHOR_DEFAULT
 uniprot_match = config.get("uniprot_match", UNIPROT_ANCHOR_DEFAULT)
-if uniprot_match not in UNIPROT_ANCHORS:
-    sys.exit(f"ERROR: uniprot_match is {uniprot_match}, and it has to be {', '.join(UNIPROT_ANCHORS[:-1])} or {UNIPROT_ANCHORS[-1]}. "
-             f"The values both and tiered of the development versions were replaced by {UNIPROT_ANCHOR_DEFAULT}.")
 
 def extra_protein_sets():
     """
@@ -1142,19 +1130,13 @@ rule run_repeatmasker:
         """
 
 MIRBASE_FILES = {"high_confidence": os.path.join(install_dir, "data/global/miRNA/miRNA_high_conf.dat"), "all": os.path.join(install_dir, "data/global/miRNA/miRNA.dat")}
-MIRNA_SITE_TYPES = ["canonical", "canonical_6mer", "all"]
 
 def mirbase_file():
     mirbase_set = config.get("mirna_mirbase_set", "high_confidence")
-    if mirbase_set not in MIRBASE_FILES:
-        raise ValueError(f"mirna_mirbase_set must be one of {', '.join(MIRBASE_FILES)}, not '{mirbase_set}'.")
     return MIRBASE_FILES[mirbase_set]
 
 def mirna_site_types():
-    site_types = config.get("mirna_site_types", "canonical")
-    if site_types not in MIRNA_SITE_TYPES:
-        raise ValueError(f"mirna_site_types must be one of {', '.join(MIRNA_SITE_TYPES)}, not '{site_types}'.")
-    return site_types
+    return config.get("mirna_site_types", "canonical")
 
 rule filter_interactions:
     input:

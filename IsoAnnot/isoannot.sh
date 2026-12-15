@@ -45,6 +45,7 @@ Other options:
                         Quote a value with a space: --config "scientific_name=Danio rerio"
   --cores <number>      Number of cores of the run (\$SLURM_CPUS_PER_TASK, or 8 by default)
   --dry-run             List the jobs of the run and stop: no job is run
+  --force               Run every job again, also the ones whose results are in the folder of the run
   --configfile <file>   Configuration file with values that change or add to the ones of the species
   --snakefile <file>    Snakefile, instead of the one of the species
   --unlock              Remove the lock that a killed run left in its folder, and stop
@@ -59,14 +60,19 @@ Examples:
 USAGE
 }
 
+# A problem with the options stops the launcher: the message goes to the standard error, as the ones of the rules
+stop() {
+    echo "ERROR: $1" >&2
+    exit 1
+}
+
 # A relative path is taken from the folder isoannot.sh is launched in, as --outputdir is: Snakemake works in the run folder
 # An option that takes a value stops the launcher when the value is missing: at the end of the command, or when
 # the next word is another option (--outputdir --species hsapiens)
 need_value() {
     if [[ $# -lt 2 || "$2" == --* ]]
     then
-        echo "The option $1 needs a value. Run isoannot.sh --help to see the options"
-        exit 1
+        stop "The option $1 needs a value. Run isoannot.sh --help to see the options"
     fi
 }
 
@@ -180,8 +186,7 @@ case $key in
     do
         if [[ "$1" != *=* ]]
         then
-            echo "--config only takes key=value pairs, and this is not one: $1"
-            exit 1
+            stop "--config only takes key=value pairs, and this is not one: $1"
         fi
         # One quoted argument can hold several pairs (--config "a=1 b=2") or one pair whose value has spaces
         # (--config "scientific_name=Danio rerio"): a word without = belongs to the value of the pair before it
@@ -208,6 +213,10 @@ case $key in
     DRYRUN=YES
     shift # past argument
     ;;
+    --force)
+    FORCE=YES
+    shift # past argument
+    ;;
     --version)
     SHOW_VERSION=YES
     shift # past argument
@@ -217,8 +226,7 @@ case $key in
     exit 0
     ;;
     *)    # An option with a typo used to be dropped without a word, and the run went on without it
-    echo "isoannot.sh does not know the option: $1. Run isoannot.sh --help to see the options"
-    exit 1
+    stop "isoannot.sh does not know the option: $1. Run isoannot.sh --help to see the options"
     ;;
 esac
 done
@@ -243,8 +251,7 @@ then
         ensembl|refseq|ensembl,refseq|refseq,ensembl|none)
         ;;
         *)
-        echo "--databases takes ensembl, refseq, both separated by a comma (ensembl,refseq) or none, and this is not one of them: $DATABASES"
-        exit 1
+        stop "--databases takes ensembl, refseq, both separated by a comma (ensembl,refseq) or none, and this is not one of them: $DATABASES"
         ;;
     esac
 fi
@@ -259,12 +266,10 @@ then
             go|reactome|interproscan|uniprot|nls|utrscan|repeatmasker|mirna)
             ;;
             exons|junctions|nmd)
-            echo "--skip cannot leave out $SKIP_LAYER: the exons, junctions and nmd layers describe the structure of the isoforms and are always written"
-            exit 1
+            stop "--skip cannot leave out $SKIP_LAYER: the exons, junctions and nmd layers describe the structure of the isoforms and are always written"
             ;;
             *)
-            echo "--skip takes the layers go, reactome, interproscan, uniprot, nls, utrscan, repeatmasker and mirna, separated by commas, and this is not one of them: $SKIP_LAYER"
-            exit 1
+            stop "--skip takes the layers go, reactome, interproscan, uniprot, nls, utrscan, repeatmasker and mirna, separated by commas, and this is not one of them: $SKIP_LAYER"
             ;;
         esac
     done
@@ -272,15 +277,13 @@ fi
 
 if [ -z "$SPECIES" ]
 then
-    echo "You need to provide the species with --species: hsapiens, mmusculus... or a name of your own for a species without a configuration, which runs with your files"
-    exit 1
+    stop "You need to provide the species with --species: hsapiens, mmusculus... or a name of your own for a species without a configuration, which runs with your files"
 fi
 
 # The species is part of the output file and of the folders of the run
 if [[ ! "$SPECIES" =~ ^[A-Za-z0-9_.-]+$ ]]
 then
-    echo "--species can only have letters, numbers, underscores, dots and hyphens: $SPECIES. The scientific name goes in --scientific_name"
-    exit 1
+    stop "--species can only have letters, numbers, underscores, dots and hyphens: $SPECIES. The scientific name goes in --scientific_name"
 fi
 
 # The files of the user, given with their own options, are passed to snakemake as the config keys they stand for
@@ -329,8 +332,7 @@ fi
 # and nothing is written in the install folder
 if [ -z "$OUTPUTDIR" ]
 then
-    echo "You need to provide the folder of the run with --outputdir"
-    exit 1
+    stop "You need to provide the folder of the run with --outputdir"
 fi
 
 # run_nucimport and run_repeatmasker cd before using their paths, so a relative
@@ -363,8 +365,7 @@ then
     CORES="${SLURM_CPUS_PER_TASK:-8}"
 elif [[ ! "$CORES" =~ ^[1-9][0-9]*$ ]]
 then
-    echo "--cores takes a whole number from 1: $CORES"
-    exit 1
+    stop "--cores takes a whole number from 1: $CORES"
 fi
 
 # A file of the user that does not exist stops the launcher here, not after the downloads of the run
@@ -374,16 +375,14 @@ do
     USER_FILE="${USER_FILE%%:*}"
     if [ -n "${!USER_FILE}" ] && [ ! -f "${!USER_FILE}" ]
     then
-        echo "The file given with $USER_OPTION does not exist: ${!USER_FILE}"
-        exit 1
+        stop "The file given with $USER_OPTION does not exist: ${!USER_FILE}"
     fi
 done
 for ANNOTATION in "${ANNOTATIONS[@]}"
 do
     if [ ! -f "$ANNOTATION" ]
     then
-        echo "The file given with --annotation does not exist: $ANNOTATION"
-        exit 1
+        stop "The file given with --annotation does not exist: $ANNOTATION"
     fi
 done
 
@@ -395,8 +394,7 @@ fi
 
 if [ ! -f "$SNAKEFILE" ]
 then
-    echo "The file given with --snakefile does not exist: $SNAKEFILE"
-    exit 1
+    stop "The file given with --snakefile does not exist: $SNAKEFILE"
 fi
 
 # The configuration of the species. A species without one runs with the files of the user, from the defaults of a
@@ -408,8 +406,7 @@ then
     if [ -z "$CONFIGFILE" ] && { [ -z "$GENOME" ] || [ ${#ANNOTATIONS[@]} -eq 0 ]; }
     then
         KNOWN_SPECIES="$(cd "$DIR/config/species" && ls *.yaml | sed 's/\.yaml$//' | paste -sd' ' | sed 's/ /, /g')"
-        echo "There is no configuration for the species $SPECIES. The species with a configuration are: $KNOWN_SPECIES. A species without one runs with your own files: give its genome with --genome and its annotation with --annotation"
-        exit 1
+        stop "There is no configuration for the species $SPECIES. The species with a configuration are: $KNOWN_SPECIES. A species without one runs with your own files: give its genome with --genome and its annotation with --annotation"
     fi
     NEW_SPECIES=YES
     SPECIES_CONFIG="$DIR/config/generic/new_species.yaml"
@@ -420,8 +417,7 @@ if [ -n "$CONFIGFILE" ]
 then
     if [ ! -f "$CONFIGFILE" ]
     then
-        echo "The file given with --configfile does not exist: $CONFIGFILE"
-        exit 1
+        stop "The file given with --configfile does not exist: $CONFIGFILE"
     fi
     CONFIGFILES+=("$(absolute_path "$CONFIGFILE")")
 fi
@@ -441,5 +437,11 @@ then
     exec snakemake --unlock --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "outputdir=$OUTPUTDIR" "shareddir=$SHAREDDIR" ${SCRATCH:+"scratch=$SCRATCH"} "${OPTION_CONFIG[@]}" "${CONFIG[@]}" --directory "$OUTPUTDIR" --cores 1 all
 fi
 
+# A run that executes jobs checks first that InterProScan is installed. A dry run only lists the jobs
+if [ "$DRYRUN" != "YES" ]
+then
+    OPTION_CONFIG+=("check_install=true")
+fi
+
 # No --nolock: Snakemake refuses a second run in a folder where one is still running
-exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "outputdir=$OUTPUTDIR" "shareddir=$SHAREDDIR" ${SCRATCH:+"scratch=$SCRATCH"} "${OPTION_CONFIG[@]}" "${CONFIG[@]}" --directory "$OUTPUTDIR" --cores "$CORES" all --rerun-incomplete --resources n_downloads=1 ${DRYRUN:+-n}
+exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "outputdir=$OUTPUTDIR" "shareddir=$SHAREDDIR" ${SCRATCH:+"scratch=$SCRATCH"} "${OPTION_CONFIG[@]}" "${CONFIG[@]}" --directory "$OUTPUTDIR" --cores "$CORES" all --rerun-incomplete --resources n_downloads=1 ${DRYRUN:+-n} ${FORCE:+--forceall}
