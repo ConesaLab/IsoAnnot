@@ -265,6 +265,7 @@ The files that do not depend on the run are kept in the shared folder (`--shared
 ├── tools/
 │   ├── dfam-4.0/                         # Dfam and the species libraries of RepeatMasker
 │   └── repeatmasker-4.2.6/
+├── phosphosite/                          # PhosphoSitePlus tables, which you download yourself
 ├── nucimport_cache/                      # NucImport results, reused for proteins that were already predicted
 └── conda/                                # Conda environments
 ```

@@ -343,6 +343,6 @@ Every layer is made by default. A layer whose data the species does not have is 
 | miRNA binding sites (miRWalk) | `mirna` | Yes | No | No |
 
 - NLS and miRNA sites need `nls_model` and the `mirna_` keys in the species file, which only human and mouse have.
-- PhosphoSitePlus is mostly human, mouse and rat. Other species get the PTMs that UniProt reports.
+- PhosphoSitePlus is mostly human, mouse and rat. Other species get the PTMs that UniProt reports. Its PTMs need the tables that you download yourself (see [PhosphoSitePlus files](Dependencies-and-installation.md#psp)).
 - With `--skip uniprot` the UniProt proteome is still downloaded, because the protein IDs of the GFF3 come from it.
 - The five species can be run on a database (`--databases`) or on your isoforms (`--isoforms`). For another species, see [A species without a configuration](#new).

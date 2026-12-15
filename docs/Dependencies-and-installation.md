@@ -22,6 +22,8 @@
 
 * <a href="#installation">Installation</a>
 
+* <a href="#licences">Licences of the programs and data</a>
+
 ______________________________________________________________________
 
 <a name="requirements"></a>
@@ -199,3 +201,26 @@ IsoAnnot is distributed as a compressed file containing the proper directory str
     ```
 
 You're now ready to run IsoAnnot!
+
+<a name="licences"></a>
+
+## Licences of the programs and data
+
+IsoAnnot is distributed under the GNU General Public License v3.0. The programs and data it uses keep their own licences:
+
+| Program or data | How IsoAnnot gets it | Licence |
+|---|---|---|
+| SQANTI3 | Conda | GPL-3.0 |
+| InterProScan, Pfam | You install InterProScan; Pfam is downloaded | Apache 2.0; CC0 |
+| SignalP 4.1, TMHMM 2.0c | You download them | Academic licence of DTU; a commercial use needs another licence |
+| RepeatMasker, Dfam | Downloaded | Open Software License 2.1; CC0 |
+| NucImport | Included | GNU General Public License |
+| UTRscan and the UTRsite motifs | Included | Publicly available from their authors (Grillo et al., 2010) |
+| miRBase | Included | Public domain |
+| miRWalk | Downloaded | CC BY-NC-SA 4.0 (non-commercial) |
+| PhosphoSitePlus | You download it | Its terms of use (non-commercial) |
+| UniProt, Gene Ontology | Downloaded | CC BY 4.0 |
+| Reactome | Downloaded | CC0 |
+| Ensembl, RefSeq | Downloaded | No restrictions on the use of the data |
+
+⚠️**Warning**: the miRNA binding sites come from miRWalk and the PhosphoSitePlus modifications from PhosphoSitePlus, and both are for non-commercial use only. An annotation file that has them carries the same limit. For a commercial use, leave the miRNA layer out with `--skip mirna` and run without the PhosphoSitePlus tables.
