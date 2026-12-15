@@ -35,10 +35,9 @@ def run_rule(tmp_path):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
 
     def _run(rule, targets, *config, dry_run=False):
-        config_dir = os.path.join(ISOANNOT_DIR, "config", "ensembl", "hsapiens")
         cmd = [SNAKEMAKE, "-p",
-               "--snakefile", os.path.join(config_dir, "Snakefile.smk"),
-               "--configfile", os.path.join(config_dir, "config.yaml"),
+               "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_ensembl.smk"),
+               "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
                "--config", "db=ensembl", f"path_output={tmp_path}", *config,
                "--directory", str(tmp_path), "--cores", "2", "--allowed-rules", rule,
                "--nolock", "--drop-metadata", *[str(t) for t in targets]]

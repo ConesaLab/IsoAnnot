@@ -11,8 +11,6 @@ ensembl_gtf: https://ftp.ensemblgenomes.org/pub/release-62/plants/gtf/arabidopsi
 ensembl_reference: https://ftp.ensemblgenomes.org/pub/release-62/plants/fasta/arabidopsis_thaliana/dna/Arabidopsis_thaliana.TAIR10.dna.toplevel.fa.gz
 
 prefix: Athaliana
-db: ensembl
-transcript_versioned: True
 
 refseq_proteins: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/plant/Arabidopsis_thaliana/all_assembly_versions/GCF_000001735.4_TAIR10.1/GCF_000001735.4_TAIR10.1_protein.faa.gz
 refseq_chr_accessions: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/plant/Arabidopsis_thaliana/all_assembly_versions/GCF_000001735.4_TAIR10.1/GCF_000001735.4_TAIR10.1_assembly_structure/Primary_Assembly/assembled_chromosomes/chr2acc
@@ -28,3 +26,7 @@ uniprot_dat:
 
 reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReactome_All_Levels.txt
 layer_go: si
+
+# The version is part of the Ensembl transcript IDs of this species (AT1G01010.1), so it is kept when
+# the Ensembl transcripts are annotated
+ensembl_transcript_versioned: True

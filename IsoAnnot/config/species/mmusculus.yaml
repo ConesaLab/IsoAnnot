@@ -11,8 +11,6 @@ ensembl_gtf: https://ftp.ensembl.org/pub/release-115/gtf/mus_musculus/Mus_muscul
 ensembl_reference: https://ftp.ensembl.org/pub/release-115/fasta/mus_musculus/dna/Mus_musculus.GRCm39.dna.primary_assembly.fa.gz
 
 prefix: Mmusculus
-db: ensembl
-transcript_versioned: False
 
 refseq_proteins: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/vertebrate_mammalian/Mus_musculus/all_assembly_versions/GCF_000001635.27_GRCm39/GCF_000001635.27_GRCm39_protein.faa.gz
 refseq_gtf: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/vertebrate_mammalian/Mus_musculus/all_assembly_versions/GCF_000001635.27_GRCm39/GCF_000001635.27_GRCm39_genomic.gtf.gz

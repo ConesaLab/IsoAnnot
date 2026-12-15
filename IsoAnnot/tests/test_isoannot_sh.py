@@ -80,7 +80,7 @@ def test_config_stops_at_next_option(launch):
     argv = launch("--config", "layer_go=no", "reactome=no", "--database", "ensembl", "--species", "hsapiens",
                   "--outputdir", "/abs/out")
     assert config_tokens(argv) == ["db=ensembl", "path_output=/abs/out", "layer_go=no", "reactome=no"]
-    assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "ensembl", "hsapiens", "Snakefile.smk")
+    assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_ensembl.smk")
 
 
 @pytest.mark.parametrize("word", ["extra", "-n"])
@@ -217,9 +217,8 @@ def test_run_with_no_database(launch):
     argv = launch("--database", "mytranscripts", "--species", "custom", "--outputdir", "/abs/out", "--config",
                   "genome_fasta=/abs/genome.fa", "custom_annotation=/abs/my.gff3", "gtf_cdna=/abs/isoforms.gtf",
                   "species_name=mybug")
-    custom_dir = os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "custom")
-    assert argv[argv.index("--snakefile") + 1] == os.path.join(custom_dir, "Snakefile.smk")
-    assert argv[argv.index("--configfile") + 1] == os.path.join(custom_dir, "config.yaml")
+    assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_mytranscripts.smk")
+    assert argv[argv.index("--configfile") + 1] == os.path.join(ISOANNOT_DIR, "config", "species", "custom.yaml")
     assert config_tokens(argv) == ["db=mytranscripts", "path_output=/abs/out", "genome_fasta=/abs/genome.fa",
                                    "custom_annotation=/abs/my.gff3", "gtf_cdna=/abs/isoforms.gtf", "species_name=mybug"]
 
@@ -251,9 +250,8 @@ def test_genome_without_species_is_the_run_with_no_database(launch, files):
     folder = files("genome.fa", "my.gff3", "isoforms.gtf")
     argv = launch("--database", "mytranscripts", "--outputdir", "/abs/out", "--genome", f"{folder}/genome.fa",
                   "--annotation", f"{folder}/my.gff3", "--isoforms", f"{folder}/isoforms.gtf")
-    custom_dir = os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "custom")
-    assert argv[argv.index("--snakefile") + 1] == os.path.join(custom_dir, "Snakefile.smk")
-    assert argv[argv.index("--configfile") + 1] == os.path.join(custom_dir, "config.yaml")
+    assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_mytranscripts.smk")
+    assert argv[argv.index("--configfile") + 1] == os.path.join(ISOANNOT_DIR, "config", "species", "custom.yaml")
     assert config_tokens(argv) == ["db=mytranscripts", "path_output=/abs/out", f"genome_fasta={folder}/genome.fa",
                                    f"custom_annotation={folder}/my.gff3", f"gtf_cdna={folder}/isoforms.gtf"]
 
@@ -263,7 +261,7 @@ def test_species_is_kept_with_a_genome(launch, files):
     folder = files("genome.fa", "isoforms.gtf")
     argv = launch("--database", "mytranscripts", "--species", "hsapiens", "--outputdir", "/abs/out",
                   "--genome", f"{folder}/genome.fa", "--isoforms", f"{folder}/isoforms.gtf")
-    assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "hsapiens", "Snakefile.smk")
+    assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_mytranscripts.smk")
 
 
 def test_annotation_can_be_repeated(launch, files):
@@ -449,3 +447,35 @@ def test_named_options_plan_a_run_with_no_database(tmp_path):
     assert f"custom_gene_models.py --custom_annotation {work_dir}/ensembl.gtf {work_dir}/m6A.gff3 --genome_fasta {work_dir}/genome.fa " in commands
     assert f"layer_custom_features.py --custom_annotation {work_dir}/ensembl.gtf {work_dir}/m6A.gff3 " in commands
     assert f"{work_dir}/out/data/Mybug/mybug_tappas_mytranscripts_annotation_file.gff3_mod" in commands
+
+
+@pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
+def test_one_species_config_for_the_three_modes(launch, database):
+    """The three modes read the same configuration of the species, each with the Snakefile of its mode."""
+    argv = launch("--database", database, "--species", "mmusculus", "--outputdir", "/abs/out")
+    assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "generic", f"Snakefile_{database}.smk")
+    assert argv[argv.index("--configfile") + 1] == os.path.join(ISOANNOT_DIR, "config", "species", "mmusculus.yaml")
+    assert argv[argv.index("--configfile") + 2] == "--config"
+
+
+def test_configfile_is_read_after_the_species_config(launch, files, tmp_path):
+    """A file given with --configfile changes or adds values: snakemake gets it after the configuration of the species."""
+    folder = files("mine.yaml")
+    species_config = os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml")
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out", "--configfile", f"{folder}/mine.yaml")
+    start = argv.index("--configfile")
+    assert argv[start + 1:start + 4] == [species_config, f"{folder}/mine.yaml", "--config"]
+    # A relative path is taken from the folder of the launch, because snakemake works in the run folder
+    (tmp_path / "work" / "mine.yaml").touch()
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out", "--configfile", "mine.yaml")
+    assert argv[argv.index("--configfile") + 2] == f"{tmp_path}/work/mine.yaml"
+
+
+def test_missing_configfile_stops(tmp_path):
+    assert launch_stops(tmp_path, "--database", "ensembl", "--species", "hsapiens", "--outputdir", "out",
+                        "--configfile", "mine.yaml") == ["The file given with --configfile does not exist: mine.yaml"]
+
+
+def test_unknown_species_stops(tmp_path):
+    assert launch_stops(tmp_path, "--database", "ensembl", "--species", "hsapeins", "--outputdir", "out") == [
+        "The snakefile or configfile requested do not exist. Please, make sure that you are using a supported species."]

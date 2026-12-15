@@ -498,7 +498,7 @@ def test_t2go_warns_about_dropped_layer_lines(run_script, tmp_path):
     warnings = [line for line in result.stderr.splitlines() if "not in the classification file" in line]
     assert warnings == [f"WARNING:root:2 of 3 lines in {repeats} were dropped because their transcript ID is "
                         f"not in the classification file. If that is most of the file, check the "
-                        f"transcript_versioned setting of the config file."]
+                        f"ensembl_transcript_versioned setting of the species configuration."]
 
 
 def test_rename_features_keeps_unknown_pairs(run_script, tmp_path):

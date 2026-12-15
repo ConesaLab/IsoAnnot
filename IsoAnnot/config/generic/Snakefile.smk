@@ -40,6 +40,12 @@ nls_java_memory = config.get("nls_java_memory", "2g")
 repeatmasker_dfam = str(config.get("repeatmasker_dfam", "curated")).lower()
 
 
+# Whether the version is part of the transcript IDs that are annotated. Ensembl IDs are written without it
+# (ENST00000215919), except in the species that say it is part of the ID (ensembl_transcript_versioned: the
+# TAIR IDs of Arabidopsis, AT1G01010.1). RefSeq IDs and the IDs of the user always keep it
+transcript_versioned = db != "ensembl" or str(config.get("ensembl_transcript_versioned", False)).lower() == "true"
+
+
 def is_feature_enabled(key, default=True):
     val = config.get(key, None)
     # An empty value counts as not set: layer_go: "" and reactome: "" stayed off before
@@ -1297,7 +1303,7 @@ rule get_uniprot_phosphosite_annotation:
         # features by genome position
         protein_match = rules.get_genomic_coordinates.output.match if uniprot_anchor == UNIPROT_ANCHOR_DEFAULT else []
     params:
-        keep_version = config["transcript_versioned"],
+        keep_version = transcript_versioned,
         biomart_host = config.get("biomart_host", []),
         # Empty in the other cases, so their command is the one of v0.9.3
         protein_match = lambda wildcards, input: f" --protein_match {input.protein_match}" if input.protein_match else "",

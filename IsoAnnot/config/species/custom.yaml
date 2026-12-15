@@ -12,8 +12,6 @@
 species:
 species_name: custom
 prefix: Custom
-db: mytranscripts
-transcript_versioned: True
 
 # The UniProt proteome of the species, for the UniProt and PhosphoSitePlus features and the UniProt protein IDs.
 # Each one is a web address or the full path of a file on disk, gzipped or not. Without them that layer is left out

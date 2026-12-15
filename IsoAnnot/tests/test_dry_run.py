@@ -26,11 +26,13 @@ def dry_run(tmp_path):
     if not SNAKEMAKE or not os.path.isfile(SNAKEMAKE):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
 
-    def _run(database, *config, snakefile=None, configfile=None):
-        config_dir = os.path.join(ISOANNOT_DIR, "config", database, "hsapiens")
+    def _run(database, *config, snakefile=None, configfile=None, species="hsapiens"):
+        # As isoannot.sh does: the configuration of the species, then the file of the user, which changes or adds
+        # values. A test that gives its own snakefile gives the whole configuration, to take a key out of it
+        species_config = [] if snakefile and configfile else [os.path.join(ISOANNOT_DIR, "config", "species", f"{species}.yaml")]
         cmd = [SNAKEMAKE, "-n", "-p",
-               "--snakefile", snakefile or os.path.join(config_dir, "Snakefile.smk"),
-               "--configfile", configfile or os.path.join(config_dir, "config.yaml"),
+               "--snakefile", snakefile or os.path.join(ISOANNOT_DIR, "config", "generic", f"Snakefile_{database}.smk"),
+               "--configfile", *species_config, *([configfile] if configfile else []),
                "--config", f"db={database}", f"path_output={tmp_path}", *config,
                "--directory", str(tmp_path), "--cores", "8", "all",
                "--rerun-incomplete", "--nolock", "--resources", "n_downloads=1"]
@@ -391,7 +393,7 @@ def test_dry_run_mirna_score_threshold(dry_run, config, score_option):
 
 def test_dry_run_mirna_score_threshold_missing(dry_run, tmp_path):
     """A species config without mirna_db_evidence_score_threshold gave --score None."""
-    species_config = os.path.join(ISOANNOT_DIR, "config", "ensembl", "hsapiens", "config.yaml")
+    species_config = os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml")
     with open(species_config) as h:
         lines = [line for line in h if not line.startswith("mirna_db_evidence_score_threshold:")]
     configfile = tmp_path / "config.yaml"
@@ -441,7 +443,7 @@ def test_dry_run_mirna_regions(dry_run, tmp_path):
 
 def test_dry_run_reactome_missing(dry_run, tmp_path):
     """A species config without the reactome key has the Reactome layer off, instead of a KeyError."""
-    species_config = os.path.join(ISOANNOT_DIR, "config", "ensembl", "hsapiens", "config.yaml")
+    species_config = os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml")
     with open(species_config) as h:
         lines = [line for line in h if not line.startswith("reactome:")]
     configfile = tmp_path / "config.yaml"
@@ -522,7 +524,7 @@ def test_dry_run_no_biomart_table_without_its_layers(dry_run):
 
 def test_dry_run_biomart_host_missing(dry_run, tmp_path):
     """A config without biomart_host asks www.ensembl.org. The old default, with https://, could not connect."""
-    with open(os.path.join(ISOANNOT_DIR, "config", "ensembl", "hsapiens", "config.yaml")) as h:
+    with open(os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml")) as h:
         lines = [line for line in h if not line.startswith("biomart_host")]
     configfile = tmp_path / "config.yaml"
     configfile.write_text("".join(lines))
@@ -777,7 +779,7 @@ def test_dry_run_several_custom_annotation_files(dry_run, tmp_path, synthetic_di
         result = dry_run("mytranscripts", *config, f"custom_annotation={genes},{features}")
     else:
         configfile = tmp_path / "config.yaml"
-        with open(os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "hsapiens", "config.yaml")) as handle:
+        with open(os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml")) as handle:
             configfile.write_text(handle.read() + f"\ncustom_annotation:\n  - {genes}\n  - {features}\n")
         result = dry_run("mytranscripts", *config, configfile=str(configfile))
     assert result.returncode == 0, result.stdout + result.stderr
@@ -902,7 +904,6 @@ def test_dry_run_long_read_orfs_go_to_the_uniprot_step(dry_run, tmp_path, synthe
     assert by_position == (anchor == UNIPROT_ANCHOR_DEFAULT)
 
 
-CUSTOM_CONFIG_DIR = os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "custom")
 
 
 @pytest.fixture
@@ -912,8 +913,7 @@ def dry_run_no_database(dry_run, synthetic_dir):
         given = {"genome_fasta": synthetic_dir / "genome.fa", "custom_annotation": synthetic_dir / "ensembl.gtf",
                  "gtf_cdna": synthetic_dir / "ensembl.gtf"}
         return dry_run("mytranscripts", *[f"{key}={given[key]}" for key in files], *config,
-                       snakefile=os.path.join(CUSTOM_CONFIG_DIR, "Snakefile.smk"),
-                       configfile=configfile or os.path.join(CUSTOM_CONFIG_DIR, "config.yaml"))
+                       configfile=configfile, species="custom")
     return _run
 
 
@@ -1019,7 +1019,7 @@ def hsapiens_config_without(tmp_path, prefixes, keys="removed", database="mytran
     of a species config.
     """
     import yaml
-    with open(os.path.join(ISOANNOT_DIR, "config", database, "hsapiens", "config.yaml")) as handle:
+    with open(os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml")) as handle:
         config = yaml.safe_load(handle)
     if keys == "empty":
         config = {key: None if key.startswith(prefixes) else value for key, value in config.items()}

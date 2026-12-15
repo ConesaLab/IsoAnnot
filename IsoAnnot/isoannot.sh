@@ -9,7 +9,7 @@ Usage: isoannot.sh --database <ensembl|refseq|mytranscripts> --species <species>
 
   --database <name>     ensembl or refseq: annotate the reference transcripts of the species.
                         mytranscripts: annotate your own isoforms (long reads)
-  --species <name>      Species of a configuration in config/<database>/: hsapiens, mmusculus...
+  --species <name>      Species of a configuration in config/species/: hsapiens, mmusculus...
                         Not needed for a run without databases (--database mytranscripts with --genome)
   --outputdir <folder>  Folder of the run, one per run
 
@@ -36,7 +36,7 @@ Other options:
                         species_name= and prefix= (--name)
   --cores <number>      Number of cores of the run (\$SLURM_CPUS_PER_TASK, or 8 by default)
   --dry-run             List the jobs of the run and stop: no job is run
-  --configfile <file>   Configuration file, instead of the one of the species
+  --configfile <file>   Configuration file with values that change or add to the ones of the species
   --snakefile <file>    Snakefile, instead of the one of the species
   --unlock              Remove the lock that a killed run left in its folder, and stop
   --version             Print the version and exit
@@ -359,18 +359,26 @@ done
 
 if [ -z "$SNAKEFILE" ]
 then
-    SNAKEFILE="$DIR/config/${DATABASE}/${SPECIES}/Snakefile.smk"
+    SNAKEFILE="$DIR/config/generic/Snakefile_${DATABASE}.smk"
 fi
 
-if [ -z "$CONFIGFILE" ]
-then
-    CONFIGFILE="$DIR/config/${DATABASE}/${SPECIES}/config.yaml"
-fi
-
-if [ ! -f $SNAKEFILE ] || [ ! -f $CONFIGFILE ]
+# The configuration of the species. A file given with --configfile is read after it, so it only needs the
+# values that it changes or adds
+SPECIES_CONFIG="$DIR/config/species/${SPECIES}.yaml"
+if [ ! -f "$SNAKEFILE" ] || [ ! -f "$SPECIES_CONFIG" ]
 then
     echo "The snakefile or configfile requested do not exist. Please, make sure that you are using a supported species."
     exit 1
+fi
+CONFIGFILES=("$SPECIES_CONFIG")
+if [ -n "$CONFIGFILE" ]
+then
+    if [ ! -f "$CONFIGFILE" ]
+    then
+        echo "The file given with --configfile does not exist: $CONFIGFILE"
+        exit 1
+    fi
+    CONFIGFILES+=("$(absolute_path "$CONFIGFILE")")
 fi
 
 # First line of every run, so the log says which version made the output
@@ -381,8 +389,8 @@ echo "Shared folder: $SHAREDDIR"
 # A run that was killed leaves its folder locked. --unlock removes the lock and stops
 if [ "$UNLOCK" = "YES" ]
 then
-    exec snakemake --unlock --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores 1 all
+    exec snakemake --unlock --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config db=$DATABASE "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores 1 all
 fi
 
 # No --nolock: Snakemake refuses a second run in a folder where one is still running
-exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores "$CORES" all --rerun-incomplete --resources n_downloads=1 ${DRYRUN:+-n}
+exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config db=$DATABASE "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores "$CORES" all --rerun-incomplete --resources n_downloads=1 ${DRYRUN:+-n}
