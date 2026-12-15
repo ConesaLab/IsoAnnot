@@ -41,7 +41,7 @@ cd IsoAnnot
 - `--species`: Species code in lowercase (first letter of genus + species, e.g., `hsapiens` for *Homo sapiens*)
 - `--outputdir`: Folder of the run. The results, the logs and Snakemake's own records go there, and nothing is written in the IsoAnnot install folder. Use one folder per run. A relative path is taken from the folder you run `isoannot.sh` in.
 
-**Your own files** (a relative path is taken from the folder you run `isoannot.sh` in):
+**Your own files** (if a relative path is taken from the folder you run `isoannot.sh` in):
 
 - `--isoforms`: Your isoforms in `mytranscripts` mode, as a GTF (`.gtf`, also gzipped as `.gtf.gz`) or a FASTA (`.fa`, `.fasta`, `.fna`, `.fas`, not gzipped). IsoAnnot knows which one it is from the name of the file.
 - `--annotation`: Your own annotation, a GFF3 or a GTF with gene models, features of your own or both (see [Using your own annotation as a reference](Using-your-own-annotation-as-a-reference.md) and [Adding your own features](Adding-your-own-features.md)). Repeat the option to give several files.

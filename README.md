@@ -1,6 +1,6 @@
 # IsoAnnot
 
-IsoAnnot is a new tool for generating functional and structural annotation at isoform level, capable of collecting and integrating information from different databases to categorize and describe each isoform, including functional and structural information for both transcript and protein. It annotates the reference transcripts of Ensembl or RefSeq, or your own isoforms (for example from long reads), and writes a GFF3 annotation file that tappAS reads.
+IsoAnnot is a tool for generating functional and structural annotation at isoform level, capable of collecting and integrating information from different databases to categorize and describe each isoform, including functional and structural information for both transcript and protein. It annotates the reference transcripts of Ensembl or RefSeq, or your own isoforms (for example from long reads), and writes a GFF3 annotation file that tappAS reads.
 
 ⚠️ IsoAnnot is in pre-release. Please download it from the [releases page](https://github.com/ConesaLab/IsoAnnot/releases) and report any problem in the [issues](https://github.com/ConesaLab/IsoAnnot/issues).
 
@@ -8,11 +8,8 @@ The documentation is in the pages of [`docs/`](docs/index.md), listed in [Docume
 
 ## Requirements
 
-- **Operating System**: GNU/Linux (tested and supported)
 - **Conda**: For dependency management
 - **Snakemake**: Workflow management system (version 8; IsoAnnot is developed and tested with 8.28)
-- **InterProScan 5.78-109.0**, with **SignalP 4.1** and **TMHMM 2.0c**. They are licensed programs, free for academic use, and InterProScan does not include them, so you download them yourself.
-- Perl 5 on the computer that runs IsoAnnot.
 
 The computational requirements, and the details of each program, are in [Dependencies and installation](docs/Dependencies-and-installation.md).
 
