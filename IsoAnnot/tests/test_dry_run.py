@@ -237,66 +237,91 @@ def test_dry_run_mytranscripts_fasta(dry_run, synthetic_dir, tmp_path):
     assert f"--protein_association {assoc}" in planned_command(result.stdout, "t2goAnnotationFile.py")
 
 
-@pytest.mark.parametrize("key, layer", [
-    ("layer_go", "layer_go"),
-    ("reactome", "layer_reactome"),
-])
-def test_dry_run_empty_toggle_is_off(dry_run, tmp_path, key, layer):
-    """An empty value in the species YAML keeps the layer off, as it was before is_feature_enabled."""
-    configfile = tmp_path / "empty_toggle.yaml"
-    configfile.write_text(f'{key}: ""\n')
-    result = dry_run("ensembl", configfile=str(configfile))
+# The jobs that only a layer needs: none of them is planned when the layer is left out
+LAYER_JOBS = {
+    "go": ["layer_go"],
+    "reactome": ["layer_reactome", "get_reactome"],
+    "interproscan": ["layer_interproscan", "run_interproscan", "get_pfam_clan", "get_pfam_clan_desc"],
+    # The UniProt proteome is still downloaded without the layer: it gives the protein IDs of the GFF3
+    "uniprot": ["layer_uniprot", "get_genomic_coordinates", "get_uniprot_phosphosite_annotation"],
+    "nls": ["layer_nls", "run_nucimport", "nls_cache_lookup", "nls_cache_store"],
+    "utrscan": ["layer_utrscan", "run_utrscan"],
+    "repeatmasker": ["layer_repeatmasker", "run_repeatmasker", "get_dfam", "install_repeatmasker"],
+    "mirna": ["layer_mirna_bs", "get_mirwalk"],
+}
+
+
+@pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
+def test_dry_run_every_layer_by_default(dry_run, synthetic_dir, database):
+    """Without --skip a run of a species with a configuration makes every layer, and warns about none."""
+    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    result = dry_run(database, *config)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
-    assert layer not in jobs
+    for layer, rules in LAYER_JOBS.items():
+        for rule in rules:
+            assert rule in jobs, f"{layer}: {rule}"
+    assert jobs["layer_exons"] == 1 and jobs["layer_junctions"] == 1 and jobs["layer_nmd"] == 1
+    assert [line for line in result.stderr.splitlines() if line.startswith("WARNING")] == []
+
+
+@pytest.mark.parametrize("layer", sorted(LAYER_JOBS))
+def test_dry_run_skipped_layer_plans_no_job(dry_run, layer):
+    """A layer left out with --skip runs none of its jobs and downloads none of its files; the others are made."""
+    result = dry_run("ensembl", f"skip_layers={layer}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    for rule in LAYER_JOBS[layer]:
+        assert rule not in jobs, rule
+    for other in set(LAYER_JOBS) - {layer}:
+        assert LAYER_JOBS[other][0] in jobs, other
     assert jobs["tappas_annotation"] == 1
+    assert f"layers/layer_{'mirna_bs' if layer == 'mirna' else layer}.gtf" not in planned_command(result.stdout, "t2goAnnotationFile.py")
+    # A layer that the run leaves out itself gives no warning
+    assert [line for line in result.stderr.splitlines() if line.startswith("WARNING")] == []
 
 
-@pytest.mark.parametrize("value, enabled", [
-    ("si", True),
-    ("True", True),
-    ("true", True),
-    ("yes", True),
-    ("no", False),
-    ("False", False),
-])
-def test_dry_run_layer_go_toggle(dry_run, value, enabled):
-    """layer_go accepts si/true/yes to turn the layer on and no/false to turn it off."""
-    result = dry_run("ensembl", f"layer_go={value}")
+def test_dry_run_several_skipped_layers(dry_run):
+    """skip_layers takes several layers separated by commas, as the launcher writes them."""
+    result = dry_run("ensembl", "skip_layers=go,reactome,repeatmasker")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
-    assert ("layer_go" in jobs) == enabled
-    assert jobs["tappas_annotation"] == 1
+    for layer in ("go", "reactome", "repeatmasker"):
+        for rule in LAYER_JOBS[layer]:
+            assert rule not in jobs, rule
+    assert "get_biomart_table" not in jobs
+    assert jobs["layer_nls"] == 1 and jobs["layer_uniprot"] == 1
 
 
-@pytest.mark.parametrize("value, enabled", [
-    ("https://reactome.org/download/current/Ensembl2Reactome_All_Levels.txt", True),
-    ("no", False),
-    ("False", False),
+@pytest.mark.parametrize("value, message", [
+    ("exons", "ERROR: --skip cannot leave out exons: the exons, junctions, nmd layers describe the structure of the isoforms "
+              "and are always written."),
+    ("go,pfam", "ERROR: --skip takes the layers go, reactome, interproscan, uniprot, nls, utrscan, repeatmasker, mirna, "
+                "and this is not one of them: pfam."),
 ])
-def test_dry_run_reactome_toggle(dry_run, value, enabled):
-    """reactome=no (or False, what YAML makes of "reactome: no") turns the Reactome layer off, as the BioMart error advises."""
-    result = dry_run("ensembl", f"reactome={value}")
-    assert result.returncode == 0, result.stdout + result.stderr
-    jobs = job_counts(result.stdout)
-    assert ("layer_reactome" in jobs) == enabled
-    assert ("get_reactome" in jobs) == enabled
+def test_dry_run_skip_layers_stops_on_a_wrong_name(dry_run, value, message):
+    result = dry_run("ensembl", f"skip_layers={value}")
+    assert result.returncode != 0
+    assert message in result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("config, enabled", [
-    ([], True),
-    (["repeat_masker=False"], False),
+@pytest.mark.parametrize("config, key", [
+    (["layer_go=no"], "layer_go"),
+    (["repeat_masker=False"], "repeat_masker"),
 ])
-def test_dry_run_repeat_masker_toggle(dry_run, config, enabled):
-    """RepeatMasker is on unless repeat_masker=False, and Dfam is only downloaded when it is on."""
+def test_dry_run_old_layer_switches_stop_the_run(dry_run, config, key):
+    """The switches of v0.9.3 are unknown keys now, so they stop the run instead of being taken and doing nothing."""
     result = dry_run("ensembl", *config)
-    assert result.returncode == 0, result.stdout + result.stderr
-    jobs = job_counts(result.stdout)
-    assert ("run_repeatmasker" in jobs) == enabled
-    assert ("layer_repeatmasker" in jobs) == enabled
-    assert ("get_dfam" in jobs) == enabled
-    assert ("install_repeatmasker" in jobs) == enabled
-    assert jobs["tappas_annotation"] == 1
+    assert result.returncode != 0
+    assert f"  {key}" in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("value", ["no", "False"])
+def test_dry_run_reactome_no_stops_the_run(dry_run, value):
+    """reactome takes the address of the pathways only: a value that used to turn the layer off stops the run and names --skip."""
+    result = dry_run("ensembl", f"reactome={value}")
+    assert result.returncode != 0
+    assert "--skip reactome" in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("config, dfam_files, uncurated", [
@@ -306,7 +331,7 @@ def test_dry_run_repeat_masker_toggle(dry_run, config, enabled):
 ])
 def test_dry_run_repeatmasker_dfam(dry_run, tmp_path, config, dfam_files, uncurated):
     """The curated Dfam files by default; repeatmasker_dfam=all adds the uncurated ones and RepeatMasker -uncurated."""
-    result = dry_run("ensembl", "repeat_masker=True", *config)
+    result = dry_run("ensembl", *config)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert jobs["get_dfam"] == len(dfam_files)
@@ -326,7 +351,7 @@ def test_dry_run_repeatmasker_dfam(dry_run, tmp_path, config, dfam_files, uncura
 
 def test_dry_run_repeatmasker_dfam_invalid(dry_run):
     """A repeatmasker_dfam value other than curated or all stops the run and names the valid values."""
-    result = dry_run("ensembl", "repeat_masker=True", "repeatmasker_dfam=uncurated")
+    result = dry_run("ensembl", "repeatmasker_dfam=uncurated")
     assert result.returncode != 0
     assert "repeatmasker_dfam must be curated or all, not 'uncurated'." in result.stdout + result.stderr
 
@@ -336,7 +361,7 @@ def test_dry_run_refseq_transcripts_from_genome(dry_run, tmp_path):
     RefSeq mode gives UtrScan, RepeatMasker and the miRNA layer the transcripts spliced from the genome, not
     NCBI's rna.fna, whose poly(A) tails and insertions shifted the positions against the GFF3 exons.
     """
-    result = dry_run("refseq", "repeat_masker=True")
+    result = dry_run("refseq")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert jobs["prepare_refseq_transcripts"] == 1
@@ -355,7 +380,7 @@ def test_dry_run_ensembl_transcripts_from_genome(dry_run, tmp_path, config):
     Ensembl's cdna.all.fa, which has no lncRNAs. The ensembl_cdna key is not needed, and a configuration that
     still has it runs the same and downloads nothing for it.
     """
-    result = dry_run("ensembl", "repeat_masker=True", *config)
+    result = dry_run("ensembl", *config)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert jobs["prepare_ensembl_transcripts"] == 1
@@ -446,7 +471,7 @@ def test_dry_run_mirna_regions(dry_run, tmp_path):
 
 
 def test_dry_run_reactome_missing(dry_run, tmp_path):
-    """A species config without the reactome key has the Reactome layer off, instead of a KeyError."""
+    """A species config without the reactome key has the Reactome layer left out with a warning, instead of a KeyError."""
     species_config = os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml")
     with open(species_config) as h:
         lines = [line for line in h if not line.startswith("reactome:")]
@@ -508,7 +533,7 @@ def test_dry_run_downloads_one_at_a_time_and_try_again(dry_run, tmp_path, synthe
     connection or is busy, instead of stopping the run (ftp.ebi.ac.uk refused about half of them on 4 Dec 2026).
     """
     config = [f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}"] if database == "mytranscripts" else []
-    result = dry_run(database, *config, "repeat_masker=True", f"shared_dir={tmp_path / 'shared'}")
+    result = dry_run(database, *config, f"shared_dir={tmp_path / 'shared'}")
     assert result.returncode == 0, result.stdout + result.stderr
     downloads = {rule: job for rule, job in planned_jobs(result.stdout)
                  if re.search(r"\b(wget|curl)\b|save_biomart_tables\.py", job)}
@@ -520,8 +545,8 @@ def test_dry_run_downloads_one_at_a_time_and_try_again(dry_run, tmp_path, synthe
 
 
 def test_dry_run_no_biomart_table_without_its_layers(dry_run):
-    """With the GO and Reactome layers off, nothing is asked to BioMart."""
-    result = dry_run("ensembl", "layer_go=no", "reactome=no")
+    """With the GO and Reactome layers left out, nothing is asked to BioMart."""
+    result = dry_run("ensembl", "skip_layers=go,reactome")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "get_biomart_table" not in job_counts(result.stdout)
 
@@ -574,7 +599,7 @@ def test_dry_run_nls_cache_toggle(dry_run, tmp_path, config, cache_option):
 ])
 def test_dry_run_repeatmasker_scratch(dry_run, config, scratch_option):
     """RepeatMasker works in a folder made by scratch_dir.py, in scratch_dir when it is given, not in the output folder."""
-    result = dry_run("ensembl", "repeat_masker=True", *config)
+    result = dry_run("ensembl", *config)
     assert result.returncode == 0, result.stdout + result.stderr
     assert scratch_option in planned_command(result.stdout, "scratch_dir.py")
     assert 'cd "$WORKDIR"' in result.stdout
@@ -956,6 +981,11 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
 
     warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
     assert warnings == [
+        "WARNING: The GO layer is left out: it reads a table of genes and GO terms, and the configuration has no "
+        "biomart_dataset (the BioMart dataset of the species) and no biomart_table (a table on disk).",
+        "WARNING: The Reactome layer is left out: the configuration has no reactome (the address of the Reactome file of pathways).",
+        "WARNING: The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no "
+        "mirna_regions_to_use, mirwalk_urls, rna_fasta_mirwalk, gtf_mirwalk, refseq_chr_accessions.",
         "WARNING: The UniProt and PhosphoSitePlus layer is left out: the configuration has no uniprot_fasta and "
         "uniprot_dat (the addresses or the files of the UniProt proteome of the species).",
         "WARNING: The RepeatMasker layer is left out: RepeatMasker needs the species (--scientific_name, or scientific_name: a name that Dfam "
@@ -996,7 +1026,7 @@ def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, 
     configfile.write_text("scientific_name: Danio rerio\n"
                           "uniprot_fasta:\n  - https://host/p/UP1_7955.fasta.gz\n"
                           "uniprot_dat:\n  - https://host/p/UP1_7955.dat.gz\n"
-                          "layer_go: si\nreactome: https://host/p/Ensembl2Reactome.txt\n"
+                          "reactome: https://host/p/Ensembl2Reactome.txt\n"
                           'mirna_regions_to_use: ["3UTR"]\n')
     result = dry_run_no_database(configfile=str(configfile))
     assert result.returncode == 0, result.stdout + result.stderr
@@ -1159,7 +1189,7 @@ def test_dry_run_no_database_with_a_table_of_the_user(dry_run_no_database, tmp_p
     """
     table = tmp_path / "genes_and_go.tsv"
     table.write_text("Gene stable ID\tGO term accession\tGO term name\tGO domain\n")
-    asked = [f"biomart_table={table}", "layer_go=si", "reactome=https://host/p/Ensembl2Reactome.txt"]
+    asked = [f"biomart_table={table}", "reactome=https://host/p/Ensembl2Reactome.txt"]
     result = dry_run_no_database(*asked)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
@@ -1384,11 +1414,11 @@ def test_dry_run_reference_modes_say_what_is_missing(dry_run, tmp_path, database
 
 def test_unknown_config_key_stops_the_run(dry_run):
     """A key with a typo after --config stops Snakemake before any job, with the key and the closest known one."""
-    result = dry_run("ensembl", "layer_g0=no")
+    result = dry_run("ensembl", "nls_chunk=4")
     assert result.returncode != 0
     output = result.stdout + result.stderr
     assert "ERROR: The configuration has keys that IsoAnnot does not know, so the run is not started:" in output
-    assert "  layer_g0 (did you mean layer_go?)" in output
+    assert "  nls_chunk (did you mean nls_chunks?)" in output
     assert "Job stats:" not in output
 
 

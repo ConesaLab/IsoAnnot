@@ -23,7 +23,6 @@ uniprot_dat:
   - https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/reference_proteomes/Eukaryota/UP000006548/UP000006548_3702_additional.dat.gz
 
 reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReactome_All_Levels.txt
-layer_go: si
 
 # The version is part of the Ensembl transcript IDs of this species (AT1G01010.1), so it is kept when
 # the Ensembl transcripts are annotated

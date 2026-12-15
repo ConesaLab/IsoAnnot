@@ -10,7 +10,7 @@ import sys
 # A new key that the rules read has to be added here: tests/test_config_keys.py fails when one is missing
 KNOWN_KEYS = {
     # Set by isoannot.sh from its own options
-    "databases", "path_output", "shared_dir", "scratch_dir",
+    "databases", "skip_layers", "path_output", "shared_dir", "scratch_dir",
     # The files of the user (--isoforms, --annotation, --genome, --chromosome_names)
     "gtf_cdna", "fasta_cdna", "custom_annotation", "genome_fasta", "chromosome_names",
     # The species
@@ -20,7 +20,7 @@ KNOWN_KEYS = {
     "refseq_gtf", "refseq_proteins", "refseq_cdna", "refseq_chr_accessions", "refseq_fasta_regex",
     "uniprot_fasta", "uniprot_dat",
     # GO and Reactome
-    "layer_go", "reactome", "biomart_host", "biomart_dataset", "biomart_schema", "biomart_table",
+    "reactome", "biomart_host", "biomart_dataset", "biomart_schema", "biomart_table",
     # UniProt and PhosphoSitePlus
     "uniprot_anchor", "ptm_both_sources",
     # InterProScan and Pfam
@@ -29,8 +29,8 @@ KNOWN_KEYS = {
     "nls_model", "nls_chunks", "nls_java_memory", "nls_cache", "nls_threshold_import", "nls_threshold_cnls",
     # UTRscan
     "utrscan_chunks", "utrscan_noncoding", "utrscan_taxon_filter",
-    # RepeatMasker. repeatmasker is the old name of repeat_masker
-    "repeat_masker", "repeatmasker", "repeatmasker_dfam", "dfam_url", "dfam_prefix", "repeatmasker_url",
+    # RepeatMasker
+    "repeatmasker_dfam", "dfam_url", "dfam_prefix", "repeatmasker_url",
     "repeatmasker_sha256",
     # miRNA binding sites
     "mirwalk_urls", "rna_fasta_mirwalk", "gtf_mirwalk", "mirna_regions_to_use", "mirna_mirbase_set",

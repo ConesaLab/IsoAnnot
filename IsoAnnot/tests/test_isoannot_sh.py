@@ -65,21 +65,21 @@ def config_tokens(argv):
 
 
 @pytest.mark.parametrize("config_args", [
-    ["--config", "layer_go=no", "reactome=no"],
-    ["--config", "layer_go=no reactome=no"],
-    ["--config", "layer_go=no", "--config", "reactome=no"],
+    ["--config", "utrscan_chunks=4", "nls_cache=False"],
+    ["--config", "utrscan_chunks=4 nls_cache=False"],
+    ["--config", "utrscan_chunks=4", "--config", "nls_cache=False"],
 ])
 def test_config_keeps_every_pair(launch, config_args):
     """--config takes several key=value pairs, unquoted, quoted as one string or repeated."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out", *config_args)
-    assert config_tokens(argv) == ["path_output=/abs/out", "layer_go=no", "reactome=no"]
+    assert config_tokens(argv) == ["path_output=/abs/out", "utrscan_chunks=4", "nls_cache=False"]
 
 
 def test_config_stops_at_next_option(launch):
     """Options after the --config pairs are still read by isoannot.sh, not passed as config."""
-    argv = launch("--config", "layer_go=no", "reactome=no", "--species", "hsapiens",
+    argv = launch("--config", "utrscan_chunks=4", "nls_cache=False", "--species", "hsapiens",
                   "--outputdir", "/abs/out")
-    assert config_tokens(argv) == ["path_output=/abs/out", "layer_go=no", "reactome=no"]
+    assert config_tokens(argv) == ["path_output=/abs/out", "utrscan_chunks=4", "nls_cache=False"]
     assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_run.smk")
 
 
@@ -87,15 +87,15 @@ def test_config_stops_at_next_option(launch):
 def test_config_word_without_equals_stops(tmp_path, word):
     """Only key=value pairs are taken after --config. -n or a stray word stop the launcher, which names the word."""
     assert launch_stops(tmp_path, "--species", "hsapiens", "--outputdir", "out",
-                        "--config", "layer_go=no", word, "reactome=no") == [
+                        "--config", "utrscan_chunks=4", word, "nls_cache=False") == [
         f"--config only takes key=value pairs, and this is not one: {word}"]
 
 
 def test_config_ignores_environment(launch):
     """A CONFIG variable in the environment is not added to the --config pairs."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out",
-                  "--config", "layer_go=no", CONFIG="/etc/someapp.conf")
-    assert config_tokens(argv) == ["path_output=/abs/out", "layer_go=no"]
+                  "--config", "utrscan_chunks=4", CONFIG="/etc/someapp.conf")
+    assert config_tokens(argv) == ["path_output=/abs/out", "utrscan_chunks=4"]
 
 
 @pytest.mark.parametrize("outputdir", ["results", "./results/run1", "../results"])
@@ -145,8 +145,8 @@ def test_version_has_three_numbers():
 def test_scratch_sets_scratch_dir(launch):
     """--scratch is passed to snakemake as scratch_dir, the folder RepeatMasker works in."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out",
-                  "--scratch", "/local/scratch", "--config", "layer_go=no")
-    assert config_tokens(argv) == ["path_output=/abs/out", "scratch_dir=/local/scratch", "layer_go=no"]
+                  "--scratch", "/local/scratch", "--config", "utrscan_chunks=4")
+    assert config_tokens(argv) == ["path_output=/abs/out", "scratch_dir=/local/scratch", "utrscan_chunks=4"]
 
 
 def test_relative_scratch_made_absolute(launch, tmp_path):
@@ -276,8 +276,8 @@ def test_scientific_name_keeps_its_space(launch, files):
     files_of_the_run = ["path_output=/abs/out", f"genome_fasta={folder}/genome.fa", f"custom_annotation={folder}/my.gff3"]
     argv = launch(*run, "--scientific_name", "Danio rerio")
     assert config_tokens(argv) == ["path_output=/abs/out", "scientific_name=Danio rerio"] + files_of_the_run[1:]
-    argv = launch(*run, "--config", "scientific_name=Danio rerio", "layer_go=no reactome=no", "nls_chunks=7")
-    assert config_tokens(argv) == files_of_the_run + ["scientific_name=Danio rerio", "layer_go=no", "reactome=no", "nls_chunks=7"]
+    argv = launch(*run, "--config", "scientific_name=Danio rerio", "utrscan_chunks=4 nls_cache=False", "nls_chunks=7")
+    assert config_tokens(argv) == files_of_the_run + ["scientific_name=Danio rerio", "utrscan_chunks=4", "nls_cache=False", "nls_chunks=7"]
 
 
 def test_named_options_are_the_config_keys(launch, files):
@@ -473,13 +473,44 @@ def test_dry_run_adds_n(launch):
     assert "-n" not in launch(*run)
 
 
+@pytest.mark.parametrize("args, value", [
+    (["--skip", "go"], "go"),
+    (["--skip", "go,reactome,mirna"], "go,reactome,mirna"),
+    (["--skip", "GO,Reactome"], "go,reactome"),
+    (["--skip", "go", "--skip", "repeatmasker"], "go,repeatmasker"),
+])
+def test_skip_is_a_config_key(launch, args, value):
+    """--skip reaches snakemake as the key skip_layers, with the layers of every --skip joined by commas."""
+    argv = launch("--species", "hsapiens", "--outputdir", "/abs/out", "--databases", "ensembl", *args)
+    assert config_tokens(argv) == ["path_output=/abs/out", "databases=ensembl", f"skip_layers={value}"]
+
+
+def test_skip_stops_on_a_name_that_is_not_a_layer(tmp_path):
+    assert launch_stops(tmp_path, "--species", "hsapiens", "--outputdir", "out", "--databases", "ensembl", "--skip", "go,pfam") == [
+        "--skip takes the layers go, reactome, interproscan, uniprot, nls, utrscan, repeatmasker and mirna, separated by "
+        "commas, and this is not one of them: pfam"]
+
+
+@pytest.mark.parametrize("layer", ["exons", "junctions", "nmd"])
+def test_skip_stops_on_a_layer_of_the_structure(tmp_path, layer):
+    """The layers that come from SQANTI3 are always written."""
+    assert launch_stops(tmp_path, "--species", "hsapiens", "--outputdir", "out", "--databases", "ensembl", "--skip", layer) == [
+        f"--skip cannot leave out {layer}: the exons, junctions and nmd layers describe the structure of the isoforms "
+        "and are always written"]
+
+
+def test_skip_needs_a_value(tmp_path):
+    lines = launch_stops(tmp_path, "--species", "hsapiens", "--outputdir", "out", "--skip", "--databases", "ensembl")
+    assert len(lines) == 1 and "--skip" in lines[0]
+
+
 def test_help_prints_the_options_and_starts_nothing(launch):
     """--help needs no other option. It names every option of the launcher and does not start snakemake."""
     lines = launch("--help")
     assert lines[0] == ("Usage: isoannot.sh --species <species> --outputdir <folder> [--isoforms <file>] "
                         "[--databases <list>] [options]")
     options = {line.split()[0] for line in lines if line.startswith("  --")}
-    assert options == {"--databases", "--species", "--outputdir", "--isoforms", "--annotation", "--genome", "--chromosome_names", "--scientific_name",
+    assert options == {"--databases", "--species", "--outputdir", "--isoforms", "--annotation", "--genome", "--chromosome_names", "--scientific_name", "--skip",
                        "--shareddir", "--scratch", "--config", "--cores", "--dry-run", "--configfile", "--snakefile",
                        "--unlock", "--version", "--help"}
     assert "--snakefile" not in [line.strip() for line in lines]

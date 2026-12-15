@@ -11,6 +11,10 @@ DATABASE_KEYS = {"ensembl": ["ensembl_reference", "ensembl_gtf", "ensembl_protei
                  "refseq": ["refseq_gtf", "refseq_proteins"]}
 DATABASES = tuple(DATABASE_KEYS)
 ISOFORM_KEYS = ("gtf_cdna", "fasta_cdna")
+# Every layer is made by default. These are the ones a run can leave out (--skip)
+SKIPPABLE_LAYERS = ("go", "reactome", "interproscan", "uniprot", "nls", "utrscan", "repeatmasker", "mirna")
+# The structure of the isoforms, which comes from SQANTI3 and is always written
+STRUCTURAL_LAYERS = ("exons", "junctions", "nmd")
 
 
 def has_isoforms(config):
@@ -106,3 +110,25 @@ def run_mode(config):
                  "which one: --databases ensembl, or --databases ensembl,refseq to also use the RefSeq files of the "
                  "species (the first one is annotated). To annotate your own isoforms, give them with --isoforms.")
     return names[0]
+
+
+def skipped_layers(config):
+    """
+    The layers the run leaves out (--skip, the key skip_layers): a list, or the names separated by commas.
+    Stops on a name that is not a layer, and on a layer that cannot be left out.
+    """
+    value = config.get("skip_layers")
+    if value is None or value == "":
+        return []
+    names = [str(name).strip().lower() for name in (value if isinstance(value, (list, tuple)) else str(value).split(","))]
+    names = list(dict.fromkeys(name for name in names if name))
+    structural = [name for name in names if name in STRUCTURAL_LAYERS]
+    if structural:
+        sys.exit(f"ERROR: --skip cannot leave out {', '.join(structural)}: the {', '.join(STRUCTURAL_LAYERS)} layers "
+                 f"describe the structure of the isoforms and are always written. The layers it can leave out are: "
+                 f"{', '.join(SKIPPABLE_LAYERS)}.")
+    unknown = [name for name in names if name not in SKIPPABLE_LAYERS]
+    if unknown:
+        sys.exit(f"ERROR: --skip takes the layers {', '.join(SKIPPABLE_LAYERS)}, and this is not one of them: "
+                 f"{', '.join(unknown)}.")
+    return names

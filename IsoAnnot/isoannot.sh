@@ -19,6 +19,10 @@ Usage: isoannot.sh --species <species> --outputdir <folder> [--isoforms <file>] 
                         are compared with. Without it, a run with isoforms uses the databases of the
                         species, Ensembl first. A run without isoforms has to name them
 
+  --skip <list>         Layers to leave out, separated by commas: go, reactome, interproscan, uniprot, nls,
+                        utrscan, repeatmasker, mirna. Every layer is made by default, and a layer the
+                        species has no data for is left out with a warning
+
 Your own files. A relative path is taken from the folder you launch from:
   --annotation <file>   Your annotation, a GFF3 or a GTF with gene models, features of your own or both.
                         Repeat the option to give several files
@@ -34,7 +38,7 @@ Other options:
   --shareddir <folder>  Folder shared by the runs: downloads, tools and conda environments
                         (\$ISOANNOT_SHARED, or ~/.isoannot by default)
   --scratch <folder>    Folder on a local disk where RepeatMasker works
-  --config key=value... Configuration values, for example layer_go=no. The options above can also be
+  --config key=value... Configuration values, for example nls_chunks=20. The options above can also be
                         given this way: gtf_cdna= or fasta_cdna= (--isoforms), custom_annotation=
                         (--annotation, several files separated by commas), genome_fasta= (--genome),
                         chromosome_names= (--chromosome_names), scientific_name= (--scientific_name).
@@ -98,6 +102,13 @@ case $key in
     --databases)
     need_value "$@"
     DATABASES="$2"
+    shift # past argument
+    shift # past value
+    ;;
+    --skip)
+    need_value "$@"
+    # The option can be repeated, and one value can be several layers separated by commas
+    SKIP="${SKIP:+$SKIP,}${2,,}"
     shift # past argument
     shift # past value
     ;;
@@ -238,6 +249,27 @@ then
     esac
 fi
 
+# The layers a run can leave out. The structure of the isoforms (exons, junctions, nmd) is always written
+if [ -n "$SKIP" ]
+then
+    IFS=',' read -ra SKIP_LAYERS <<< "$SKIP"
+    for SKIP_LAYER in "${SKIP_LAYERS[@]}"
+    do
+        case "$SKIP_LAYER" in
+            go|reactome|interproscan|uniprot|nls|utrscan|repeatmasker|mirna)
+            ;;
+            exons|junctions|nmd)
+            echo "--skip cannot leave out $SKIP_LAYER: the exons, junctions and nmd layers describe the structure of the isoforms and are always written"
+            exit 1
+            ;;
+            *)
+            echo "--skip takes the layers go, reactome, interproscan, uniprot, nls, utrscan, repeatmasker and mirna, separated by commas, and this is not one of them: $SKIP_LAYER"
+            exit 1
+            ;;
+        esac
+    done
+fi
+
 if [ -z "$SPECIES" ]
 then
     echo "You need to provide the species with --species: hsapiens, mmusculus... or a name of your own for a species without a configuration, which runs with your files"
@@ -260,6 +292,11 @@ fi
 if [ -n "$DATABASES" ]
 then
     OPTION_CONFIG+=("databases=$DATABASES")
+fi
+
+if [ -n "$SKIP" ]
+then
+    OPTION_CONFIG+=("skip_layers=$SKIP")
 fi
 
 if [ -n "$GENOME" ]

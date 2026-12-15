@@ -102,4 +102,4 @@ For issues, questions, or contributions:
 
 ## License
 
-[License information to be added]
+IsoAnnot is distributed under the [GNU General Public License v3.0](LICENSE). The programs and data files it includes or downloads keep their own licences.

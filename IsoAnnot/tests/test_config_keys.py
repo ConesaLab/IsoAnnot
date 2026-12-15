@@ -14,8 +14,7 @@ from config_keys import KNOWN_KEYS, check_config_keys, unknown_keys
 ISOANNOT_DIR = os.path.dirname(main_path)
 
 # The ways the Snakefiles read a key: config["key"], config.get("key"), "key" in config, and the helper functions
-# that take the name of a key. _output_layer_db is left out on purpose: of the names it takes, only layer_go is a
-# key that switches a layer, so layer_nls=no stops the run instead of being accepted and doing nothing
+# that take the name of a key. No key switches a layer: skip_layers is the only one, so layer_go=no stops the run
 KEY_READS = [r"""config\[["'](\w+)["']\]""", r"""config\.get\(["'](\w+)["']""", r"""["'](\w+)["'] (?:not )?in config\b""",
              r"""(?:is_feature_enabled|_optional_param|config_list|download_file|mirwalk_reference|_uniprot_files)\(["'](\w+)["']"""]
 
@@ -47,21 +46,27 @@ def test_every_key_of_the_config_files_is_known():
 
 
 def test_unknown_keys_come_with_the_closest_known_key():
-    config = {"layer_go": "no", "layer_g0": "no", "repeat_masker": False, "repeatmasker_dfm": "all", "dir_sqanti": "x"}
-    assert unknown_keys(config) == [("dir_sqanti", None), ("layer_g0", "layer_go"), ("repeatmasker_dfm", "repeatmasker_dfam")]
+    config = {"nls_chunks": 4, "nls_chunk": 4, "skip_layers": "go", "repeatmasker_dfm": "all", "dir_sqanti": "x"}
+    assert unknown_keys(config) == [("dir_sqanti", None), ("nls_chunk", "nls_chunks"), ("repeatmasker_dfm", "repeatmasker_dfam")]
+
+
+@pytest.mark.parametrize("key", ["layer_go", "repeat_masker", "db", "species_name", "prefix", "transcript_versioned"])
+def test_keys_of_older_versions_are_unknown(key):
+    """The switches and names of v0.9.3 are not kept: they stop the run as any other unknown key."""
+    assert [name for name, _ in unknown_keys({key: "no"})] == [key]
 
 
 def test_known_keys_do_not_stop():
-    check_config_keys({"layer_go": "no", "databases": "ensembl"})
+    check_config_keys({"skip_layers": "go", "databases": "ensembl"})
 
 
 def test_unknown_key_stops_and_is_named():
     """The message names every unknown key, the closest known one and the configuration files of the run."""
     with pytest.raises(SystemExit) as stop:
-        check_config_keys({"layer_g0": "no", "dir_sqanti": "x", "databases": "ensembl"}, ["/abs/config.yaml", "/abs/config.yaml"])
+        check_config_keys({"nls_chunk": 4, "dir_sqanti": "x", "databases": "ensembl"}, ["/abs/config.yaml", "/abs/config.yaml"])
     assert str(stop.value).splitlines() == [
         "ERROR: The configuration has keys that IsoAnnot does not know, so the run is not started:",
         "  dir_sqanti",
-        "  layer_g0 (did you mean layer_go?)",
+        "  nls_chunk (did you mean nls_chunks?)",
         "They come from --config or from a configuration file (/abs/config.yaml). The keys are explained in "
         "docs/Configuration-files.md."]

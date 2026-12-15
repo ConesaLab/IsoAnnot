@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(install_dir, "scripts"))
 from run_record import write_run_record
 from IsoAnnot import has_feature_lines
 from config_keys import check_config_keys
-from run_settings import DATABASE_KEYS, run_databases
+from run_settings import DATABASE_KEYS, run_databases, skipped_layers
 
 # A key that IsoAnnot does not know (a typo in --config or in a config file) stops the run before any job
 check_config_keys(config, workflow.configfiles)
@@ -58,7 +58,7 @@ transcript_versioned = db != "ensembl" or str(config.get("ensembl_transcript_ver
 
 def is_feature_enabled(key, default=True):
     val = config.get(key, None)
-    # An empty value counts as not set: layer_go: "" and reactome: "" stayed off before
+    # An empty value counts as not set
     if val is None or val == "":
         return default
     if isinstance(val, bool):
@@ -134,31 +134,49 @@ def config_list(key):
         value = value.split(",")
     return [str(item).strip() for item in value if str(item).strip()]
 
+# Every layer is made by default. A run leaves layers out with --skip (skip_layers)
+skip_layers = skipped_layers(config)
+
+# reactome_pathways-style switches are gone: the key only holds the address of the file
+if str(config.get("reactome", "")).strip().lower() in ("no", "false", "off", "0", "none"):
+    sys.exit(f"ERROR: reactome is the address of the Reactome file, and its value is {config.get('reactome')}. "
+             f"To leave the Reactome layer out, use --skip reactome.")
+
 def unavailable_layers():
     """
-    The layers that the configuration asks for but the run cannot make, with the reason. They are left out
-    with a warning, instead of stopping the run in the middle.
+    The layers that the run cannot make, with the reason: the species has no data for them, or the configuration
+    does not say where it is. They are left out with a warning, instead of stopping the run. A layer that the run
+    leaves out itself (--skip) gives no warning.
     """
     reasons = {}
+    has_biomart = config.get("biomart_table") or config.get("biomart_dataset")
     # BioMart is a web service: it gives the table of any species of Ensembl, also to a run without the Ensembl files
-    for key, layer in [("layer_go", "GO"), ("reactome", "Reactome")]:
-        if is_feature_enabled(key, False) and not (config.get("biomart_table") or config.get("biomart_dataset")):
-            reasons[key] = (f"The {layer} layer is left out: it reads a table of genes and GO terms, and the configuration has no "
-                            f"biomart_dataset (the BioMart dataset of the species) and no biomart_table (a table on disk).")
-    if is_feature_enabled("reactome", False) and "reactome" not in reasons and not config.get("scientific_name"):
+    if not has_biomart:
+        reasons["go"] = ("The GO layer is left out: it reads a table of genes and GO terms, and the configuration has no "
+                         "biomart_dataset (the BioMart dataset of the species) and no biomart_table (a table on disk).")
+    if not config.get("reactome"):
+        reasons["reactome"] = ("The Reactome layer is left out: the configuration has no reactome (the address of the "
+                               "Reactome file of pathways).")
+    elif not has_biomart:
+        reasons["reactome"] = ("The Reactome layer is left out: it reads a table of genes and GO terms, and the configuration has no "
+                               "biomart_dataset (the BioMart dataset of the species) and no biomart_table (a table on disk).")
+    elif not config.get("scientific_name"):
         reasons["reactome"] = ("The Reactome layer is left out: the pathways of the Reactome file are chosen by the name of the "
                                "species (--scientific_name, or scientific_name: a scientific name, such as Danio rerio).")
-    if config.get("mirna_regions_to_use"):
-        missing = [key for key in ("mirwalk_urls", "rna_fasta_mirwalk", "gtf_mirwalk", "refseq_chr_accessions") if not config.get(key)]
-        if missing:
-            reasons["mirna"] = f"The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no {', '.join(missing)}."
+    missing = [key for key in ("mirna_regions_to_use", "mirwalk_urls", "rna_fasta_mirwalk", "gtf_mirwalk", "refseq_chr_accessions")
+               if not config.get(key)]
+    if missing:
+        reasons["mirna"] = f"The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no {', '.join(missing)}."
     if not (config.get("uniprot_fasta") and config.get("uniprot_dat")):
         reasons["uniprot"] = ("The UniProt and PhosphoSitePlus layer is left out: the configuration has no uniprot_fasta and "
                               "uniprot_dat (the addresses or the files of the UniProt proteome of the species).")
-    if is_feature_enabled("repeat_masker", is_feature_enabled("repeatmasker", True)) and not config.get("scientific_name"):
-        reasons["repeat_masker"] = ("The RepeatMasker layer is left out: RepeatMasker needs the species (--scientific_name, or scientific_name: a name that "
-                                    "Dfam knows, such as Danio rerio).")
-    return reasons
+    if not config.get("scientific_name"):
+        reasons["repeatmasker"] = ("The RepeatMasker layer is left out: RepeatMasker needs the species (--scientific_name, or scientific_name: a name that "
+                                   "Dfam knows, such as Danio rerio).")
+    if not config.get("nls_model"):
+        reasons["nls"] = ("The NLS layer is left out: the configuration has no nls_model (the NucImport model of the "
+                          "species, such as Model4).")
+    return {layer: reason for layer, reason in reasons.items() if layer not in skip_layers}
 
 def biomart_gene_column():
     """
@@ -172,9 +190,13 @@ def biomart_gene_column():
         return ""
     return " --gene_column name" if main_database == "refseq" else " --gene_column any"
 
-skipped_layers = unavailable_layers()
-for reason in skipped_layers.values():
+unavailable = unavailable_layers()
+for reason in unavailable.values():
     print(f"WARNING: {reason}", file=sys.stderr)
+
+def layer_on(layer):
+    """Whether the run writes a layer: every layer, except the ones left out with --skip and the ones it cannot make."""
+    return layer not in skip_layers and layer not in unavailable
 
 def species_lineage():
     """
@@ -196,18 +218,11 @@ if is_feature_enabled("utrscan_taxon_filter", True) and not species_lineage():
           file=sys.stderr)
 
 def repeatmasker_on():
-    return is_feature_enabled("repeat_masker", is_feature_enabled("repeatmasker", True)) and "repeat_masker" not in skipped_layers
+    return layer_on("repeatmasker")
 
-def _output_layer_db(layer_name, external_rule=[], wildcards=None):
-    if layer_name == "layer_repeatmasker" and not repeatmasker_on():
-        return []
-    if callable(external_rule):
-        external_rule = external_rule({"prefix": prefix, "db": db })
-    # is_feature_enabled instead of len(): layer_go can be a YAML boolean
-    if is_feature_enabled(layer_name, False) or len(external_rule):
-        return os.path.join(path_output, "data", prefix, "output", "{db}", "layers", f"{layer_name}.gtf")
-    else:
-        return []
+def _output_layer_db(layer_name):
+    # The file of a layer. tappas_annotation asks for the layers of the run (layer_on)
+    return os.path.join(path_output, "data", prefix, "output", "{db}", "layers", f"{layer_name}.gtf")
 
 def _optional_param(param_name, param_option):
     config_value = config.get(param_name, None)
@@ -1603,7 +1618,7 @@ rule layer_go:
         classification_file=select_sqanti_classification,
         biomart_table=select_biomart_table
     output:
-        _output_layer_db("layer_go", lambda x: config.get("biomart_dataset", []))
+        _output_layer_db("layer_go")
     params:
         db=db,
         gene_column=biomart_gene_column()
@@ -1625,7 +1640,7 @@ rule layer_interproscan:
         classification_file=select_sqanti_classification,
         t=rules.prepare_pfam_clan.input
     output:
-       _output_layer_db("layer_interproscan", external_rule=rules.parse_interproscan.output)
+       _output_layer_db("layer_interproscan")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_interproscan.log")
     shell:
@@ -1643,7 +1658,7 @@ rule layer_exons:
         gtf_file=select_gtf,
         chr_ref=select_gtf_chromosome_names
     output:
-        _output_layer_db("layer_exons", external_rule=select_gtf)
+        _output_layer_db("layer_exons")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_exons.log")
     shell:
@@ -1659,7 +1674,7 @@ rule layer_junctions:
         junctions_file=lambda x: select_sqanti_output(x).junctions, 
         classification_file=select_sqanti_classification 
     output:
-        _output_layer_db("layer_junctions", external_rule=lambda x: select_sqanti_output(x).junctions)
+        _output_layer_db("layer_junctions")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_junctions.log")
     shell:
@@ -1674,7 +1689,7 @@ rule layer_nmd:
         nmd_file=select_nmd_file,
         classification_file=select_sqanti_classification
     output:
-        _output_layer_db("layer_nmd", external_rule=select_nmd_file)
+        _output_layer_db("layer_nmd")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_nmd.log")
     shell:
@@ -1695,7 +1710,7 @@ rule layer_reactome:
         db=db,
         gene_column=biomart_gene_column()
     output:
-        _output_layer_db("layer_reactome", external_rule=rules.get_reactome.output)
+        _output_layer_db("layer_reactome")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_reactome.log")
     shell:
@@ -1711,7 +1726,7 @@ rule layer_repeatmasker:
         repeatmasker_file=rules.run_repeatmasker.output,
         classification_file=select_sqanti_classification
     output:
-        _output_layer_db("layer_repeatmasker", external_rule=rules.run_repeatmasker.output)
+        _output_layer_db("layer_repeatmasker")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_repeatmasker.log")
     shell:
@@ -1723,7 +1738,7 @@ rule layer_mirna_bs:
     input:
         mirna_bs_file=rules.get_mirna_bs_annotation.output
     output:
-        _output_layer_db("layer_mirna_bs", external_rule=rules.get_mirna_bs_annotation.output)
+        _output_layer_db("layer_mirna_bs")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_mirna_bs.log")
     # sort -u compares only the -k keys, so different miRNAs or features at the same coordinates were merged;
@@ -1737,7 +1752,7 @@ rule layer_uniprot:
     input:
         uniprot_file=rules.get_uniprot_phosphosite_annotation.output[0],
     output:
-        _output_layer_db("layer_uniprot", external_rule=rules.get_uniprot_phosphosite_annotation.output[0])
+        _output_layer_db("layer_uniprot")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_uniprot.log")
     # Whole-line dedup, as in layer_mirna_bs. A PTM reported by both Swiss-Prot and PhosphoSitePlus has
@@ -1755,7 +1770,7 @@ rule layer_utrscan:
         utrscan_file=rules.run_utrscan.output,
         classification_file=select_sqanti_classification
     output:
-        _output_layer_db("layer_utrscan", external_rule=rules.run_utrscan.output)
+        _output_layer_db("layer_utrscan")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_utrscan.log")
     params:
@@ -1772,7 +1787,7 @@ rule layer_nls:
         nls = rules.expand_nls.output,
         classification=select_sqanti_classification
     output: 
-       _output_layer_db("layer_nls", external_rule=rules.parse_nls.output)
+       _output_layer_db("layer_nls")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_nls.log")
     shell:
@@ -1833,10 +1848,10 @@ rule tappas_annotation:
         "../../envs/isoannotpy.yaml"
     input:
         transcript_block = [
-            rules.layer_utrscan.output,
-            rules.layer_repeatmasker.output if repeatmasker_on() else [],
+            rules.layer_utrscan.output if layer_on("utrscan") else [],
+            rules.layer_repeatmasker.output if layer_on("repeatmasker") else [],
             rules.layer_nmd.output,
-            rules.layer_mirna_bs.output if config.get("mirna_regions_to_use") and "mirna" not in skipped_layers else [],
+            rules.layer_mirna_bs.output if layer_on("mirna") else [],
             rules.layer_custom_features.output.transcript
         ] + config.get("transcript_gtf", []),
         genomic_block = [
@@ -1844,12 +1859,11 @@ rule tappas_annotation:
             rules.layer_junctions.output,
         ] + config.get("genomic_gtf", []),
         protein_block = [
-            rules.layer_go.output if is_feature_enabled("layer_go", False) and "layer_go" not in skipped_layers else [],
-            # reactome is a URL; reactome=no turns the layer off, as the BioMart error message says
-            rules.layer_reactome.output if is_feature_enabled("reactome", False) and "reactome" not in skipped_layers else [],
-            rules.layer_interproscan.output,
-            rules.layer_uniprot.output if "uniprot" not in skipped_layers else [],
-            rules.layer_nls.output if config.get("nls_model") else [],
+            rules.layer_go.output if layer_on("go") else [],
+            rules.layer_reactome.output if layer_on("reactome") else [],
+            rules.layer_interproscan.output if layer_on("interproscan") else [],
+            rules.layer_uniprot.output if layer_on("uniprot") else [],
+            rules.layer_nls.output if layer_on("nls") else [],
             rules.layer_custom_features.output.protein
         ] + config.get("protein_gtf", []),
         classification_file=select_sqanti_classification,
@@ -1899,7 +1913,7 @@ def reference_files():
     for key in ["pfam_clan_url", "pfam_clan_desc_url"]:
         if config.get(key):
             references.append((key, config[key], download_file(key, "pfam")))
-    if is_feature_enabled("reactome", False) and "reactome" not in skipped_layers:
+    if layer_on("reactome"):
         references.append(("reactome", config["reactome"], rules.get_reactome.output[0]))
     for region in mirwalk_regions():
         references.append((f"mirwalk_{region}", config.get("mirwalk_urls", {}).get(region, ""), os.path.join(mirwalk_dir(), f"{region}.zip")))

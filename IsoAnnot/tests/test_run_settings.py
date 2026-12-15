@@ -6,7 +6,7 @@ import pytest
 main_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
 sys.path.insert(0, main_path)
 
-from run_settings import asked_databases, databases_in_config, run_databases, run_mode
+from run_settings import SKIPPABLE_LAYERS, STRUCTURAL_LAYERS, asked_databases, databases_in_config, run_databases, run_mode, skipped_layers
 
 ENSEMBL = {"ensembl_reference": "g.fa.gz", "ensembl_gtf": "a.gtf.gz", "ensembl_proteins": "p.fa.gz"}
 REFSEQ = {"refseq_gtf": "r.gtf.gz", "refseq_proteins": "r.faa.gz"}
@@ -94,3 +94,34 @@ def test_run_without_isoforms_names_its_database(config):
     assert stop_message(run_mode, config).startswith(
         "ERROR: The run has no isoforms, so it annotates the transcripts of a database, and it has to say which one: "
         "--databases ensembl")
+
+
+@pytest.mark.parametrize("value, expected", [
+    (None, []),
+    ("", []),
+    ("go", ["go"]),
+    ("go,reactome", ["go", "reactome"]),
+    (" GO , Reactome,go ", ["go", "reactome"]),
+    (["nls", "mirna"], ["nls", "mirna"]),
+])
+def test_skipped_layers(value, expected):
+    """skip_layers is a list or names separated by commas; capitals, spaces and a layer given twice do not matter."""
+    assert skipped_layers({} if value is None else {"skip_layers": value}) == expected
+
+
+def test_every_layer_can_be_skipped_but_the_structure():
+    assert skipped_layers({"skip_layers": ",".join(SKIPPABLE_LAYERS)}) == list(SKIPPABLE_LAYERS)
+    assert not set(SKIPPABLE_LAYERS) & set(STRUCTURAL_LAYERS)
+
+
+@pytest.mark.parametrize("value, message", [
+    ("nmd", "ERROR: --skip cannot leave out nmd: the exons, junctions, nmd layers describe the structure of the isoforms "
+            "and are always written. The layers it can leave out are: go, reactome, interproscan, uniprot, nls, utrscan, "
+            "repeatmasker, mirna."),
+    ("go,layer_nls", "ERROR: --skip takes the layers go, reactome, interproscan, uniprot, nls, utrscan, repeatmasker, mirna, "
+                     "and this is not one of them: layer_nls."),
+])
+def test_wrong_skipped_layers_stop(value, message):
+    with pytest.raises(SystemExit) as stop:
+        skipped_layers({"skip_layers": value})
+    assert str(stop.value) == message

@@ -352,5 +352,5 @@ def test_main_says_how_to_go_on_when_biomart_fails(monkeypatch, tmp_path, caplog
     with pytest.raises(SystemExit) as exit_info:
         save_biomart_tables.main()
     assert exit_info.value.code != 0
-    assert "biomart_table=/abs/path/table.tsv" in caplog.text and "layer_go=no reactome=no" in caplog.text
+    assert "biomart_table=/abs/path/table.tsv" in caplog.text and "--skip go,reactome" in caplog.text
     assert list(tmp_path.iterdir()) == []

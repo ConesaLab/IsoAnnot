@@ -23,7 +23,6 @@
 # Gene stable ID, GO term accession, GO term name, GO domain), or the BioMart dataset of the species when Ensembl
 # has it. Without one of them the GO layer is left out. See "GO and Reactome without the Ensembl annotation" in
 # docs/Using-your-own-annotation-as-a-reference.md
-# layer_go: si
 # biomart_table: /abs/genes_and_go.tsv
 # biomart_dataset: drerio_gene_ensembl
 

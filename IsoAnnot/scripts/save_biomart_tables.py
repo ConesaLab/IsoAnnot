@@ -115,7 +115,7 @@ def main():
     except Exception as ex:
         logging.error(str(ex), exc_info=True)
         logging.error("The GO and Reactome layers need this table. To run IsoAnnot without BioMart, give a table saved before "
-                      "with 'biomart_table=/abs/path/table.tsv', or turn the two layers off with 'layer_go=no reactome=no'.")
+                      "with 'biomart_table=/abs/path/table.tsv', or leave the two layers out with '--skip go,reactome'.")
         sys.exit(os.EX_SOFTWARE)
     logging.info(f"Wrote {rows} rows from {args.biomart_host} ({args.biomart_dataset}) to {args.output}")
     if args.ensembl_gtf_url:
