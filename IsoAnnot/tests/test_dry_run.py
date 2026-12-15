@@ -1357,7 +1357,7 @@ def test_dry_run_genome_fasta_with_ensembl_stops(dry_run, synthetic_dir):
 @pytest.mark.parametrize("keys, names_table", [(("refseq_",), False), (REFSEQ_DATABASE, True)])
 def test_dry_run_ensembl_mode_without_refseq(dry_run, tmp_path, keys, names_table):
     """
-    --database ensembl with the Ensembl addresses alone: nothing of the RefSeq database is downloaded, and the
+    --databases ensembl, or a configuration with the Ensembl addresses alone: nothing of the RefSeq database is downloaded, and the
     UniProt entries are placed through the Ensembl proteins. GO and Reactome are kept. The miRNA layer is kept
     when the configuration still has NCBI's table of chromosome names, and left out with one warning without it;
     referenceSQANTI.py then takes the sequences of the genome as the chromosomes.
@@ -1387,7 +1387,7 @@ def test_dry_run_ensembl_mode_without_refseq(dry_run, tmp_path, keys, names_tabl
 
 def test_dry_run_refseq_mode_without_ensembl(dry_run, tmp_path, synthetic_dir):
     """
-    --database refseq with the RefSeq addresses alone: the genome is the one of the user, the table of chromosome
+    --databases refseq, or a configuration with the RefSeq addresses alone: the genome is the one of the user, the table of chromosome
     names gives the RefSeq annotation the names of that genome, and nothing is downloaded from Ensembl's FTP.
     Every layer is kept: GO and Reactome look the gene up by its name in the BioMart table, as with Ensembl.
     """

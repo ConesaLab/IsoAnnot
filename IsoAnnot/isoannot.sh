@@ -9,11 +9,12 @@ Usage: isoannot.sh --species <species> --outputdir <folder> [--isoforms <file>] 
 
   --species <name>      Species of the run. It names the output file and the folders of the run. With a
                         configuration in config/species/ (hsapiens, mmusculus...) its databases are used.
-                        Any other name is a run with only your files, and needs --genome and --annotation
+                        Any other name is a species without a configuration: the run uses your files
+                        (--genome and --annotation) or a configuration of your own (--configfile)
   --outputdir <folder>  Folder of the run, one per run
-  --isoforms <file>     Your isoforms (long reads), which are then what is annotated: a GTF (.gtf, .gtf.gz)
-                        or a FASTA (.fa, .fasta, .fna, .fas), not gzipped. Without it, the transcripts of
-                        the first database of --databases are annotated
+  --isoforms <file>     Your isoforms (long reads), which are then what is annotated: a GTF, also gzipped,
+                        or a FASTA, not gzipped. Without it, the transcripts of the first database of
+                        --databases are annotated
   --databases <list>    Databases of the run: ensembl, refseq, both separated by a comma, or none. The
                         first one is the main one: the one that is annotated, or the one your isoforms
                         are compared with. Without it, a run with isoforms uses the databases of the
@@ -47,7 +48,7 @@ Other options:
   --dry-run             List the jobs of the run and stop: no job is run
   --force               Run every job again, also the ones whose results are in the folder of the run
   --configfile <file>   Configuration file with values that change or add to the ones of the species
-  --snakefile <file>    Snakefile, instead of the one of the species
+  --snakefile <file>    Snakefile, instead of the one of IsoAnnot
   --unlock              Remove the lock that a killed run left in its folder, and stop
   --version             Print the version and exit
   --help                Print this help and exit

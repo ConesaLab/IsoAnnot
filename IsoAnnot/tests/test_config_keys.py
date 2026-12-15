@@ -70,3 +70,40 @@ def test_unknown_key_stops_and_is_named():
         "  nls_chunk (did you mean nls_chunks?)",
         "They come from --config or from a configuration file (/abs/config.yaml). The keys are explained in "
         "docs/Configuration-files.md."]
+
+
+DOCS_DIR = os.path.join(os.path.dirname(ISOANNOT_DIR), "docs")
+
+
+def documented_keys():
+    """The keys of the table of docs/Configuration-files.md: the names in backticks of the first column of its rows."""
+    keys = set()
+    with open(os.path.join(DOCS_DIR, "Configuration-files.md")) as handle:
+        for line in handle:
+            if line.startswith("| `"):
+                keys.update(re.findall(r"`(\w+)`", line.split("|")[1]))
+    return keys
+
+
+def test_every_known_key_is_in_the_documentation():
+    """The table of the configuration page has every key, and no key that IsoAnnot does not know."""
+    assert KNOWN_KEYS - documented_keys() == set()
+    assert documented_keys() - KNOWN_KEYS == set()
+
+
+def test_documentation_has_no_key_of_older_versions():
+    """Outside the version history, which lists them, the pages do not use the names that v1.0 changed."""
+    old_names = ["gtf_cdna", "fasta_cdna", "custom_annotation", "genome_fasta", "path_output", "shared_dir", "scratch_dir",
+                 "ensembl_reference", "refseq_chr_accessions", "uniprot_anchor", "ptm_both_sources", "mirna_regions_to_use",
+                 "mirna_db_evidence_score_threshold", "mirwalk_urls", "rna_fasta_mirwalk", "gtf_mirwalk", "transcript_gtf",
+                 "genomic_gtf", "protein_gtf", "species_name", "biomart_schema"]
+    pages = glob.glob(os.path.join(DOCS_DIR, "*.md")) + [os.path.join(os.path.dirname(ISOANNOT_DIR), "README.md")]
+    assert len(pages) > 5
+    for page in pages:
+        if os.path.basename(page) == "Version-history.md":
+            continue
+        with open(page) as handle:
+            text = handle.read()
+        found = [name for name in old_names if re.search(rf"(?<![\w-]){name}\b", text)]
+        assert found == [], page
+        assert not re.search(r"--database\b|--name\b", text), page

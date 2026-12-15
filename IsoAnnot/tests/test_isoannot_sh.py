@@ -518,6 +518,16 @@ def test_help_prints_the_options_and_starts_nothing(launch):
             and "      --isoforms isoforms.gtf --outputdir results" in lines)
 
 
+def test_help_of_the_documentation_is_the_one_of_the_launcher(launch):
+    """docs/Running-IsoAnnot.md shows the output of --help, and its table has every option."""
+    with open(os.path.join(os.path.dirname(ISOANNOT_DIR), "docs", "Running-IsoAnnot.md")) as handle:
+        page = handle.read()
+    lines = launch("--help")
+    assert "\n".join(lines) in page
+    for option in {line.split()[0] for line in lines if line.startswith("  --")}:
+        assert f"| `{option}`" in page, option
+
+
 def test_named_options_plan_a_run_with_no_database(tmp_path):
     """
     The arguments the launcher builds from the named options are a run that Snakemake can plan: the snakemake

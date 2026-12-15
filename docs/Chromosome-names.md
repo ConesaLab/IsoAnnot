@@ -7,9 +7,9 @@
 Without any option, IsoAnnot knows these other names of a chromosome:
 
 - `chr1` and `1`, in upper or lower case, and `chrM`, `M` and `MT` for the mitochondrion.
-- The NCBI accessions (`NC_000001.11`), when the configuration has NCBI's table of the species (`refseq_chr_accessions`). A run with RefSeq and a genome of your own therefore works with a genome that names the chromosomes `1`, `chr1` or `NC_000001.11`.
+- The NCBI accessions (`NC_000001.11`), when the configuration has NCBI's table of the species (`refseq_chromosome_names`). A run with RefSeq and a genome of your own therefore works with a genome that names the chromosomes `1`, `chr1` or `NC_000001.11`.
 
-For any other naming (`Chr01`, `groupA`, `scaffold_12`), give a table with `--chromosome_names table.tsv` (the config key `chromosome_names`), in any mode:
+For any other naming (`Chr01`, `groupA`, `scaffold_12`), give a table with `--chromosome_names table.tsv` (the config key `chromosome_names`), in any run:
 
 ```
 #genome	other names

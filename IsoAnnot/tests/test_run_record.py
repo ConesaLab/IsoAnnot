@@ -47,13 +47,13 @@ def test_write_run_record(tmp_path):
     gtf.write_text("chr1\n")
     record_file = tmp_path / "isoannot_run.yaml"
     write_run_record(str(record_file), ISOANNOT_DIR, {"db": "ensembl", "nls_chunks": 50, "uniprot_dat": ["a", "b"]},
-                     [("ensembl_gtf", "https://host/annotation.gtf", str(gtf))], "finished", "isoannot.sh --database ensembl")
+                     [("ensembl_gtf", "https://host/annotation.gtf", str(gtf))], "finished", "isoannot.sh --species hsapiens --databases ensembl")
     assert record_file.read_text().startswith("# Written by IsoAnnot")
     record = yaml.safe_load(record_file.read_text())
     assert list(record) == ["isoannot_version", "status", "written", "command", "install_folder", "settings", "references"]
     assert record["isoannot_version"] == isoannot_version(ISOANNOT_DIR)
     assert record["status"] == "finished"
-    assert record["command"] == "isoannot.sh --database ensembl"
+    assert record["command"] == "isoannot.sh --species hsapiens --databases ensembl"
     assert record["install_folder"] == ISOANNOT_DIR
     assert record["settings"] == {"db": "ensembl", "nls_chunks": 50, "uniprot_dat": ["a", "b"]}
     assert [entry["name"] for entry in record["references"]] == ["ensembl_gtf"]
@@ -78,7 +78,7 @@ def run_gunzip_rule(tmp_path, gz_content):
                              "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
                              "--config", f"outputdir={tmp_path}", "species=hsapiens", "nls_chunks=7",
                              "--directory", str(tmp_path), "--cores", "1", "--nolock", str(gtf_gz)[:-3]],
-                            capture_output=True, text=True, env=dict(os.environ, ISOANNOT_COMMAND="isoannot.sh --database ensembl"))
+                            capture_output=True, text=True, env=dict(os.environ, ISOANNOT_COMMAND="isoannot.sh --species hsapiens --databases ensembl"))
     record = yaml.safe_load((tmp_path / "isoannot_run.yaml").read_text())
     return result, record, species_config, gtf_gz
 
@@ -90,7 +90,7 @@ def test_record_of_a_finished_run(tmp_path):
     result, record, species_config, gtf_gz = run_gunzip_rule(tmp_path, gzip.compress(b"gtf\n"))
     assert result.returncode == 0, result.stdout + result.stderr
     assert record["status"] == "finished"
-    assert record["command"] == "isoannot.sh --database ensembl"
+    assert record["command"] == "isoannot.sh --species hsapiens --databases ensembl"
     assert record["settings"]["nls_chunks"] == 7
     assert record["settings"]["outputdir"] == str(tmp_path)
     assert [(entry["name"], entry["source"], entry["path"]) for entry in record["references"]] == \

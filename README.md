@@ -40,40 +40,40 @@ Every step is explained in [Dependencies and installation](docs/Dependencies-and
 
 `./isoannot.sh --help` lists every option, and [Running IsoAnnot](docs/Running-IsoAnnot.md) explains them.
 
-**Ensembl reference annotation.** To generate *Homo sapiens* reference annotation from Ensembl:
+**Ensembl reference annotation.** To generate *Homo sapiens* reference annotation from Ensembl (the first database of `--databases` is the one that is annotated):
 
 ```bash
 cd IsoAnnot
 ./isoannot.sh \
-    --database ensembl \
     --species hsapiens \
+    --databases ensembl,refseq \
     --outputdir isoannot_results
 ```
 
-**Output location**: `isoannot_results/data/Hsapiens/human_tappas_ensembl_annotation_file.gff3`
+**Output location**: `isoannot_results/data/Hsapiens/hsapiens_tappas_ensembl_annotation_file.gff3`
 
 **Your own transcripts, with a database.** To annotate your own isoforms (e.g., from PacBio sequencing) with the Ensembl and RefSeq files of the species:
 
 ```bash
 cd IsoAnnot
 ./isoannot.sh \
-    --database mytranscripts \
     --species hsapiens \
-    --outputdir isoannot_results \
-    --isoforms isoforms.gtf
+    --isoforms isoforms.gtf \
+    --outputdir isoannot_results
 ```
 
-**Your own annotation, without databases.** For a species that is in no database, or to use only your own annotation, give the genome, the annotation and the isoforms, and no `--species`:
+Every layer is made by default. `--skip repeatmasker,mirna` leaves layers out.
+
+**Your own annotation, without databases.** For a species that is in no database, give a name of your own after `--species`, with the genome, the annotation and the isoforms:
 
 ```bash
 cd IsoAnnot
 ./isoannot.sh \
-    --database mytranscripts \
-    --outputdir isoannot_results \
+    --species mybug \
     --genome genome.fa \
     --annotation my_annotation.gff3 \
     --isoforms isoforms.gtf \
-    --name mybug
+    --outputdir isoannot_results
 ```
 
 ## Documentation
