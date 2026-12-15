@@ -1,3 +1,6 @@
+# The mode of the run: it annotates the transcripts of Ensembl. Snakefile.smk reads it as db
+MODE = "ensembl"
+
 def select_fasta_proteins(wildcards): 
     return rules.get_ensembl_proteins.output.fa
 

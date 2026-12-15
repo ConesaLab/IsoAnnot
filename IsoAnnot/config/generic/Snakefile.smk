@@ -14,12 +14,12 @@ sys.path.insert(0, os.path.join(install_dir, "scripts"))
 from run_record import write_run_record
 from IsoAnnot import has_feature_lines
 from config_keys import check_config_keys
+from run_settings import DATABASE_KEYS, run_databases
 
 # A key that IsoAnnot does not know (a typo in --config or in a config file) stops the run before any job
 check_config_keys(config, workflow.configfiles)
 
 def is_fasta_input():
-    db = config.get("db", "ensembl")
     if db in ["ensembl", "refseq"]:
         return True
     return config.get("fasta_cdna", None) is not None
@@ -30,7 +30,9 @@ def select_gmap_index(wildcards):
     return rules.run_gmap_index.output
 
 prefix = config["prefix"]
-db = config["db"]
+# The mode, set by the Snakefile of the mode that includes this one: ensembl, refseq or mytranscripts. It names
+# the output file and the folders of the layers
+db = MODE
 species_name = config["species_name"]
 path_output = config["path_output"]
 nls_model = config.get("nls_model", None)
@@ -58,35 +60,30 @@ def is_feature_enabled(key, default=True):
     return bool(val)
 
 
-# A run uses a database when the species config has its addresses. A long-read run (mytranscripts) can use both
-# databases, one or none, and the user's custom annotation takes the place of what is missing. A reference
-# mode (ensembl, refseq) needs its own database, and uses the other one when the configuration has it.
-# NCBI's table of chromosome names (refseq_chr_accessions) is not one of the RefSeq addresses: the miRNA layer
-# of a run without RefSeq reads it too
-DATABASE_KEYS = {"ensembl": ["ensembl_reference", "ensembl_gtf", "ensembl_proteins"],
-                 "refseq": ["refseq_gtf", "refseq_proteins"]}
-
-# A database is switched off by giving its keys without a value (refseq_gtf: in the YAML, or --config refseq_gtf=),
-# which is read as None. The download rules expect a text, so an address without a value becomes an empty text
+# The download rules expect a text, so an address given without a value (read as None) becomes an empty text
 for key in DATABASE_KEYS["ensembl"] + DATABASE_KEYS["refseq"] + ["refseq_chr_accessions", "ensembl_cdna", "refseq_cdna"]:
     if key in config and config[key] is None:
         config[key] = ""
 
+# The databases of the run (--databases), the main one first: both, one or none. The main database is the one
+# that is annotated in the ensembl and refseq modes, and the one SQANTI3 compares the isoforms of the user with
+# in a long-read run (mytranscripts), where the custom annotation of the user takes the place of what is missing.
+# Without --databases the run uses the databases whose addresses are in the species config.
+# Kept in the configuration, so the record of the run (isoannot_run.yaml) says which ones were used
+databases = run_databases(config, db)
+config["databases"] = databases
+main_database = databases[0] if databases else None
+
 def has_database(name):
-    given = [key for key in DATABASE_KEYS[name] if config.get(key)]
-    if given and len(given) < len(DATABASE_KEYS[name]):
-        missing = [key for key in DATABASE_KEYS[name] if key not in given]
-        sys.exit(f"ERROR: The configuration has {', '.join(given)} but not {', '.join(missing)}. "
-                 f"Give all the {name} addresses of the species, or none of them to run without that database.")
-    return bool(given)
+    return name in databases
+
+# First line of the run after the version: what is annotated and with which databases
+print("IsoAnnot annotates " + ("your isoforms" if db == "mytranscripts" else f"the transcripts of {db}") + ". Databases: "
+      + (", ".join(f"{name} (main)" if name == main_database else name for name in databases) or "none"), file=sys.stderr)
 
 def _of_the_databases(files):
     """Of a dictionary with one entry per database, the entries of the databases of the run."""
     return {database: database_files for database, database_files in files.items() if has_database(database)}
-
-if db in ("ensembl", "refseq") and not has_database(db):
-    sys.exit(f"ERROR: --database {db} annotates the transcripts of that database, and the configuration has no "
-             f"{', '.join(DATABASE_KEYS[db])}. Only --database mytranscripts runs without them.")
 
 # prepare_refseq_gtf reads it to know which sequences of the RefSeq annotation are chromosomes
 if has_database("refseq") and not config.get("refseq_chr_accessions"):
@@ -99,10 +96,10 @@ def user_genome():
     if has_database("ensembl"):
         if genome:
             sys.exit("ERROR: genome_fasta is for runs without the Ensembl database. This run uses the Ensembl genome of "
-                     "the species config (ensembl_reference), so leave genome_fasta out.")
+                     "the species config (ensembl_reference), so leave genome_fasta out, or leave Ensembl out of --databases.")
         return None
     if not genome:
-        sys.exit("ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: "
+        sys.exit("ERROR: The run does not use the Ensembl database, so it needs the genome of the species: "
                  "--genome genome.fa, or --config genome_fasta=/abs/genome.fa")
     if str(genome).endswith(".gz"):
         sys.exit(f"ERROR: genome_fasta has to be a plain FASTA, because SQANTI3 does not read a gzipped genome. "
@@ -163,9 +160,9 @@ def biomart_gene_column():
     of the RefSeq annotation, which is the gene name. With the annotation of the user alone it is the gene ID the
     user wrote, which can be either, so both columns are tried.
     """
-    if db != "mytranscripts" or has_database("ensembl"):
+    if db != "mytranscripts" or main_database == "ensembl":
         return ""
-    return " --gene_column name" if has_database("refseq") else " --gene_column any"
+    return " --gene_column name" if main_database == "refseq" else " --gene_column any"
 
 skipped_layers = unavailable_layers()
 for reason in skipped_layers.values():
@@ -1600,7 +1597,7 @@ rule layer_go:
     output:
         _output_layer_db("layer_go", lambda x: config.get("biomart_dataset", []))
     params:
-        db=config.get("db"),
+        db=db,
         gene_column=biomart_gene_column()
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_go.log")
@@ -1687,7 +1684,7 @@ rule layer_reactome:
         biomart_table=select_biomart_table
     params:
         species=config.get("species") or "",
-        db=config.get("db"),
+        db=db,
         gene_column=biomart_gene_column()
     output:
         _output_layer_db("layer_reactome", external_rule=rules.get_reactome.output)

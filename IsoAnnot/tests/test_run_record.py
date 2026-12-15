@@ -76,7 +76,7 @@ def run_gunzip_rule(tmp_path, gz_content):
     gtf_gz.write_bytes(gz_content)
     result = subprocess.run([SNAKEMAKE, "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_ensembl.smk"),
                              "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
-                             "--config", "db=ensembl", f"path_output={tmp_path}", "nls_chunks=7",
+                             "--config", f"path_output={tmp_path}", "nls_chunks=7",
                              "--directory", str(tmp_path), "--cores", "1", "--nolock", str(gtf_gz)[:-3]],
                             capture_output=True, text=True, env=dict(os.environ, ISOANNOT_COMMAND="isoannot.sh --database ensembl"))
     record = yaml.safe_load((tmp_path / "isoannot_run.yaml").read_text())

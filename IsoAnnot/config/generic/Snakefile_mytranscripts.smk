@@ -1,5 +1,8 @@
 import sys
 
+# The mode of the run: it annotates the isoforms of the user. Snakefile.smk reads it as db
+MODE = "mytranscripts"
+
 def select_fasta_proteins(wildcards):
     return rules.clean_sqanti_proteins.output
 
@@ -42,15 +45,15 @@ def select_fasta_cdna(wildcards):
 def select_gtf(wildcards):
     return rules.run_sqanti.output.gtf
 
-# A long-read run uses the databases whose addresses are in the species config (has_database): both, one or
-# none. The user's custom annotation (custom_annotation) is one more reference, and the only one without them.
+# A long-read run uses the databases of --databases (has_database): both, one or none. The user's custom
+# annotation (custom_annotation) is one more reference, and the only one without them.
 def reference_gtf_parts(wildcards):
-    # The annotations SQANTI3 compares the isoforms with: Ensembl, or RefSeq when there is no Ensembl, and the
-    # gene models of the custom annotation
+    # The annotations SQANTI3 compares the isoforms with: the main database, which is the first one of
+    # --databases, and the gene models of the custom annotation
     parts = []
-    if has_database("ensembl"):
+    if main_database == "ensembl":
         parts.extend(rules.prepare_ensembl_gtf.output)
-    elif has_database("refseq"):
+    elif main_database == "refseq":
         parts.extend(rules.prepare_refseq_gtf.output)
     if config.get("custom_annotation"):
         parts.append(rules.prepare_custom_annotation.output.gtf)
@@ -58,12 +61,13 @@ def reference_gtf_parts(wildcards):
 
 def select_reference_gtf(wildcards):
     custom = config.get("custom_annotation")
-    if has_database("ensembl") and not custom:
+    if main_database == "ensembl" and not custom:
         return rules.prepare_ensembl_gtf.output
-    if not has_database("ensembl") and not has_database("refseq"):
+    if main_database is None:
         if not custom:
-            sys.exit("ERROR: The configuration has no Ensembl or RefSeq addresses, so the run needs your annotation of "
-                     "the species as the reference: --annotation annotation.gff3 (a GFF3 or a GTF), or --config custom_annotation=/abs/annotation.gff3")
+            sys.exit("ERROR: The run uses no database (the configuration has no Ensembl or RefSeq addresses, or the run "
+                     "asked for --databases none), so it needs your annotation of the species as the reference: "
+                     "--annotation annotation.gff3 (a GFF3 or a GTF), or --config custom_annotation=/abs/annotation.gff3")
         return rules.prepare_custom_annotation.output.gtf
     # Two annotations in one GTF, or the RefSeq GTF with the chromosome names of the genome
     return rules.merge_reference_gtfs.output

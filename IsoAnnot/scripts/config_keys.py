@@ -10,7 +10,7 @@ import sys
 # A new key that the rules read has to be added here: tests/test_config_keys.py fails when one is missing
 KNOWN_KEYS = {
     # Set by isoannot.sh from its own options
-    "db", "path_output", "shared_dir", "scratch_dir",
+    "databases", "path_output", "shared_dir", "scratch_dir",
     # The files of the user (--isoforms, --annotation, --genome, --chromosome_names)
     "gtf_cdna", "fasta_cdna", "custom_annotation", "genome_fasta", "chromosome_names",
     # The species

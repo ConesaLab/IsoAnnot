@@ -33,7 +33,7 @@ def dry_run(tmp_path):
         cmd = [SNAKEMAKE, "-n", "-p",
                "--snakefile", snakefile or os.path.join(ISOANNOT_DIR, "config", "generic", f"Snakefile_{database}.smk"),
                "--configfile", *species_config, *([configfile] if configfile else []),
-               "--config", f"db={database}", f"path_output={tmp_path}", *config,
+               "--config", f"path_output={tmp_path}", *config,
                "--directory", str(tmp_path), "--cores", "8", "all",
                "--rerun-incomplete", "--nolock", "--resources", "n_downloads=1"]
         return subprocess.run(cmd, capture_output=True, text=True)
@@ -1203,9 +1203,9 @@ def test_dry_run_only_refseq_fasta_input(dry_run, tmp_path, synthetic_dir):
 
 @pytest.mark.parametrize("files, config, message", [
     (("custom_annotation", "gtf_cdna"), [],
-     "ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: --genome genome.fa, or --config genome_fasta=/abs/genome.fa"),
+     "ERROR: The run does not use the Ensembl database, so it needs the genome of the species: --genome genome.fa, or --config genome_fasta=/abs/genome.fa"),
     (("genome_fasta", "gtf_cdna"), [],
-     "ERROR: The configuration has no Ensembl or RefSeq addresses, so the run needs your annotation of the species as the reference"),
+     "so it needs your annotation of the species as the reference"),
     (("custom_annotation", "gtf_cdna"), ["genome_fasta=/data/genome.fa.gz"],
      "ERROR: genome_fasta has to be a plain FASTA, because SQANTI3 does not read a gzipped genome."),
     (("genome_fasta", "custom_annotation", "gtf_cdna"), ["ensembl_gtf=https://host/p/annotation.gtf.gz"],
@@ -1234,7 +1234,7 @@ def test_dry_run_some_empty_database_keys_stop(dry_run, synthetic_dir):
     result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", "refseq_gtf=")
     assert result.returncode != 0
     assert ("ERROR: The configuration has refseq_proteins but not refseq_gtf. Give all the refseq "
-            "addresses of the species, or none of them to run without that database.") in " ".join((result.stdout + result.stderr).split())
+            "addresses of the species, or none of them.") in " ".join((result.stdout + result.stderr).split())
     assert "Job stats:" not in result.stdout
 
 
@@ -1357,13 +1357,13 @@ def test_dry_run_refseq_mode_without_ensembl(dry_run, tmp_path, synthetic_dir):
 
 @pytest.mark.parametrize("database, removed, config, message", [
     ("ensembl", ("ensembl_",), [],
-     "ERROR: --database ensembl annotates the transcripts of that database, and the configuration has no "
-     "ensembl_reference, ensembl_gtf, ensembl_proteins. Only --database mytranscripts runs without them."),
+     "ERROR: This run annotates the transcripts of ensembl, and the configuration of the species has no "
+     "ensembl_reference, ensembl_gtf, ensembl_proteins. Only a run with isoforms (--isoforms) runs without a database."),
     ("refseq", ("refseq_",), [],
-     "ERROR: --database refseq annotates the transcripts of that database, and the configuration has no "
-     "refseq_gtf, refseq_proteins. Only --database mytranscripts runs without them."),
+     "ERROR: This run annotates the transcripts of refseq, and the configuration of the species has no "
+     "refseq_gtf, refseq_proteins. Only a run with isoforms (--isoforms) runs without a database."),
     ("refseq", ("ensembl_",), [],
-     "ERROR: The configuration has no Ensembl addresses, so the run needs the genome of the species: --genome genome.fa"),
+     "ERROR: The run does not use the Ensembl database, so it needs the genome of the species: --genome genome.fa"),
     ("refseq", ("ensembl_gtf",), [],
      "ERROR: The configuration has ensembl_reference, ensembl_proteins but not ensembl_gtf."),
     ("ensembl", ("refseq_chr",), [],
@@ -1386,3 +1386,89 @@ def test_unknown_config_key_stops_the_run(dry_run):
     assert "ERROR: The configuration has keys that IsoAnnot does not know, so the run is not started:" in output
     assert "  layer_g0 (did you mean layer_go?)" in output
     assert "Job stats:" not in output
+
+
+@pytest.fixture
+def dry_run_of_a_run(dry_run):
+    """Dry run with the Snakefile isoannot.sh gives to every run, which finds the mode from the isoforms and the databases."""
+    def _run(*config):
+        return dry_run("run", *config)
+    return _run
+
+
+@pytest.mark.parametrize("databases, mode, other", [("ensembl,refseq", "ensembl", "refseq"), ("refseq,ensembl", "refseq", "ensembl")])
+def test_run_without_isoforms_annotates_the_first_database(dry_run_of_a_run, tmp_path, databases, mode, other):
+    """Without isoforms the transcripts of the first database are annotated, and the other one gives its proteins."""
+    result = dry_run_of_a_run(f"databases={databases}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert job_counts(result.stdout)["run_refsqanti"] == 1
+    assert f"{tmp_path}/data/Hsapiens/human_tappas_{mode}_annotation_file.gff3_mod" in result.stdout
+    assert f"IsoAnnot annotates the transcripts of {mode}. Databases: {mode} (main), {other}" in result.stderr
+
+
+def test_run_without_isoforms_and_databases_stops(dry_run_of_a_run):
+    result = dry_run_of_a_run()
+    assert result.returncode != 0
+    assert "ERROR: The run has no isoforms, so it annotates the transcripts of a database, and it has to say which one" in (
+        result.stdout + result.stderr)
+
+
+def test_one_database_leaves_the_other_out(dry_run_of_a_run):
+    """--databases ensembl does not read the RefSeq files, although the configuration of the species has them."""
+    result = dry_run_of_a_run("databases=ensembl")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert "prepare_refseq_gtf" not in jobs and "get_refseq_proteins" not in jobs
+    assert "IsoAnnot annotates the transcripts of ensembl. Databases: ensembl (main)\n" in result.stderr
+
+
+def test_isoforms_use_the_databases_of_the_species(dry_run_of_a_run, tmp_path, synthetic_dir):
+    """With isoforms and no --databases, the run uses the databases of the species, and Ensembl is the main one."""
+    result = dry_run_of_a_run(f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    assert f"--refGTF {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf " in " ".join(result.stdout.split())
+    assert "merge_reference_gtfs" not in job_counts(result.stdout)
+    assert "IsoAnnot annotates your isoforms. Databases: ensembl (main), refseq" in result.stderr
+
+
+def test_refseq_first_is_the_reference_of_the_isoforms(dry_run_of_a_run, tmp_path, synthetic_dir):
+    """
+    --databases refseq,ensembl with isoforms: SQANTI3 compares them with the RefSeq annotation, written with the
+    chromosome names of the genome, which is still the Ensembl one. GO and Reactome look for the gene by its name,
+    as RefSeq gene IDs are gene names, and the Ensembl proteins are still used for the protein IDs.
+    """
+    result = dry_run_of_a_run(f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", "databases=refseq,ensembl")
+    assert result.returncode == 0, result.stdout + result.stderr
+    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    genome = f"{config_dir}/ensembl/Homo_sapiens.GRCh38.dna.primary_assembly.fa"
+    assert (f"--gtfs {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf --chr_ref {config_dir}/chromosome_names.tsv "
+            f"--output {config_dir}/custom/reference_annotation.gtf ") in planned_command(result.stdout, "merge_reference_gtfs.py")
+    assert f"--refGTF {config_dir}/custom/reference_annotation.gtf --refFasta {genome} " in " ".join(result.stdout.split())
+    assert " --gene_column name " in planned_command(result.stdout, "layer_go.py")
+    coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert f"--ensembl_fasta {config_dir}/ensembl/Homo_sapiens.GRCh38.pep.all.fa " in coordinates
+    assert f"--refseq_fasta {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_protein.faa " in coordinates
+    assert "IsoAnnot annotates your isoforms. Databases: refseq (main), ensembl" in result.stderr
+
+
+def test_databases_none_needs_the_files_of_the_user(dry_run_of_a_run, synthetic_dir):
+    """--databases none on a species with databases is the run with only the files of the user."""
+    isoforms = f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"
+    result = dry_run_of_a_run(isoforms, "databases=none")
+    assert result.returncode != 0
+    assert "ERROR: The run uses no database" in result.stdout + result.stderr
+    result = dry_run_of_a_run(isoforms, "databases=none", f"genome_fasta={synthetic_dir / 'genome.fa'}",
+                              f"custom_annotation={synthetic_dir / 'ensembl.gtf'}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert "prepare_ensembl_gtf" not in jobs and "prepare_refseq_gtf" not in jobs
+    assert "IsoAnnot annotates your isoforms. Databases: none" in result.stderr
+
+
+def test_database_without_addresses_stops(dry_run_no_database):
+    """A database named with --databases needs its addresses in the configuration of the species."""
+    result = dry_run_no_database("databases=ensembl")
+    assert result.returncode != 0
+    assert ("ERROR: The run asks for the ensembl database (--databases), and the configuration of the species does not "
+            "have its addresses: ensembl_reference, ensembl_gtf, ensembl_proteins.") in result.stdout + result.stderr

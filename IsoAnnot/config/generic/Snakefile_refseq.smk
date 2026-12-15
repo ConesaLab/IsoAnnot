@@ -1,3 +1,6 @@
+# The mode of the run: it annotates the transcripts of RefSeq. Snakefile.smk reads it as db
+MODE = "refseq"
+
 def select_fasta_proteins(wildcards):
     return rules.prepare_refseq_proteins.output
 

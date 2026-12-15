@@ -132,7 +132,7 @@ def test_run_repeatmasker_rule(tmp_path):
     target = out_dir / "data" / "Hsapiens" / "output" / "ensembl" / "repeat_masker" / f"{cdna.name}.out"
     cmd = [SNAKEMAKE, "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_ensembl.smk"),
            "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
-           "--config", "db=ensembl", f"path_output={out_dir}", f"scratch_dir={scratch_dir}",
+           "--config", f"path_output={out_dir}", f"scratch_dir={scratch_dir}",
            "--directory", str(tmp_path), "--cores", "1", "--nolock", str(target)]
     result = subprocess.run(cmd, capture_output=True, text=True, env=env)
     log = out_dir / "logs" / "Hsapiens" / "ensembl" / "run_repeatmasker.log"

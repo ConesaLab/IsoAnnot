@@ -52,13 +52,13 @@ def test_unknown_keys_come_with_the_closest_known_key():
 
 
 def test_known_keys_do_not_stop():
-    check_config_keys({"layer_go": "no", "db": "ensembl"})
+    check_config_keys({"layer_go": "no", "databases": "ensembl"})
 
 
 def test_unknown_key_stops_and_is_named():
     """The message names every unknown key, the closest known one and the configuration files of the run."""
     with pytest.raises(SystemExit) as stop:
-        check_config_keys({"layer_g0": "no", "dir_sqanti": "x", "db": "ensembl"}, ["/abs/config.yaml", "/abs/config.yaml"])
+        check_config_keys({"layer_g0": "no", "dir_sqanti": "x", "databases": "ensembl"}, ["/abs/config.yaml", "/abs/config.yaml"])
     assert str(stop.value).splitlines() == [
         "ERROR: The configuration has keys that IsoAnnot does not know, so the run is not started:",
         "  dir_sqanti",

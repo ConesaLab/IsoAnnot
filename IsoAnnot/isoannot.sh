@@ -5,17 +5,20 @@ export ISOANNOT_COMMAND="$0 $*"
 
 usage() {
     cat <<USAGE
-Usage: isoannot.sh --database <ensembl|refseq|mytranscripts> --species <species> --outputdir <folder> [options]
+Usage: isoannot.sh --species <species> --outputdir <folder> [--isoforms <file>] [--databases <list>] [options]
 
-  --database <name>     ensembl or refseq: annotate the reference transcripts of the species.
-                        mytranscripts: annotate your own isoforms (long reads)
   --species <name>      Species of a configuration in config/species/: hsapiens, mmusculus...
-                        Not needed for a run without databases (--database mytranscripts with --genome)
+                        Not needed for a run without databases (--isoforms with --genome)
   --outputdir <folder>  Folder of the run, one per run
+  --isoforms <file>     Your isoforms (long reads), which are then what is annotated: a GTF (.gtf, .gtf.gz)
+                        or a FASTA (.fa, .fasta, .fna, .fas), not gzipped. Without it, the transcripts of
+                        the first database of --databases are annotated
+  --databases <list>    Databases of the run: ensembl, refseq, both separated by a comma, or none. The
+                        first one is the main one: the one that is annotated, or the one your isoforms
+                        are compared with. Without it, a run with isoforms uses the databases of the
+                        species, Ensembl first. A run without isoforms has to name them
 
 Your own files. A relative path is taken from the folder you launch from:
-  --isoforms <file>     Your isoforms (mytranscripts), as a GTF (.gtf, .gtf.gz) or a FASTA (.fa, .fasta,
-                        .fna, .fas), not gzipped
   --annotation <file>   Your annotation, a GFF3 or a GTF with gene models, features of your own or both.
                         Repeat the option to give several files
   --genome <fasta>      Genome FASTA of a run without the Ensembl database, not gzipped
@@ -43,10 +46,10 @@ Other options:
   --help                Print this help and exit
 
 Examples:
-  isoannot.sh --database ensembl --species hsapiens --outputdir results
-  isoannot.sh --database mytranscripts --species hsapiens --outputdir results --isoforms isoforms.gtf
-  isoannot.sh --database mytranscripts --outputdir results --genome genome.fa \\
-      --annotation my_annotation.gff3 --isoforms isoforms.gtf --name mybug
+  isoannot.sh --species hsapiens --databases ensembl,refseq --outputdir results
+  isoannot.sh --species hsapiens --isoforms isoforms.gtf --outputdir results
+  isoannot.sh --genome genome.fa --annotation my_annotation.gff3 --isoforms isoforms.gtf \\
+      --name mybug --outputdir results
 USAGE
 }
 
@@ -90,9 +93,9 @@ case $key in
     shift # past argument
     shift # past value
     ;;
-    --database)
+    --databases)
     need_value "$@"
-    DATABASE="$2"
+    DATABASES="$2"
     shift # past argument
     shift # past value
     ;;
@@ -210,20 +213,22 @@ then
 fi
 
 
-if [ -z "$DATABASE" ]
+# The databases of the run, the main one first: ensembl, refseq, both separated by a comma, or none
+if [ -n "$DATABASES" ]
 then
-    echo "You need to provide the database name: refseq, ensembl or mytranscripts"
-    exit 1
+    DATABASES="${DATABASES,,}"
+    case "$DATABASES" in
+        ensembl|refseq|ensembl,refseq|refseq,ensembl|none)
+        ;;
+        *)
+        echo "--databases takes ensembl, refseq, both separated by a comma (ensembl,refseq) or none, and this is not one of them: $DATABASES"
+        exit 1
+        ;;
+    esac
 fi
 
-if [ "$DATABASE" != "ensembl" ] && [ "$DATABASE" != "refseq" ] && [ "$DATABASE" != "mytranscripts" ]
-then
-    echo "--database takes ensembl, refseq or mytranscripts, and this is not one of them: $DATABASE"
-    exit 1
-fi
-
-# A long-read run with the genome of the user and no species is the run without databases
-if [ -z "$SPECIES" ] && [ "$DATABASE" = "mytranscripts" ] && [ -n "$GENOME" ]
+# A run with the genome of the user and no species is the run without databases
+if [ -z "$SPECIES" ] && [ -n "$GENOME" ]
 then
     SPECIES="custom"
 fi
@@ -236,6 +241,11 @@ fi
 
 # The files of the user, given with their own options, are passed to snakemake as the config keys they stand for
 OPTION_CONFIG=()
+if [ -n "$DATABASES" ]
+then
+    OPTION_CONFIG+=("databases=$DATABASES")
+fi
+
 if [ -n "$GENOME" ]
 then
     OPTION_CONFIG+=("genome_fasta=$(absolute_path "$GENOME")")
@@ -359,7 +369,8 @@ done
 
 if [ -z "$SNAKEFILE" ]
 then
-    SNAKEFILE="$DIR/config/generic/Snakefile_${DATABASE}.smk"
+    # It finds what the run annotates and includes the Snakefile of that mode
+    SNAKEFILE="$DIR/config/generic/Snakefile_run.smk"
 fi
 
 # The configuration of the species. A file given with --configfile is read after it, so it only needs the
@@ -389,8 +400,8 @@ echo "Shared folder: $SHAREDDIR"
 # A run that was killed leaves its folder locked. --unlock removes the lock and stops
 if [ "$UNLOCK" = "YES" ]
 then
-    exec snakemake --unlock --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config db=$DATABASE "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores 1 all
+    exec snakemake --unlock --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores 1 all
 fi
 
 # No --nolock: Snakemake refuses a second run in a folder where one is still running
-exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config db=$DATABASE "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores "$CORES" all --rerun-incomplete --resources n_downloads=1 ${DRYRUN:+-n}
+exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores "$CORES" all --rerun-incomplete --resources n_downloads=1 ${DRYRUN:+-n}
