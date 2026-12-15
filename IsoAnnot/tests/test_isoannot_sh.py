@@ -61,7 +61,7 @@ def config_tokens(argv):
     """
     start = argv.index("--config") + 1
     end = argv.index("--directory")
-    return [token for token in argv[start:end] if not token.startswith(("shared_dir=", "species="))]
+    return [token for token in argv[start:end] if not token.startswith(("shareddir=", "species="))]
 
 
 @pytest.mark.parametrize("config_args", [
@@ -72,14 +72,14 @@ def config_tokens(argv):
 def test_config_keeps_every_pair(launch, config_args):
     """--config takes several key=value pairs, unquoted, quoted as one string or repeated."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out", *config_args)
-    assert config_tokens(argv) == ["path_output=/abs/out", "utrscan_chunks=4", "nls_cache=False"]
+    assert config_tokens(argv) == ["outputdir=/abs/out", "utrscan_chunks=4", "nls_cache=False"]
 
 
 def test_config_stops_at_next_option(launch):
     """Options after the --config pairs are still read by isoannot.sh, not passed as config."""
     argv = launch("--config", "utrscan_chunks=4", "nls_cache=False", "--species", "hsapiens",
                   "--outputdir", "/abs/out")
-    assert config_tokens(argv) == ["path_output=/abs/out", "utrscan_chunks=4", "nls_cache=False"]
+    assert config_tokens(argv) == ["outputdir=/abs/out", "utrscan_chunks=4", "nls_cache=False"]
     assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_run.smk")
 
 
@@ -95,14 +95,14 @@ def test_config_ignores_environment(launch):
     """A CONFIG variable in the environment is not added to the --config pairs."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out",
                   "--config", "utrscan_chunks=4", CONFIG="/etc/someapp.conf")
-    assert config_tokens(argv) == ["path_output=/abs/out", "utrscan_chunks=4"]
+    assert config_tokens(argv) == ["outputdir=/abs/out", "utrscan_chunks=4"]
 
 
 @pytest.mark.parametrize("outputdir", ["results", "./results/run1", "../results"])
 def test_relative_outputdir_made_absolute(launch, tmp_path, outputdir):
     """A relative --outputdir is resolved against the current folder: run_nucimport and run_repeatmasker cd."""
     argv = launch("--species", "hsapiens", "--outputdir", outputdir)
-    assert config_tokens(argv)[0] == f"path_output={tmp_path / 'work'}/{outputdir}"
+    assert config_tokens(argv)[0] == f"outputdir={tmp_path / 'work'}/{outputdir}"
 
 
 def test_relative_outputdir_with_space_in_cwd(launch, tmp_path):
@@ -110,13 +110,13 @@ def test_relative_outputdir_with_space_in_cwd(launch, tmp_path):
     cwd = tmp_path / "work" / "with space"
     cwd.mkdir()
     argv = launch("--species", "hsapiens", "--outputdir", "results", cwd=cwd)
-    assert config_tokens(argv) == [f"path_output={cwd}/results"]
+    assert config_tokens(argv) == [f"outputdir={cwd}/results"]
 
 
 def test_absolute_outputdir_unchanged(launch):
     """An absolute --outputdir is passed as given."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out")
-    assert config_tokens(argv)[0] == "path_output=/abs/out"
+    assert config_tokens(argv)[0] == "outputdir=/abs/out"
 
 
 def read_version():
@@ -146,19 +146,19 @@ def test_scratch_sets_scratch_dir(launch):
     """--scratch is passed to snakemake as scratch_dir, the folder RepeatMasker works in."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out",
                   "--scratch", "/local/scratch", "--config", "utrscan_chunks=4")
-    assert config_tokens(argv) == ["path_output=/abs/out", "scratch_dir=/local/scratch", "utrscan_chunks=4"]
+    assert config_tokens(argv) == ["outputdir=/abs/out", "scratch=/local/scratch", "utrscan_chunks=4"]
 
 
 def test_relative_scratch_made_absolute(launch, tmp_path):
     """A relative --scratch is taken from the folder isoannot.sh is run in, like --outputdir."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out", "--scratch", "scratch")
-    assert config_tokens(argv) == ["path_output=/abs/out", f"scratch_dir={tmp_path}/work/scratch"]
+    assert config_tokens(argv) == ["outputdir=/abs/out", f"scratch={tmp_path}/work/scratch"]
 
 
 def test_no_scratch_no_scratch_dir(launch):
     """Without --scratch no scratch_dir is passed, so the rule uses the system's temporary folder."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out")
-    assert config_tokens(argv) == ["path_output=/abs/out"]
+    assert config_tokens(argv) == ["outputdir=/abs/out"]
 
 
 def test_outputdir_is_required(tmp_path):
@@ -204,7 +204,7 @@ def test_relative_shareddir_made_absolute(launch, tmp_path):
 def test_shared_folder_is_passed_and_shown(launch, tmp_path):
     """The downloads go to the shared folder, and the run says where it is: it can take tens of GB."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out", "--shareddir", "/big/disk/shared")
-    assert "shared_dir=/big/disk/shared" in argv
+    assert "shareddir=/big/disk/shared" in argv
     assert "Shared folder: /big/disk/shared" in argv
 
 
@@ -229,8 +229,8 @@ def test_species_without_a_configuration_runs_with_the_files_of_the_user(launch,
     assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_run.smk")
     assert argv[argv.index("--configfile") + 1:argv.index("--config")] == [NEW_SPECIES_CONFIG]
     assert "species=mybug" in argv
-    assert config_tokens(argv) == ["path_output=/abs/out", f"genome_fasta={folder}/genome.fa",
-                                   f"custom_annotation={folder}/my.gff3", f"gtf_cdna={folder}/isoforms.gtf"]
+    assert config_tokens(argv) == ["outputdir=/abs/out", f"genome={folder}/genome.fa",
+                                   f"annotation={folder}/my.gff3", f"isoforms={folder}/isoforms.gtf"]
     assert "There is no configuration for the species mybug: the run uses your files" in argv
 
 
@@ -273,9 +273,9 @@ def test_scientific_name_keeps_its_space(launch, files):
     """
     folder = files("genome.fa", "my.gff3")
     run = ["--species", "zebrafish", "--outputdir", "/abs/out", "--genome", f"{folder}/genome.fa", "--annotation", f"{folder}/my.gff3"]
-    files_of_the_run = ["path_output=/abs/out", f"genome_fasta={folder}/genome.fa", f"custom_annotation={folder}/my.gff3"]
+    files_of_the_run = ["outputdir=/abs/out", f"genome={folder}/genome.fa", f"annotation={folder}/my.gff3"]
     argv = launch(*run, "--scientific_name", "Danio rerio")
-    assert config_tokens(argv) == ["path_output=/abs/out", "scientific_name=Danio rerio"] + files_of_the_run[1:]
+    assert config_tokens(argv) == ["outputdir=/abs/out", "scientific_name=Danio rerio"] + files_of_the_run[1:]
     argv = launch(*run, "--config", "scientific_name=Danio rerio", "utrscan_chunks=4 nls_cache=False", "nls_chunks=7")
     assert config_tokens(argv) == files_of_the_run + ["scientific_name=Danio rerio", "utrscan_chunks=4", "nls_cache=False", "nls_chunks=7"]
 
@@ -287,10 +287,10 @@ def test_named_options_are_the_config_keys(launch, files):
                    "--genome", f"{folder}/genome.fa", "--annotation", f"{folder}/my.gff3",
                    "--isoforms", f"{folder}/isoforms.gtf")
     with_config = launch("--species", "mybug", "--outputdir", "/abs/out", "--configfile", NEW_SPECIES_CONFIG, "--config",
-                         f"genome_fasta={folder}/genome.fa", f"custom_annotation={folder}/my.gff3",
-                         f"gtf_cdna={folder}/isoforms.gtf")
-    assert config_tokens(named) == ["path_output=/abs/out", f"genome_fasta={folder}/genome.fa",
-                                    f"custom_annotation={folder}/my.gff3", f"gtf_cdna={folder}/isoforms.gtf"]
+                         f"genome={folder}/genome.fa", f"annotation={folder}/my.gff3",
+                         f"isoforms={folder}/isoforms.gtf")
+    assert config_tokens(named) == ["outputdir=/abs/out", f"genome={folder}/genome.fa",
+                                    f"annotation={folder}/my.gff3", f"isoforms={folder}/isoforms.gtf"]
     assert config_tokens(named) == config_tokens(with_config)
 
 
@@ -298,7 +298,7 @@ def test_chromosome_names_is_a_config_key(launch, files):
     folder = files("names.tsv")
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out",
                   "--chromosome_names", f"{folder}/names.tsv")
-    assert config_tokens(argv) == ["path_output=/abs/out", f"chromosome_names={folder}/names.tsv"]
+    assert config_tokens(argv) == ["outputdir=/abs/out", f"chromosome_names={folder}/names.tsv"]
 
 
 def test_species_is_kept_with_a_genome(launch, files):
@@ -310,14 +310,14 @@ def test_species_is_kept_with_a_genome(launch, files):
 
 
 def test_annotation_can_be_repeated(launch, files):
-    """Several --annotation files reach snakemake as one custom_annotation value, separated by commas."""
+    """Several --annotation files reach snakemake as one annotation value, separated by commas."""
     folder = files("genes.gff3", "isoforms.gtf", "m6A.gff3", "a.gff3", "b.gff3")
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out",
                   "--annotation", f"{folder}/genes.gff3", "--isoforms", f"{folder}/isoforms.gtf",
                   "--annotation", f"{folder}/m6A.gff3", "--annotation", f"{folder}/a.gff3,{folder}/b.gff3")
-    assert config_tokens(argv) == ["path_output=/abs/out",
-                                   f"custom_annotation={folder}/genes.gff3,{folder}/m6A.gff3,{folder}/a.gff3,{folder}/b.gff3",
-                                   f"gtf_cdna={folder}/isoforms.gtf"]
+    assert config_tokens(argv) == ["outputdir=/abs/out",
+                                   f"annotation={folder}/genes.gff3,{folder}/m6A.gff3,{folder}/a.gff3,{folder}/b.gff3",
+                                   f"isoforms={folder}/isoforms.gtf"]
 
 
 def test_relative_files_made_absolute(launch, tmp_path, files):
@@ -330,22 +330,17 @@ def test_relative_files_made_absolute(launch, tmp_path, files):
     argv = launch("--species", "mybug", "--outputdir", "/abs/out", "--genome", "genome.fa",
                   "--annotation", "../genes.gff3", "--annotation", f"features/m6A.gff3,{folder}/b.gff3",
                   "--isoforms", "./isoforms.gtf", cwd=cwd)
-    assert config_tokens(argv) == ["path_output=/abs/out", f"genome_fasta={cwd}/genome.fa",
-                                   f"custom_annotation={cwd}/../genes.gff3,{cwd}/features/m6A.gff3,{folder}/b.gff3",
-                                   f"gtf_cdna={cwd}/./isoforms.gtf"]
+    assert config_tokens(argv) == ["outputdir=/abs/out", f"genome={cwd}/genome.fa",
+                                   f"annotation={cwd}/../genes.gff3,{cwd}/features/m6A.gff3,{folder}/b.gff3",
+                                   f"isoforms={cwd}/./isoforms.gtf"]
 
 
-@pytest.mark.parametrize("filename, key", [
-    ("isoforms.gtf", "gtf_cdna"), ("isoforms.GTF", "gtf_cdna"), ("my.isoforms.gtf", "gtf_cdna"),
-    ("isoforms.gtf.gz", "gtf_cdna"),
-    ("isoforms.fa", "fasta_cdna"), ("isoforms.fasta", "fasta_cdna"), ("isoforms.fna", "fasta_cdna"),
-    ("isoforms.fas", "fasta_cdna"),
-])
-def test_isoforms_key_from_the_file_name(launch, files, filename, key):
-    """--isoforms is gtf_cdna or fasta_cdna by the extension of the file. A GTF can be gzipped."""
+@pytest.mark.parametrize("filename", ["isoforms.gtf", "isoforms.gtf.gz", "isoforms.fasta", "isoforms.txt"])
+def test_isoforms_is_a_config_key(launch, files, filename):
+    """--isoforms is the key isoforms whatever the name of the file: the rules read from the file what it is."""
     folder = files(filename)
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out", "--isoforms", f"{folder}/{filename}")
-    assert config_tokens(argv) == ["path_output=/abs/out", f"{key}={folder}/{filename}"]
+    assert config_tokens(argv) == ["outputdir=/abs/out", f"isoforms={folder}/{filename}"]
 
 
 def launch_stops(tmp_path, *args):
@@ -353,22 +348,6 @@ def launch_stops(tmp_path, *args):
     result = subprocess.run(["bash", LAUNCHER, *args], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 1, result.stdout + result.stderr
     return result.stdout.splitlines()
-
-
-def test_isoforms_of_an_unknown_type_stop(tmp_path):
-    """A name that does not say whether the file is a GTF or a FASTA stops the launcher, which says how to give it."""
-    assert launch_stops(tmp_path, "--species", "hsapiens", "--outputdir", "out",
-                        "--isoforms", "isoforms.txt") == [
-        "--isoforms takes a GTF (.gtf) or a FASTA (.fa, .fasta, .fna, .fas), and the name of isoforms.txt does not say "
-        "which one it is. Rename it, or give it with --config gtf_cdna=<file> or --config fasta_cdna=<file>"]
-
-
-def test_gzipped_fasta_isoforms_stop(tmp_path):
-    """SQANTI3 stops on a gzipped FASTA (\"is not a FASTA file\"), so the launcher says it before the run starts."""
-    assert launch_stops(tmp_path, "--species", "hsapiens", "--outputdir", "out",
-                        "--isoforms", "isoforms.fasta.gz") == [
-        "--isoforms takes a FASTA that is not gzipped, because SQANTI3 does not read a gzipped one. Decompress it first: "
-        "gunzip -k isoforms.fasta.gz"]
 
 
 def test_species_is_required(tmp_path):
@@ -414,7 +393,7 @@ def test_unknown_databases_stop(tmp_path, value):
 def test_databases_is_a_config_key(launch, value):
     """--databases reaches snakemake as the key databases, in the order given: the first one is the main database."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out", "--databases", value)
-    assert config_tokens(argv) == ["path_output=/abs/out", f"databases={value}"]
+    assert config_tokens(argv) == ["outputdir=/abs/out", f"databases={value}"]
 
 
 def test_database_option_is_gone(tmp_path):
@@ -482,7 +461,7 @@ def test_dry_run_adds_n(launch):
 def test_skip_is_a_config_key(launch, args, value):
     """--skip reaches snakemake as the key skip_layers, with the layers of every --skip joined by commas."""
     argv = launch("--species", "hsapiens", "--outputdir", "/abs/out", "--databases", "ensembl", *args)
-    assert config_tokens(argv) == ["path_output=/abs/out", "databases=ensembl", f"skip_layers={value}"]
+    assert config_tokens(argv) == ["outputdir=/abs/out", "databases=ensembl", f"skip_layers={value}"]
 
 
 def test_skip_stops_on_a_name_that_is_not_a_layer(tmp_path):

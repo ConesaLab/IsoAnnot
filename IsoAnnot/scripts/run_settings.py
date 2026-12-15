@@ -3,14 +3,14 @@ What a run annotates and which databases it uses, read from its configuration.
 
 It is imported by the Snakefiles of config/generic, so it only needs the standard library.
 """
+import gzip
 import sys
 
-# The addresses that make a database complete. NCBI's table of chromosome names (refseq_chr_accessions) is not
+# The addresses that make a database complete. NCBI's table of chromosome names (refseq_chromosome_names) is not
 # one of the RefSeq addresses: the miRNA layer of a run without RefSeq reads it too
-DATABASE_KEYS = {"ensembl": ["ensembl_reference", "ensembl_gtf", "ensembl_proteins"],
+DATABASE_KEYS = {"ensembl": ["ensembl_genome", "ensembl_gtf", "ensembl_proteins"],
                  "refseq": ["refseq_gtf", "refseq_proteins"]}
 DATABASES = tuple(DATABASE_KEYS)
-ISOFORM_KEYS = ("gtf_cdna", "fasta_cdna")
 # Every layer is made by default. These are the ones a run can leave out (--skip)
 SKIPPABLE_LAYERS = ("go", "reactome", "interproscan", "uniprot", "nls", "utrscan", "repeatmasker", "mirna")
 # The structure of the isoforms, which comes from SQANTI3 and is always written
@@ -19,7 +19,36 @@ STRUCTURAL_LAYERS = ("exons", "junctions", "nmd")
 
 def has_isoforms(config):
     """Whether the run has isoforms of the user (--isoforms), which are then what is annotated."""
-    return any(config.get(key) for key in ISOFORM_KEYS)
+    return bool(config.get("isoforms"))
+
+
+def isoforms_format(config):
+    """
+    Whether the isoforms of the user are a GTF ("gtf") or a FASTA ("fasta"), from the first line of the file that
+    is not empty and not a comment. Stops when the file is neither, so nothing runs before the error.
+    """
+    path = config.get("isoforms")
+    if not path:
+        sys.exit("ERROR: A run that annotates your isoforms needs them: --isoforms isoforms.gtf (a GTF or a FASTA), "
+                 "or --config isoforms=/abs/isoforms.gtf")
+    path = str(path)
+    try:
+        with (gzip.open if path.endswith(".gz") else open)(path, "rt") as handle:
+            first_line = next((line for line in handle if line.strip() and not line.startswith("#")), "")
+    except (OSError, UnicodeDecodeError) as error:
+        sys.exit(f"ERROR: Could not read the isoforms file '{path}': {error}")
+    if first_line.startswith("@"):
+        sys.exit(f"ERROR: The isoforms file '{path}' looks like a FASTQ (starts with '@'). IsoAnnot needs the isoforms "
+                 f"as a FASTA or a GTF. Convert it to FASTA first, for example with: seqtk seq -a {path} > isoforms.fasta")
+    if first_line.startswith(">"):
+        if path.endswith(".gz"):
+            sys.exit(f"ERROR: The isoforms file '{path}' is a gzipped FASTA, and SQANTI3 does not read a gzipped one. "
+                     f"Decompress it first: gunzip -k {path}")
+        return "fasta"
+    if len(first_line.split("\t")) >= 9:
+        return "gtf"
+    sys.exit(f"ERROR: The isoforms file '{path}' is not a GTF and not a FASTA: its first line does not start with '>' "
+             f"and does not have the nine columns of a GTF.")
 
 
 def missing_addresses(config, name):

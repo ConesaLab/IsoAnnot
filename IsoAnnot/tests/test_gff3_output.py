@@ -503,7 +503,7 @@ def test_t2go_warns_about_dropped_layer_lines(run_script, tmp_path):
 
 def test_rename_features_keeps_unknown_pairs(run_script, tmp_path):
     """
-    A source/feature pair renameFeatures.py does not know (e.g. from a user protein_gtf) no longer stops
+    A source/feature pair renameFeatures.py does not know (e.g. from a user extra_protein_layers) no longer stops
     the loop and truncates the file with exit 0. The line is kept as PosType=N with one summary warning.
     """
     gff3 = tmp_path / "annotation.gff3"
@@ -648,7 +648,7 @@ def test_t2go_empty_protein_association(run_script, tmp_path):
 
 def test_rename_features_keeps_a_given_pos_type(run_script, tmp_path):
     """
-    A PosType that comes with the line (layer_custom_features.py, or a user transcript_gtf) is kept and not
+    A PosType that comes with the line (layer_custom_features.py, or a user extra_transcript_layers) is kept and not
     written twice. Before, a source/feature pair that is not in the table got PosType=N and lost its position.
     """
     gff3 = tmp_path / "annotation.gff3"

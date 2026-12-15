@@ -39,8 +39,8 @@ Other options:
                         (\$ISOANNOT_SHARED, or ~/.isoannot by default)
   --scratch <folder>    Folder on a local disk where RepeatMasker works
   --config key=value... Configuration values, for example nls_chunks=20. The options above can also be
-                        given this way: gtf_cdna= or fasta_cdna= (--isoforms), custom_annotation=
-                        (--annotation, several files separated by commas), genome_fasta= (--genome),
+                        given this way: isoforms= (--isoforms), annotation= (--annotation,
+                        several files separated by commas), genome= (--genome),
                         chromosome_names= (--chromosome_names), scientific_name= (--scientific_name).
                         Quote a value with a space: --config "scientific_name=Danio rerio"
   --cores <number>      Number of cores of the run (\$SLURM_CPUS_PER_TASK, or 8 by default)
@@ -150,7 +150,7 @@ case $key in
     ;;
     --annotation)
     need_value "$@"
-    # The option can be repeated. One value can also be several files separated by commas, as custom_annotation is
+    # The option can be repeated. One value can also be several files separated by commas, as annotation is
     IFS=',' read -ra ANNOTATION_FILES <<< "$2"
     ANNOTATIONS+=("${ANNOTATION_FILES[@]}")
     shift # past argument
@@ -301,7 +301,7 @@ fi
 
 if [ -n "$GENOME" ]
 then
-    OPTION_CONFIG+=("genome_fasta=$(absolute_path "$GENOME")")
+    OPTION_CONFIG+=("genome=$(absolute_path "$GENOME")")
 fi
 
 if [ -n "$CHROMOSOME_NAMES" ]
@@ -316,29 +316,13 @@ then
     do
         ANNOTATION_LIST="$ANNOTATION_LIST,$(absolute_path "$ANNOTATION")"
     done
-    OPTION_CONFIG+=("custom_annotation=${ANNOTATION_LIST#,}")
+    OPTION_CONFIG+=("annotation=${ANNOTATION_LIST#,}")
 fi
 
 if [ -n "$ISOFORMS" ]
 then
-    # A GTF or a FASTA, from the name of the file
-    case "${ISOFORMS,,}" in
-        # A gzipped GTF is fine: it is written again with the chromosome names of the genome before SQANTI3 reads it
-        *.gtf|*.gtf.gz)
-        OPTION_CONFIG+=("gtf_cdna=$(absolute_path "$ISOFORMS")")
-        ;;
-        *.fa|*.fasta|*.fna|*.fas)
-        OPTION_CONFIG+=("fasta_cdna=$(absolute_path "$ISOFORMS")")
-        ;;
-        *.gz)
-        echo "--isoforms takes a FASTA that is not gzipped, because SQANTI3 does not read a gzipped one. Decompress it first: gunzip -k $ISOFORMS"
-        exit 1
-        ;;
-        *)
-        echo "--isoforms takes a GTF (.gtf) or a FASTA (.fa, .fasta, .fna, .fas), and the name of $ISOFORMS does not say which one it is. Rename it, or give it with --config gtf_cdna=<file> or --config fasta_cdna=<file>"
-        exit 1
-        ;;
-    esac
+    # A GTF or a FASTA: the rules find which one from the file
+    OPTION_CONFIG+=("isoforms=$(absolute_path "$ISOFORMS")")
 fi
 
 # Every run has its own folder: the results, the logs and Snakemake's own records (.snakemake) go there,
@@ -454,8 +438,8 @@ fi
 # A run that was killed leaves its folder locked. --unlock removes the lock and stops
 if [ "$UNLOCK" = "YES" ]
 then
-    exec snakemake --unlock --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" "${CONFIG[@]}" --directory "$OUTPUTDIR" --cores 1 all
+    exec snakemake --unlock --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "outputdir=$OUTPUTDIR" "shareddir=$SHAREDDIR" ${SCRATCH:+"scratch=$SCRATCH"} "${OPTION_CONFIG[@]}" "${CONFIG[@]}" --directory "$OUTPUTDIR" --cores 1 all
 fi
 
 # No --nolock: Snakemake refuses a second run in a folder where one is still running
-exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" "${CONFIG[@]}" --directory "$OUTPUTDIR" --cores "$CORES" all --rerun-incomplete --resources n_downloads=1 ${DRYRUN:+-n}
+exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "outputdir=$OUTPUTDIR" "shareddir=$SHAREDDIR" ${SCRATCH:+"scratch=$SCRATCH"} "${OPTION_CONFIG[@]}" "${CONFIG[@]}" --directory "$OUTPUTDIR" --cores "$CORES" all --rerun-incomplete --resources n_downloads=1 ${DRYRUN:+-n}

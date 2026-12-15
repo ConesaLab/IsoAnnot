@@ -14,15 +14,18 @@ sys.path.insert(0, os.path.join(install_dir, "scripts"))
 from run_record import write_run_record
 from IsoAnnot import has_feature_lines
 from config_keys import check_config_keys
-from run_settings import DATABASE_KEYS, run_databases, skipped_layers
+from run_settings import DATABASE_KEYS, isoforms_format, run_databases, skipped_layers
 
 # A key that IsoAnnot does not know (a typo in --config or in a config file) stops the run before any job
 check_config_keys(config, workflow.configfiles)
 
+# The isoforms of the user are a GTF or a FASTA: the file says which, and a file that is neither stops the run here
+isoforms_are = isoforms_format(config) if MODE == "mytranscripts" else None
+
 def is_fasta_input():
-    if db in ["ensembl", "refseq"]:
+    if MODE in ["ensembl", "refseq"]:
         return True
-    return config.get("fasta_cdna", None) is not None
+    return isoforms_are == "fasta"
 
 def select_gmap_index(wildcards):
     if not is_fasta_input():
@@ -42,7 +45,7 @@ prefix = species_name[0].upper() + species_name[1:]
 # The mode, set by the Snakefile of the mode that includes this one: ensembl, refseq or mytranscripts. It names
 # the output file and the folders of the layers
 db = MODE
-path_output = config["path_output"]
+path_output = config["outputdir"]
 nls_model = config.get("nls_model", None)
 nls_chunks = int(config.get("nls_chunks", 50))
 utrscan_chunks = int(config.get("utrscan_chunks", 50))
@@ -69,7 +72,7 @@ def is_feature_enabled(key, default=True):
 
 
 # The download rules expect a text, so an address given without a value (read as None) becomes an empty text
-for key in DATABASE_KEYS["ensembl"] + DATABASE_KEYS["refseq"] + ["refseq_chr_accessions", "ensembl_cdna", "refseq_cdna"]:
+for key in DATABASE_KEYS["ensembl"] + DATABASE_KEYS["refseq"] + ["refseq_chromosome_names"]:
     if key in config and config[key] is None:
         config[key] = ""
 
@@ -94,23 +97,23 @@ def _of_the_databases(files):
     return {database: database_files for database, database_files in files.items() if has_database(database)}
 
 # prepare_refseq_gtf reads it to know which sequences of the RefSeq annotation are chromosomes
-if has_database("refseq") and not config.get("refseq_chr_accessions"):
-    sys.exit("ERROR: The configuration has the RefSeq addresses but no refseq_chr_accessions: the address of NCBI's "
+if has_database("refseq") and not config.get("refseq_chromosome_names"):
+    sys.exit("ERROR: The configuration has the RefSeq addresses but no refseq_chromosome_names: the address of NCBI's "
              "table of the chromosomes of the assembly (chr2acc), which the RefSeq annotation is read with.")
 
 def user_genome():
-    """The genome FASTA of the user (genome_fasta). A run without the Ensembl database needs it."""
-    genome = config.get("genome_fasta")
+    """The genome FASTA of the user (genome). A run without the Ensembl database needs it."""
+    genome = config.get("genome")
     if has_database("ensembl"):
         if genome:
-            sys.exit("ERROR: genome_fasta is for runs without the Ensembl database. This run uses the Ensembl genome of "
-                     "the species config (ensembl_reference), so leave genome_fasta out, or leave Ensembl out of --databases.")
+            sys.exit("ERROR: genome is for runs without the Ensembl database. This run uses the Ensembl genome of "
+                     "the species config (ensembl_genome), so leave genome out, or leave Ensembl out of --databases.")
         return None
     if not genome:
         sys.exit("ERROR: The run does not use the Ensembl database, so it needs the genome of the species: "
-                 "--genome genome.fa, or --config genome_fasta=/abs/genome.fa")
+                 "--genome genome.fa, or --config genome=/abs/genome.fa")
     if str(genome).endswith(".gz"):
-        sys.exit(f"ERROR: genome_fasta has to be a plain FASTA, because SQANTI3 does not read a gzipped genome. "
+        sys.exit(f"ERROR: genome has to be a plain FASTA, because SQANTI3 does not read a gzipped genome. "
                  f"Decompress it first: gunzip -k {genome}")
     return genome
 
@@ -120,14 +123,14 @@ def chromosome_names_table():
     (chromosome_names.py). It is made when there are names to translate: with NCBI's chr2acc, with the table of
     the user (chromosome_names) or with the genome of the user. Without them the names are used as they come.
     """
-    if config.get("refseq_chr_accessions") or config.get("chromosome_names") or config.get("genome_fasta"):
+    if config.get("refseq_chromosome_names") or config.get("chromosome_names") or config.get("genome"):
         return rules.chromosome_names.output
     return []
 
 def config_list(key):
     """
     A configuration value that can be one file or several: a YAML list in a config file, or the files separated
-    by commas after --config (custom_annotation=/abs/a.gff3,/abs/b.gff3). Always returned as a list.
+    by commas after --config (annotation=/abs/a.gff3,/abs/b.gff3). Always returned as a list.
     """
     value = config.get(key) or []
     if isinstance(value, str):
@@ -137,9 +140,9 @@ def config_list(key):
 # Every layer is made by default. A run leaves layers out with --skip (skip_layers)
 skip_layers = skipped_layers(config)
 
-# reactome_pathways-style switches are gone: the key only holds the address of the file
-if str(config.get("reactome", "")).strip().lower() in ("no", "false", "off", "0", "none"):
-    sys.exit(f"ERROR: reactome is the address of the Reactome file, and its value is {config.get('reactome')}. "
+# The key only holds the address of the file: the value that used to turn the layer off stops the run
+if str(config.get("reactome_pathways", "")).strip().lower() in ("no", "false", "off", "0", "none"):
+    sys.exit(f"ERROR: reactome_pathways is the address of the Reactome file, and its value is {config.get('reactome_pathways')}. "
              f"To leave the Reactome layer out, use --skip reactome.")
 
 def unavailable_layers():
@@ -154,8 +157,8 @@ def unavailable_layers():
     if not has_biomart:
         reasons["go"] = ("The GO layer is left out: it reads a table of genes and GO terms, and the configuration has no "
                          "biomart_dataset (the BioMart dataset of the species) and no biomart_table (a table on disk).")
-    if not config.get("reactome"):
-        reasons["reactome"] = ("The Reactome layer is left out: the configuration has no reactome (the address of the "
+    if not config.get("reactome_pathways"):
+        reasons["reactome"] = ("The Reactome layer is left out: the configuration has no reactome_pathways (the address of the "
                                "Reactome file of pathways).")
     elif not has_biomart:
         reasons["reactome"] = ("The Reactome layer is left out: it reads a table of genes and GO terms, and the configuration has no "
@@ -163,7 +166,7 @@ def unavailable_layers():
     elif not config.get("scientific_name"):
         reasons["reactome"] = ("The Reactome layer is left out: the pathways of the Reactome file are chosen by the name of the "
                                "species (--scientific_name, or scientific_name: a scientific name, such as Danio rerio).")
-    missing = [key for key in ("mirna_regions_to_use", "mirwalk_urls", "rna_fasta_mirwalk", "gtf_mirwalk", "refseq_chr_accessions")
+    missing = [key for key in ("mirna_regions", "mirna_mirwalk_sites", "mirna_refseq_rna", "mirna_refseq_gtf", "refseq_chromosome_names")
                if not config.get(key)]
     if missing:
         reasons["mirna"] = f"The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no {', '.join(missing)}."
@@ -248,9 +251,9 @@ def _remove_extension(config_value, all=False):
     return output_name
 
 # The downloads, the tools and the NucImport cache are the same for every run, so they are kept in the shared
-# folder (shared_dir, which isoannot.sh sets from --shareddir). What a script of IsoAnnot computes stays in the
-# run folder. Without shared_dir (a direct snakemake call) everything stays in the run folder
-path_shared = config.get("shared_dir") or None
+# folder (shareddir, which isoannot.sh sets from --shareddir). What a script of IsoAnnot computes stays in the
+# run folder. Without shareddir (a direct snakemake call) everything stays in the run folder
+path_shared = config.get("shareddir") or None
 run_config_dir = os.path.join(path_output, "data", prefix, "config")
 run_global_dir = os.path.join(path_output, "data", "global")
 
@@ -299,7 +302,7 @@ def download_file(config_key, source, decompressed=False):
     return os.path.join(download_dir(url, source), _remove_extension(url) if decompressed else os.path.basename(url))
 
 def mirwalk_dir():
-    return download_dir(next(iter(config.get("mirwalk_urls", {}).values()), ""), "mirwalk")
+    return download_dir(next(iter(config.get("mirna_mirwalk_sites", {}).values()), ""), "mirwalk")
 
 def mirwalk_reference(config_key, run_name, decompressed=False):
     """The NCBI RNA FASTA and GTF that place the miRWalk sites. In the run folder they keep their fixed names."""
@@ -377,7 +380,7 @@ def select_dfam_files(wildcards):
     return [os.path.join(dfam_dir, f"{config['dfam_prefix']}.{part}.h5") for part in dfam_parts[repeatmasker_dfam]]
 
 def get_sqanti_extra_params(wildcards):
-    if config.get("fasta_cdna"):
+    if isoforms_are == "fasta":
         return "--fasta"
     return ""
 
@@ -418,9 +421,9 @@ rule get_refseq_acc:
     resources:
         n_downloads=1
     output: 
-        download_file("refseq_chr_accessions", "refseq") 
+        download_file("refseq_chromosome_names", "refseq") 
     params: 
-        URL=config.get("refseq_chr_accessions", "") 
+        URL=config.get("refseq_chromosome_names", "") 
     log: 
         os.path.join(path_output, "logs", prefix, "get_refseq_acc.log")
     shell: 
@@ -507,9 +510,9 @@ rule get_ensembl_reference:
     resources:
         n_downloads=1
     output:
-        download_file("ensembl_reference", "ensembl")
+        download_file("ensembl_genome", "ensembl")
     params:
-        URL=config.get("ensembl_reference", "")
+        URL=config.get("ensembl_genome", "")
     log:
         os.path.join(path_output, "logs", prefix, "get_ensembl_reference.log")
     shell:
@@ -519,7 +522,7 @@ rule prepare_ensembl_reference:
     input:
         rules.get_ensembl_reference.output
     output:
-        download_file("ensembl_reference", "ensembl", decompressed=True)
+        download_file("ensembl_genome", "ensembl", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_ensembl_reference.log")
     shell:
@@ -533,12 +536,12 @@ rule chromosome_names:
         "../../envs/isoannotpy.yaml"
     input:
         genome=lambda wildcards: select_genome(wildcards),
-        ncbi_table=lambda wildcards: rules.get_refseq_acc.output if config.get("refseq_chr_accessions") else [],
+        ncbi_table=lambda wildcards: rules.get_refseq_acc.output if config.get("refseq_chromosome_names") else [],
         user_table=lambda wildcards: config.get("chromosome_names") or []
     output:
         os.path.join(path_output, "data", prefix, "config", "chromosome_names.tsv")
     params:
-        all_sequences="--all_sequences" if config.get("genome_fasta") else ""
+        all_sequences="--all_sequences" if config.get("genome") else ""
     log:
         os.path.join(path_output, "logs", prefix, "chromosome_names.log")
     shell:
@@ -613,7 +616,7 @@ rule prepare_custom_annotation:
     conda:
         "../../envs/isoannotpy.yaml"
     input:
-        custom_annotation=config_list("custom_annotation"),
+        custom_annotation=config_list("annotation"),
         genome=select_genome,
         chr_ref=select_chromosome_names
     output:
@@ -647,24 +650,24 @@ rule merge_reference_gtfs:
         """
 
 from IsoAnnot import UNIPROT_ANCHOR_DEFAULT, UNIPROT_ANCHORS
-uniprot_anchor = config.get("uniprot_anchor", UNIPROT_ANCHOR_DEFAULT)
-if uniprot_anchor not in UNIPROT_ANCHORS:
-    sys.exit(f"ERROR: uniprot_anchor is {uniprot_anchor}, and it has to be {', '.join(UNIPROT_ANCHORS[:-1])} or {UNIPROT_ANCHORS[-1]}. "
+uniprot_match = config.get("uniprot_match", UNIPROT_ANCHOR_DEFAULT)
+if uniprot_match not in UNIPROT_ANCHORS:
+    sys.exit(f"ERROR: uniprot_match is {uniprot_match}, and it has to be {', '.join(UNIPROT_ANCHORS[:-1])} or {UNIPROT_ANCHORS[-1]}. "
              f"The values both and tiered of the development versions were replaced by {UNIPROT_ANCHOR_DEFAULT}.")
 
 def extra_protein_sets():
     """
     (protein FASTA, GTF with its CDS) of the proteins of a long-read run that are not of Ensembl or RefSeq.
     The UniProt entries are associated to them by sequence. The proteins of the custom annotation are always
-    used. The ORFs that SQANTI3 predicts are used when a database is missing, or when uniprot_anchor asks for
-    the association by sequence: with both databases and uniprot_anchor=links, the output is the one of v0.9.3.
+    used. The ORFs that SQANTI3 predicts are used when a database is missing, or when uniprot_match asks for
+    the association by sequence: with both databases and uniprot_match=links, the output is the one of v0.9.3.
     """
     extras = []
     if db != "mytranscripts":
         return extras
-    if config.get("custom_annotation"):
+    if config.get("annotation"):
         extras.append((rules.prepare_custom_annotation.output.proteins, rules.prepare_custom_annotation.output.gtf))
-    if not (has_database("ensembl") and has_database("refseq")) or uniprot_anchor != "links":
+    if not (has_database("ensembl") and has_database("refseq")) or uniprot_match != "links":
         # The rule that reads them has no db wildcard
         extras.append((expand(rules.run_sqanti.output.fasta_proteins, db=db)[0], expand(rules.run_sqanti.output.cds_gff3, db=db)[0]))
     return extras
@@ -673,7 +676,7 @@ def extra_protein_sets():
 # Ensembl genome), and without the transcripts on sequences the genome does not have, which are listed in a table.
 # A FASTA has no chromosome names: the rule has none of these outputs
 def _output_isoforms_on_genome(filename):
-    if db != "mytranscripts" or not config.get("gtf_cdna"):
+    if isoforms_are != "gtf":
         return []
     return os.path.join(path_output, "data", prefix, "config", filename)
 
@@ -835,11 +838,11 @@ rule get_reactome:
     output:
         # str(): YAML reads "reactome: no" as False, which turns the layer off.
         # .get(): a config without the key also has the layer off, instead of a KeyError
-        os.path.join(download_dir(config.get("reactome", ""), "reactome"), os.path.basename(str(config.get("reactome", ""))))
+        os.path.join(download_dir(config.get("reactome_pathways", ""), "reactome"), os.path.basename(str(config.get("reactome_pathways", ""))))
     params:
         curl=CURL,
-        URL=config.get("reactome", ""),
-        record=lambda wildcards, output: record_source(config.get("reactome", ""), output[0])
+        URL=config.get("reactome_pathways", ""),
+        record=lambda wildcards, output: record_source(config.get("reactome_pathways", ""), output[0])
     log:
         os.path.join(path_output, "logs", prefix, "get_reactome.log")
     shell:
@@ -857,12 +860,12 @@ rule get_mirwalk:
     log:
         os.path.join(path_output, "logs", prefix, "get_mirwalk_{region}.log")
     run:
-        target_url = config["mirwalk_urls"].get(wildcards.region)
+        target_url = config["mirna_mirwalk_sites"].get(wildcards.region)
 
         if not target_url:
             error_msg = (
                 f"FATAL ERROR: You are attempting to analyze region '{wildcards.region}', "
-                f"but a valid URL is not defined in config['mirwalk_urls']."
+                f"but a valid URL is not defined in config['mirna_mirwalk_sites']."
             )
             raise ValueError(error_msg)
 
@@ -871,7 +874,7 @@ rule get_mirwalk:
 
 def mirwalk_regions():
     """miRWalk files to download: noncoding is not a miRWalk file, it keeps the sites on non-coding isoforms."""
-    return [region for region in config.get("mirna_regions_to_use", []) if region != "noncoding"]
+    return [region for region in config.get("mirna_regions", []) if region != "noncoding"]
 
 
 rule prepare_mirwalk:
@@ -906,9 +909,9 @@ rule get_rna_fasta_mirwalk:
     resources:
         n_downloads=1
     output:
-        mirwalk_reference("rna_fasta_mirwalk", "mirwalk_rna_reference.fna.gz")
+        mirwalk_reference("mirna_refseq_rna", "mirwalk_rna_reference.fna.gz")
     params:
-        URL = config.get("rna_fasta_mirwalk", "")
+        URL = config.get("mirna_refseq_rna", "")
     log:
         os.path.join(path_output, "logs", prefix, "get_rna_fasta_mirwalk.log")
     shell:
@@ -920,7 +923,7 @@ rule prepare_rna_fasta_mirwalk:
     input:
         rules.get_rna_fasta_mirwalk.output
     output:
-         mirwalk_reference("rna_fasta_mirwalk", "mirwalk_rna_reference.fna.gz", decompressed=True)
+         mirwalk_reference("mirna_refseq_rna", "mirwalk_rna_reference.fna.gz", decompressed=True)
     log:
          os.path.join(path_output, "logs", prefix, "prepare_rna_fasta_mirwalk.log")
     shell:
@@ -930,9 +933,9 @@ rule get_gtf_mirwalk:
     resources:
         n_downloads=1
     output:
-        mirwalk_reference("gtf_mirwalk", "mirwalk_genomic_reference.gtf.gz")
+        mirwalk_reference("mirna_refseq_gtf", "mirwalk_genomic_reference.gtf.gz")
     params:
-        URL = config.get("gtf_mirwalk", "")
+        URL = config.get("mirna_refseq_gtf", "")
     log:
         os.path.join(path_output, "logs", prefix, "get_gtf_mirwalk.log")
     shell:
@@ -944,7 +947,7 @@ rule prepare_gtf_mirwalk:
     input:
         rules.get_gtf_mirwalk.output
     output:
-        mirwalk_reference("gtf_mirwalk", "mirwalk_genomic_reference.gtf.gz", decompressed=True)
+        mirwalk_reference("mirna_refseq_gtf", "mirwalk_genomic_reference.gtf.gz", decompressed=True)
     log:
         os.path.join(path_output, "logs", prefix, "prepare_gtf_mirwalk.log")
     shell:
@@ -1102,7 +1105,7 @@ rule run_repeatmasker:
         # The species libraries RepeatMasker builds from Dfam. Their names say the species and whether uncurated
         # families are in, and runs can share the folder
         cache_dir=os.path.join(dfam_dir, "cache"),
-        scratch_dir=config.get("scratch_dir") or "",
+        scratch_dir=config.get("scratch") or "",
         uncurated="-uncurated" if repeatmasker_dfam == "all" else "",
         # Each RepeatMasker job runs RMBlast with 4 threads
         parallel_jobs=lambda wildcards, threads: max(1, threads // 4)
@@ -1162,7 +1165,7 @@ rule filter_interactions:
         mirbase=mirbase_file(),
         site_types=mirna_site_types(),
         # Left out when the key is missing, so filter_mirna_bs.py uses its default
-        score=_optional_param("mirna_db_evidence_score_threshold", "--score")
+        score=_optional_param("mirna_min_score", "--score")
     output:
         os.path.join(path_output, "data", prefix, "config", "mirna", "filter_interactions.txt")
     log:
@@ -1202,7 +1205,7 @@ checkpoint run_interproscan:
         interproscan_path=os.path.join(install_dir, config["interproscan_path"]),
         # Without -T, InterProScan writes its temporary files inside its own folder, which may be read-only.
         # They go to the scratch folder when there is one, and to the run folder otherwise
-        temp_dir=os.path.join(config.get("scratch_dir") or os.path.join(path_output, "data", prefix, "output", "{db}", "interproscan"), "interproscan_temp")
+        temp_dir=os.path.join(config.get("scratch") or os.path.join(path_output, "data", prefix, "output", "{db}", "interproscan"), "interproscan_temp")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "run_interproscan.log")
     shell:
@@ -1261,7 +1264,7 @@ rule get_mirna_bs_annotation:
         chr_ref=select_chromosome_names,
         classification=select_sqanti_classification
     params:
-        regions=" ".join(config.get("mirna_regions_to_use", []))
+        regions=" ".join(config.get("mirna_regions", []))
     output:
         os.path.join(path_output, "data", prefix, "output", "{db}", "mirna_bs_annotation.txt")
     log:
@@ -1298,7 +1301,7 @@ rule get_genomic_coordinates:
         match=os.path.join(path_output, "data", prefix, "config", "uniprot", "uniprot_protein_match.tsv"),
     params:
         biomart_host = config.get("biomart_host", []),
-        anchor = uniprot_anchor,
+        anchor = uniprot_match,
         # Empty when there are none, so a run without them has no empty options
         extras = lambda wildcards, input: f" --extra_fasta {input.extra_fasta} --extra_gtf {input.extra_gtf}" if input.extra_fasta else ""
     log:
@@ -1321,14 +1324,14 @@ rule get_uniprot_phosphosite_annotation:
         protein_assoc=select_prot_assoc,
         # The proteins without a match to UniProt, and the ones that get nothing through their match, get
         # features by genome position
-        protein_match = rules.get_genomic_coordinates.output.match if uniprot_anchor == UNIPROT_ANCHOR_DEFAULT else []
+        protein_match = rules.get_genomic_coordinates.output.match if uniprot_match == UNIPROT_ANCHOR_DEFAULT else []
     params:
         keep_version = transcript_versioned,
         biomart_host = config.get("biomart_host", []),
         # Empty in the other cases, so their command is the one of v0.9.3
         protein_match = lambda wildcards, input: f" --protein_match {input.protein_match}" if input.protein_match else "",
-        # A PTM reported by Swiss-Prot and PhosphoSitePlus is written once, as Swiss-Prot, unless ptm_both_sources is on
-        both_sources = "--keep_both_sources" if is_feature_enabled("ptm_both_sources", default=False) else ""
+        # A PTM reported by Swiss-Prot and PhosphoSitePlus is written once, as Swiss-Prot, unless uniprot_ptm_both_sources is on
+        both_sources = "--keep_both_sources" if is_feature_enabled("uniprot_ptm_both_sources", default=False) else ""
     output:
         os.path.join(path_output, "data", prefix, "output", "{db}", "uniprot_Phosphosite_info.txt"),
         # Transcripts that took no features by position because their protein and their CDS do not fit
@@ -1352,7 +1355,7 @@ rule parse_protein_databases:
         refseq_gtf=lambda x: select_downloaded_gtfs(x).get("refseq", []),
         ensembl_gtf=lambda x: select_downloaded_gtfs(x).get("ensembl", []),
         # The proteins of the custom annotation name the isoforms with the same ORF
-        custom_fasta=rules.prepare_custom_annotation.output.proteins if db == "mytranscripts" and config.get("custom_annotation") else [],
+        custom_fasta=rules.prepare_custom_annotation.output.proteins if db == "mytranscripts" and config.get("annotation") else [],
     output:
         os.path.join(path_output, "data", prefix, "config", "parsed_databases.json")
     params:
@@ -1756,7 +1759,7 @@ rule layer_uniprot:
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "layer_uniprot.log")
     # Whole-line dedup, as in layer_mirna_bs. A PTM reported by both Swiss-Prot and PhosphoSitePlus has
-    # two rows here only with ptm_both_sources: uniprotPhosphosite_annotation.py leaves out the second one.
+    # two rows here only with uniprot_ptm_both_sources: uniprotPhosphosite_annotation.py leaves out the second one.
     shell:
         """
         LC_ALL=C sort -V -k1,1 -k3,3 -k4,4n -k5,5n {input.uniprot_file} 2> {log} | uniq > {output}
@@ -1800,16 +1803,16 @@ rule layer_nls:
         rm {output}.tmp
         """
 
-# The user's own features (custom_annotation: a GFF3 on the genome, on the transcripts of an annotation or on
+# The user's own features (annotation: a GFF3 on the genome, on the transcripts of an annotation or on
 # the isoforms). Without the key the rule has no outputs, so it is skipped. It is also skipped when the custom
 # annotation only has gene models: the layers would be empty files, which look like layers that failed.
 # The files are read here, while the Snakefile is loaded, because Snakemake needs the outputs of a rule then
 def custom_annotation_has_features():
-    annotation_files = config_list("custom_annotation")
+    annotation_files = config_list("annotation")
     missing = [annotation_file for annotation_file in annotation_files if not os.path.isfile(annotation_file)]
     if missing:
         sys.exit(f"ERROR: The custom annotation {', '.join(missing)} does not exist. Give the full path of each file "
-                 f"of custom_annotation.")
+                 f"of annotation.")
     return bool(annotation_files) and has_feature_lines(annotation_files)
 
 custom_features_on = custom_annotation_has_features()
@@ -1823,7 +1826,7 @@ rule layer_custom_features:
     conda:
         "../../envs/isoannotpy.yaml"
     input:
-        custom_annotation=config_list("custom_annotation"),
+        custom_annotation=config_list("annotation"),
         gene_models=rules.prepare_custom_annotation.output.gtf,
         gene_prediction=rules.run_gtftogenepred.output,
         classification=select_sqanti_classification,
@@ -1853,11 +1856,11 @@ rule tappas_annotation:
             rules.layer_nmd.output,
             rules.layer_mirna_bs.output if layer_on("mirna") else [],
             rules.layer_custom_features.output.transcript
-        ] + config.get("transcript_gtf", []),
+        ] + config.get("extra_transcript_layers", []),
         genomic_block = [
             rules.layer_exons.output,
             rules.layer_junctions.output,
-        ] + config.get("genomic_gtf", []),
+        ] + config.get("extra_genomic_layers", []),
         protein_block = [
             rules.layer_go.output if layer_on("go") else [],
             rules.layer_reactome.output if layer_on("reactome") else [],
@@ -1865,7 +1868,7 @@ rule tappas_annotation:
             rules.layer_uniprot.output if layer_on("uniprot") else [],
             rules.layer_nls.output if layer_on("nls") else [],
             rules.layer_custom_features.output.protein
-        ] + config.get("protein_gtf", []),
+        ] + config.get("extra_protein_layers", []),
         classification_file=select_sqanti_classification,
         gene_desc=[],
         protein_assoc=select_protein_ids
@@ -1902,8 +1905,8 @@ rule renameFeatures:
 def reference_files():
     """The downloads of a run and the files given by the user, as (name, source, file). The name is the config key."""
     references = []
-    for source_db, keys in [("ensembl", ["ensembl_reference", "ensembl_gtf", "ensembl_proteins"]),
-                            ("refseq", ["refseq_chr_accessions", "refseq_gtf", "refseq_proteins"])]:
+    for source_db, keys in [("ensembl", ["ensembl_genome", "ensembl_gtf", "ensembl_proteins"]),
+                            ("refseq", ["refseq_chromosome_names", "refseq_gtf", "refseq_proteins"])]:
         for key in keys:
             if config.get(key):
                 references.append((key, config[key], download_file(key, source_db)))
@@ -1914,10 +1917,10 @@ def reference_files():
         if config.get(key):
             references.append((key, config[key], download_file(key, "pfam")))
     if layer_on("reactome"):
-        references.append(("reactome", config["reactome"], rules.get_reactome.output[0]))
+        references.append(("reactome", config["reactome_pathways"], rules.get_reactome.output[0]))
     for region in mirwalk_regions():
-        references.append((f"mirwalk_{region}", config.get("mirwalk_urls", {}).get(region, ""), os.path.join(mirwalk_dir(), f"{region}.zip")))
-    for key, rule_output in [("rna_fasta_mirwalk", rules.get_rna_fasta_mirwalk.output), ("gtf_mirwalk", rules.get_gtf_mirwalk.output)]:
+        references.append((f"mirwalk_{region}", config.get("mirna_mirwalk_sites", {}).get(region, ""), os.path.join(mirwalk_dir(), f"{region}.zip")))
+    for key, rule_output in [("mirna_refseq_rna", rules.get_rna_fasta_mirwalk.output), ("mirna_refseq_gtf", rules.get_gtf_mirwalk.output)]:
         if config.get(key):
             references.append((key, config[key], rule_output[0]))
     if config.get("biomart_table"):
@@ -1927,9 +1930,9 @@ def reference_files():
     for dfam_file in sorted(glob.glob(os.path.join(dfam_dir, "*.h5"))):
         references.append(("dfam", f"{config.get('dfam_url')}/{os.path.basename(dfam_file)}.gz", dfam_file))
     references.append(("repeatmasker", config.get("repeatmasker_url", ""), repeatmasker_dir))
-    for key in ["fasta_cdna", "gtf_cdna", "custom_annotation", "genome_fasta", "chromosome_names"]:
+    for key in ["isoforms", "annotation", "genome", "chromosome_names"]:
         # The custom annotation can be several files
-        for user_file in config_list(key) if key == "custom_annotation" else [config.get(key)]:
+        for user_file in config_list(key) if key == "annotation" else [config.get(key)]:
             if user_file:
                 references.append((key, "given by the user", user_file))
     return references

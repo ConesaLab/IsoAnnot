@@ -37,7 +37,7 @@ def dry_run(tmp_path):
         cmd = [SNAKEMAKE, "-n", "-p",
                "--snakefile", snakefile or os.path.join(ISOANNOT_DIR, "config", "generic", f"Snakefile_{database}.smk"),
                "--configfile", *species_config, *([configfile] if configfile else []),
-               "--config", f"path_output={tmp_path}", f"species={species}", *config,
+               "--config", f"outputdir={tmp_path}", f"species={species}", *config,
                "--directory", str(tmp_path), "--cores", "8", "all",
                "--rerun-incomplete", "--nolock", "--resources", "n_downloads=1"]
         return subprocess.run(cmd, capture_output=True, text=True)
@@ -99,7 +99,7 @@ def test_dry_run_plain_uniprot_urls(dry_run, tmp_path, synthetic_dir):
     configfile.write_text("uniprot_fasta:\n  - https://host/p/UP1_9606.fasta\n"
                           "uniprot_dat:\n  - https://host/p/UP1_9606.dat\n")
     # mytranscripts, because parse_protein_databases only runs in that mode
-    result = dry_run("mytranscripts", f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}", configfile=str(configfile))
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl_cdna.fa'}", configfile=str(configfile))
     assert result.returncode == 0, result.stdout + result.stderr
     uniprot_dir = tmp_path / "data" / "Hsapiens" / "config" / "uniprot"
     assert f"--uniprot_files {uniprot_dir}/UP1_9606.dat --output " in planned_command(result.stdout, "uniprot_parse.py")
@@ -122,7 +122,7 @@ def test_dry_run_uniprot_files_from_disk(dry_run, tmp_path, synthetic_dir, datab
     is, gzipped or not, and nothing is downloaded from UniProt.
     """
     fasta, dat = uniprot_files_on_disk(tmp_path)
-    config = [f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}"] if database == "mytranscripts" else []
+    config = [f"isoforms={synthetic_dir / 'ensembl_cdna.fa'}"] if database == "mytranscripts" else []
     # One file can be given without the list, after --config
     result = dry_run(database, *config, f"uniprot_fasta={fasta}", f"uniprot_dat={dat}")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -160,10 +160,10 @@ def test_dry_run_uniprot_file_that_does_not_exist(dry_run, tmp_path):
             f"a file on disk.") in " ".join((result.stdout + result.stderr).split())
 
 
-@pytest.mark.parametrize("config, anchor", [([], UNIPROT_ANCHOR_DEFAULT), (["uniprot_anchor=links"], "links"), (["uniprot_anchor=sequence"], "sequence")])
+@pytest.mark.parametrize("config, anchor", [([], UNIPROT_ANCHOR_DEFAULT), (["uniprot_match=links"], "links"), (["uniprot_match=sequence"], "sequence")])
 def test_dry_run_uniprot_anchor(dry_run, tmp_path, config, anchor):
     """
-    uniprot_anchor reaches the script, and the default matches the proteins in tiers. Only then the proteins
+    uniprot_match reaches the script, and the default matches the proteins in tiers. Only then the proteins
     without a match get features by position: with links, the command of the second script is the one of v0.9.3.
     """
     result = dry_run("ensembl", *config)
@@ -177,13 +177,13 @@ def test_dry_run_uniprot_anchor(dry_run, tmp_path, config, anchor):
 @pytest.mark.parametrize("value", ["both", "tiered"])
 def test_dry_run_stops_with_the_anchors_of_the_development_versions(dry_run, value):
     """
-    uniprot_anchor=both matched every protein by ID and by sequence, and tiered was the first name of the
+    uniprot_match=both matched every protein by ID and by sequence, and tiered was the first name of the
     default. Neither was in a release.
     """
-    result = dry_run("ensembl", f"uniprot_anchor={value}")
+    result = dry_run("ensembl", f"uniprot_match={value}")
     assert result.returncode != 0
     output = " ".join((result.stdout + result.stderr).split())
-    assert f"ERROR: uniprot_anchor is {value}, and it has to be {UNIPROT_ANCHOR_DEFAULT}, links or sequence." in output
+    assert f"ERROR: uniprot_match is {value}, and it has to be {UNIPROT_ANCHOR_DEFAULT}, links or sequence." in output
     assert f"were replaced by {UNIPROT_ANCHOR_DEFAULT}." in output
 
 
@@ -222,7 +222,7 @@ def test_dry_run_tappas_annotation_keeps_line_order(dry_run, tmp_path):
 def test_dry_run_mytranscripts_fasta(dry_run, synthetic_dir, tmp_path):
     """mytranscripts with a FASTA input runs SQANTI3 with a GMAP index and transcript2reference."""
     cdna = synthetic_dir / "ensembl_cdna.fa"
-    result = dry_run("mytranscripts", f"fasta_cdna={cdna}")
+    result = dry_run("mytranscripts", f"isoforms={cdna}")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert jobs["run_sqanti"] == 1
@@ -254,7 +254,7 @@ LAYER_JOBS = {
 @pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
 def test_dry_run_every_layer_by_default(dry_run, synthetic_dir, database):
     """Without --skip a run of a species with a configuration makes every layer, and warns about none."""
-    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    config = [f"isoforms={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
     result = dry_run(database, *config)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
@@ -319,7 +319,7 @@ def test_dry_run_old_layer_switches_stop_the_run(dry_run, config, key):
 @pytest.mark.parametrize("value", ["no", "False"])
 def test_dry_run_reactome_no_stops_the_run(dry_run, value):
     """reactome takes the address of the pathways only: a value that used to turn the layer off stops the run and names --skip."""
-    result = dry_run("ensembl", f"reactome={value}")
+    result = dry_run("ensembl", f"reactome_pathways={value}")
     assert result.returncode != 0
     assert "--skip reactome" in result.stdout + result.stderr
 
@@ -372,15 +372,12 @@ def test_dry_run_refseq_transcripts_from_genome(dry_run, tmp_path):
     assert f"--isoform_fasta {transcripts} " in planned_command(result.stdout, "get_mirna_bs_annotation.py")
 
 
-@pytest.mark.parametrize("config", [[], ["ensembl_cdna=https://host/p/Homo_sapiens.GRCh38.cdna.all.fa.gz"]],
-                         ids=["no_ensembl_cdna", "ensembl_cdna_ignored"])
-def test_dry_run_ensembl_transcripts_from_genome(dry_run, tmp_path, config):
+def test_dry_run_ensembl_transcripts_from_genome(dry_run, tmp_path):
     """
     Ensembl mode gives UtrScan, RepeatMasker and the miRNA layer the transcripts spliced from the genome, not
-    Ensembl's cdna.all.fa, which has no lncRNAs. The ensembl_cdna key is not needed, and a configuration that
-    still has it runs the same and downloads nothing for it.
+    Ensembl's cdna.all.fa, which has no lncRNAs.
     """
-    result = dry_run("ensembl", *config)
+    result = dry_run("ensembl")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert jobs["prepare_ensembl_transcripts"] == 1
@@ -398,11 +395,18 @@ def test_dry_run_ensembl_transcripts_from_genome(dry_run, tmp_path, config):
         planned_command(result.stdout, "layer_repeatmasker.py")
 
 
-@pytest.mark.parametrize("input_key", ["fasta_cdna", "gtf_cdna"])
-def test_dry_run_mytranscripts_ignores_ensembl_cdna(dry_run, synthetic_dir, input_key):
-    """A long-read run never used cdna.all.fa: with the key in the configuration it still downloads nothing for it."""
-    isoforms = synthetic_dir / ("ensembl_cdna.fa" if input_key == "fasta_cdna" else "ensembl.gtf")
-    result = dry_run("mytranscripts", f"{input_key}={isoforms}", "ensembl_cdna=https://host/p/Homo_sapiens.GRCh38.cdna.all.fa.gz")
+@pytest.mark.parametrize("key", ["ensembl_cdna", "refseq_cdna", "biomart_schema"])
+def test_dry_run_keys_that_nothing_reads_stop_the_run(dry_run, key):
+    """No rule reads these keys since the transcripts are built from the genome, so they are unknown keys now."""
+    result = dry_run("ensembl", f"{key}=https://host/p/file.fa.gz")
+    assert result.returncode != 0
+    assert f"  {key}" in (result.stdout + result.stderr).splitlines()
+
+
+@pytest.mark.parametrize("filename", ["ensembl_cdna.fa", "ensembl.gtf"])
+def test_dry_run_mytranscripts_builds_no_reference_transcripts(dry_run, synthetic_dir, filename):
+    """A long-read run annotates the isoforms of the user: it downloads no cDNA and builds no reference transcripts."""
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / filename}")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "cdna.all" not in result.stdout
     assert "transcripts_from_genome.py" not in result.stdout
@@ -410,10 +414,10 @@ def test_dry_run_mytranscripts_ignores_ensembl_cdna(dry_run, synthetic_dir, inpu
 
 @pytest.mark.parametrize("config, score_option", [
     ([], "--score 0.95 "),
-    (["mirna_db_evidence_score_threshold="], ""),
+    (["mirna_min_score="], ""),
 ])
 def test_dry_run_mirna_score_threshold(dry_run, config, score_option):
-    """An empty mirna_db_evidence_score_threshold leaves the --score option out instead of giving it no value."""
+    """An empty mirna_min_score leaves the --score option out instead of giving it no value."""
     result = dry_run("ensembl", *config)
     assert result.returncode == 0, result.stdout + result.stderr
     command = planned_command(result.stdout, "filter_mirna_bs.py")
@@ -421,10 +425,10 @@ def test_dry_run_mirna_score_threshold(dry_run, config, score_option):
 
 
 def test_dry_run_mirna_score_threshold_missing(dry_run, tmp_path):
-    """A species config without mirna_db_evidence_score_threshold gave --score None."""
+    """A species config without mirna_min_score gave --score None."""
     species_config = os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml")
     with open(species_config) as h:
-        lines = [line for line in h if not line.startswith("mirna_db_evidence_score_threshold:")]
+        lines = [line for line in h if not line.startswith("mirna_min_score:")]
     configfile = tmp_path / "config.yaml"
     configfile.write_text("".join(lines))
     # The species Snakefile loads its own config.yaml, which has the key, so include the generic one directly
@@ -474,7 +478,7 @@ def test_dry_run_reactome_missing(dry_run, tmp_path):
     """A species config without the reactome key has the Reactome layer left out with a warning, instead of a KeyError."""
     species_config = os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml")
     with open(species_config) as h:
-        lines = [line for line in h if not line.startswith("reactome:")]
+        lines = [line for line in h if not line.startswith("reactome_pathways:")]
     configfile = tmp_path / "config.yaml"
     configfile.write_text("".join(lines))
     # The species Snakefile loads its own config.yaml, which has the key, so include the generic one directly
@@ -506,7 +510,7 @@ def test_dry_run_downloads_the_biomart_table_once(dry_run, tmp_path, synthetic_d
     Without biomart_table, one job saves the BioMart table of the release in the config and both layers
     read it. The GTF URL goes with it, so its release can be compared with the one BioMart serves.
     """
-    config = [f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}"] if database == "mytranscripts" else []
+    config = [f"isoforms={synthetic_dir / 'ensembl_cdna.fa'}"] if database == "mytranscripts" else []
     result = dry_run(database, *config)
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["get_biomart_table"] == 1
@@ -532,8 +536,8 @@ def test_dry_run_downloads_one_at_a_time_and_try_again(dry_run, tmp_path, synthe
     run at a time instead of all of them at once. Each wget and curl tries again when the server refuses the
     connection or is busy, instead of stopping the run (ftp.ebi.ac.uk refused about half of them on 4 Dec 2026).
     """
-    config = [f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}"] if database == "mytranscripts" else []
-    result = dry_run(database, *config, f"shared_dir={tmp_path / 'shared'}")
+    config = [f"isoforms={synthetic_dir / 'ensembl_cdna.fa'}"] if database == "mytranscripts" else []
+    result = dry_run(database, *config, f"shareddir={tmp_path / 'shared'}")
     assert result.returncode == 0, result.stdout + result.stderr
     downloads = {rule: job for rule, job in planned_jobs(result.stdout)
                  if re.search(r"\b(wget|curl)\b|save_biomart_tables\.py", job)}
@@ -566,16 +570,43 @@ def test_dry_run_biomart_host_missing(dry_run, tmp_path):
     assert "--biomart_host www.ensembl.org --biomart_dataset" in planned_command(result.stdout, "save_biomart_tables.py")
 
 
-@pytest.mark.parametrize("option", ["fasta_cdna", "gtf_cdna"])
-def test_dry_run_mytranscripts_fastq(dry_run, tmp_path, option):
-    """FASTQ transcripts stop the run while the job graph is built, with a hint to convert them, before any job runs."""
+def test_dry_run_mytranscripts_fastq(dry_run, tmp_path):
+    """FASTQ isoforms stop the run while the job graph is built, with a hint to convert them, before any job runs."""
     fastq = tmp_path / "isoforms.fastq"
     fastq.write_text("@PB.1.1\nACGT\n+\nIIII\n")
-    result = dry_run("mytranscripts", f"{option}={fastq}")
+    result = dry_run("mytranscripts", f"isoforms={fastq}")
     assert result.returncode != 0
-    assert f"ERROR: File '{fastq}' looks like a FASTQ (starts with '@')" in result.stdout + result.stderr
-    assert f"seqtk seq -a {fastq} > transcripts.fasta" in result.stdout + result.stderr
+    assert f"ERROR: The isoforms file '{fastq}' looks like a FASTQ (starts with '@')" in result.stdout + result.stderr
+    assert f"seqtk seq -a {fastq} > isoforms.fasta" in result.stdout + result.stderr
     assert "Job stats:" not in result.stdout
+
+
+@pytest.mark.parametrize("filename, text, sqanti_option", [
+    ("isoforms.txt", "1\tPacBio\texon\t101\t200\t.\t+\t.\ttranscript_id \"PB.1.1\"; gene_id \"PB.1\";\n", False),
+    ("isoforms.gtf", "# made by my assembler\n\n1\tPacBio\texon\t101\t200\t.\t+\t.\ttranscript_id \"PB.1.1\"; gene_id \"PB.1\";\n", False),
+    ("isoforms.txt", ">PB.1.1\nACGT\n", True),
+    ("isoforms.gtf", ">PB.1.1\nACGT\n", True),
+])
+def test_dry_run_isoforms_format_comes_from_the_file(dry_run, tmp_path, filename, text, sqanti_option):
+    """One key for the isoforms: the first line of the file says whether it is a GTF or a FASTA, not its name."""
+    isoforms = tmp_path / filename
+    isoforms.write_text(text)
+    result = dry_run("mytranscripts", f"isoforms={isoforms}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    jobs = job_counts(result.stdout)
+    assert ("run_gmap_index" in jobs) == sqanti_option
+    assert (" --fasta" in " ".join(result.stdout.split()).split("sqanti3_qc.py ")[1].split(" &> ")[0]) == sqanti_option
+    assert ("isoforms_genome_names.gtf" in result.stdout) != sqanti_option
+
+
+@pytest.mark.parametrize("config", [["isoforms={folder}/missing.gtf"], []])
+def test_dry_run_mytranscripts_needs_the_isoforms(dry_run, tmp_path, config):
+    """A long-read run without the isoforms, or with a file that is not there, stops before any job."""
+    result = dry_run("mytranscripts", *[pair.format(folder=tmp_path) for pair in config])
+    assert result.returncode != 0
+    output = result.stdout + result.stderr
+    assert ("ERROR: Could not read the isoforms file" if config else "ERROR: A run that annotates your isoforms needs them") in output
+    assert "Job stats:" not in output
 
 
 @pytest.mark.parametrize("config, cache_option", [
@@ -595,7 +626,7 @@ def test_dry_run_nls_cache_toggle(dry_run, tmp_path, config, cache_option):
 
 @pytest.mark.parametrize("config, scratch_option", [
     ([], '--scratch_dir "" '),
-    (["scratch_dir=/local/scratch"], '--scratch_dir "/local/scratch" '),
+    (["scratch=/local/scratch"], '--scratch_dir "/local/scratch" '),
 ])
 def test_dry_run_repeatmasker_scratch(dry_run, config, scratch_option):
     """RepeatMasker works in a folder made by scratch_dir.py, in scratch_dir when it is given, not in the output folder."""
@@ -607,7 +638,7 @@ def test_dry_run_repeatmasker_scratch(dry_run, config, scratch_option):
 
 def test_dry_run_works_outside_the_install_folder(dry_run, tmp_path):
     """Snakemake works in the run folder, so the rules call the scripts and InterProScan by their full path."""
-    result = dry_run("ensembl", "scratch_dir=/local/scratch")
+    result = dry_run("ensembl", "scratch=/local/scratch")
     assert result.returncode == 0, result.stdout + result.stderr
     assert planned_command(result.stdout, "layer_go.py").startswith(f"{ISOANNOT_DIR}/scripts/layer_go.py ")
     interproscan = next(" ".join(block.split()) for block in result.stdout.split("\n\n") if "interproscan.sh" in block)
@@ -623,7 +654,7 @@ def test_dry_run_downloads_go_to_the_shared_folder(dry_run, tmp_path):
     stay apart. What IsoAnnot computes from a download stays in the run folder.
     """
     shared = tmp_path / "shared"
-    result = dry_run("refseq", f"shared_dir={shared}")
+    result = dry_run("refseq", f"shareddir={shared}")
     assert result.returncode == 0, result.stdout + result.stderr
     planned = " ".join(result.stdout.split())
     species = f"{shared}/references/Hsapiens"
@@ -650,7 +681,7 @@ def test_dry_run_downloads_go_to_the_shared_folder(dry_run, tmp_path):
 
 def test_dry_run_an_address_without_release_has_a_plain_folder(dry_run, tmp_path):
     shared = tmp_path / "shared"
-    result = dry_run("ensembl", f"shared_dir={shared}", "ensembl_gtf=https://host/p/Homo_sapiens.GRCh38.115.chr.gtf.gz")
+    result = dry_run("ensembl", f"shareddir={shared}", "ensembl_gtf=https://host/p/Homo_sapiens.GRCh38.115.chr.gtf.gz")
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"{shared}/references/Hsapiens/ensembl/Homo_sapiens.GRCh38.115.chr.gtf.gz" in result.stdout
 
@@ -667,7 +698,7 @@ def test_dry_run_stops_on_a_shared_file_from_another_address(dry_run, tmp_path, 
     ensembl_dir.mkdir(parents=True)
     (ensembl_dir / "Homo_sapiens.GRCh38.115.chr.gtf.gz").write_text("")
     (ensembl_dir / "downloaded_from.tsv").write_text(f"Homo_sapiens.GRCh38.115.chr.gtf.gz\t{recorded_address}\t2026-12-02\n")
-    result = dry_run("ensembl", f"shared_dir={tmp_path / 'shared'}")
+    result = dry_run("ensembl", f"shareddir={tmp_path / 'shared'}")
     if stops:
         assert result.returncode != 0
         assert (f"{ensembl_dir}/Homo_sapiens.GRCh38.115.chr.gtf.gz is in the shared folder, but it was downloaded from "
@@ -688,7 +719,7 @@ def test_dry_run_sources_of_each_mode(dry_run, tmp_path, synthetic_dir, database
     What the select functions of each mode answer: the Ensembl genome, NCBI's chr2acc, and the proteins and
     GTFs of both databases. Only refseq mode gives chr2acc to the exons layer.
     """
-    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    config = [f"isoforms={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
     result = dry_run(database, *config)
     assert result.returncode == 0, result.stdout + result.stderr
     ensembl_dir = re.escape(str(tmp_path / "data" / "Hsapiens" / "config" / "ensembl"))
@@ -736,8 +767,8 @@ def test_dry_run_custom_annotation_without_features(dry_run, tmp_path, synthetic
     """
     custom = tmp_path / "my_annotation.gff3"
     custom.write_text(open(synthetic_dir / "ensembl.gtf").read().replace("ENS", "MY") if text == "gene_models" else text)
-    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
-    result = dry_run(database, *config, f"custom_annotation={custom}")
+    config = [f"isoforms={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    result = dry_run(database, *config, f"annotation={custom}")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert "layer_custom_features" not in jobs
@@ -752,7 +783,7 @@ def test_dry_run_custom_annotation_without_features(dry_run, tmp_path, synthetic
 
 def test_dry_run_custom_annotation_that_does_not_exist(dry_run, tmp_path):
     """The custom annotation is read while the job graph is built, so a wrong path stops the run there with its name."""
-    result = dry_run("ensembl", f"custom_annotation={tmp_path}/typo.gff3")
+    result = dry_run("ensembl", f"annotation={tmp_path}/typo.gff3")
     assert result.returncode != 0
     assert f"ERROR: The custom annotation {tmp_path}/typo.gff3 does not exist." in result.stdout + result.stderr
     assert "Job stats:" not in result.stdout
@@ -761,20 +792,20 @@ def test_dry_run_custom_annotation_that_does_not_exist(dry_run, tmp_path):
 @pytest.mark.parametrize("database", ["ensembl", "refseq", "mytranscripts"])
 def test_dry_run_custom_annotation(dry_run, tmp_path, database):
     """
-    custom_annotation adds the layer of the user's features in the three modes. Its transcript features go
+    annotation adds the layer of the user's features in the three modes. Its transcript features go
     to the transcript block of the final GFF3 and its protein features to the protein block. Without the
     key the rule does not run.
     """
     custom = tmp_path / "my_features.gff3"
     custom.write_text(FEATURE_LINE)
-    config = [f"gtf_cdna={custom}"] if database == "mytranscripts" else []
+    config = [f"isoforms={custom}"] if database == "mytranscripts" else []
 
     result = dry_run(database, *config)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "layer_custom_features" not in job_counts(result.stdout)
     assert "layer_custom" not in result.stdout
 
-    result = dry_run(database, *config, f"custom_annotation={custom}")
+    result = dry_run(database, *config, f"annotation={custom}")
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["layer_custom_features"] == 1
     layers = f"{tmp_path}/data/Hsapiens/output/{database}/layers"
@@ -798,18 +829,18 @@ def test_dry_run_custom_annotation(dry_run, tmp_path, database):
 @pytest.mark.parametrize("form", ["commas", "yaml_list"])
 def test_dry_run_several_custom_annotation_files(dry_run, tmp_path, synthetic_dir, form):
     """
-    custom_annotation takes several files: separated by commas after --config, or as a list in a config file.
+    annotation takes several files: separated by commas after --config, or as a list in a config file.
     Both scripts that read the custom annotation get all of them, and the record of the run lists each one.
     """
     genes, features = synthetic_dir / "ensembl.gtf", tmp_path / "my_features.gff3"
     features.write_text("1\tmy_exp\tm6A_site\t1100\t1100\t.\t+\t.\tID=m6A_1\n")
-    config = [f"gtf_cdna={genes}"]
+    config = [f"isoforms={genes}"]
     if form == "commas":
-        result = dry_run("mytranscripts", *config, f"custom_annotation={genes},{features}")
+        result = dry_run("mytranscripts", *config, f"annotation={genes},{features}")
     else:
         configfile = tmp_path / "config.yaml"
         with open(os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml")) as handle:
-            configfile.write_text(handle.read() + f"\ncustom_annotation:\n  - {genes}\n  - {features}\n")
+            configfile.write_text(handle.read() + f"\nannotation:\n  - {genes}\n  - {features}\n")
         result = dry_run("mytranscripts", *config, configfile=str(configfile))
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"custom_gene_models.py --custom_annotation {genes} {features} --genome_fasta " in planned_command(result.stdout, "custom_gene_models.py")
@@ -823,7 +854,7 @@ def test_dry_run_isoform_gtf_gets_the_names_of_the_genome(dry_run, tmp_path, syn
     """
     config_dir = f"{tmp_path}/data/Hsapiens/config"
     user_gtf = synthetic_dir / "ensembl.gtf"
-    result = dry_run("mytranscripts", f"gtf_cdna={user_gtf}")
+    result = dry_run("mytranscripts", f"isoforms={user_gtf}")
     assert result.returncode == 0, result.stdout + result.stderr
     assert (f"--user_input {user_gtf} " in planned_command(result.stdout, "check_chromosomes.py")
             and f"--chr_ref {config_dir}/chromosome_names.tsv --output_gtf {config_dir}/isoforms_genome_names.gtf --output_left_out "
@@ -831,7 +862,7 @@ def test_dry_run_isoform_gtf_gets_the_names_of_the_genome(dry_run, tmp_path, syn
     assert f"sqanti3_qc.py --isoforms {config_dir}/isoforms_genome_names.gtf --refGTF " in " ".join(result.stdout.split())
 
     user_fasta = synthetic_dir / "ensembl_cdna.fa"
-    result = dry_run("mytranscripts", f"fasta_cdna={user_fasta}")
+    result = dry_run("mytranscripts", f"isoforms={user_fasta}")
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"--chr_ref {config_dir}/chromosome_names.tsv 2> " in planned_command(result.stdout, "check_chromosomes.py")
     assert "isoforms_genome_names" not in result.stdout
@@ -870,7 +901,7 @@ def test_dry_run_plans_of_the_three_modes_are_unchanged(dry_run, tmp_path, synth
     fixtures/dry_run_plans. After a change that is meant to alter them, write them again with
     ISOANNOT_UPDATE_PLANS=1 and check the difference with git diff.
     """
-    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    config = [f"isoforms={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
     result = dry_run(database, *config)
     assert result.returncode == 0, result.stdout + result.stderr
     plan = normalised_plan(result.stdout, tmp_path)
@@ -893,7 +924,7 @@ def test_dry_run_custom_annotation_on_top_of_the_databases(dry_run, tmp_path, sy
     """
     custom = tmp_path / "my_annotation.gtf"
     custom.write_text(open(synthetic_dir / "ensembl.gtf").read() + FEATURE_LINE)
-    result = dry_run("mytranscripts", f"gtf_cdna={custom}", f"custom_annotation={custom}")
+    result = dry_run("mytranscripts", f"isoforms={custom}", f"annotation={custom}")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert jobs["prepare_custom_annotation"] == 1 and jobs["merge_reference_gtfs"] == 1
@@ -919,10 +950,10 @@ def test_dry_run_custom_annotation_on_top_of_the_databases(dry_run, tmp_path, sy
 def test_dry_run_long_read_orfs_go_to_the_uniprot_step(dry_run, tmp_path, synthetic_dir, anchor):
     """
     A long-read run with both databases places UniProt entries through the ORFs that SQANTI3 predicts, unless
-    uniprot_anchor=links asks for the output of v0.9.3. The second script takes the match table with the default,
+    uniprot_match=links asks for the output of v0.9.3. The second script takes the match table with the default,
     for the ORFs that get no features through their match.
     """
-    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", f"uniprot_anchor={anchor}")
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl.gtf'}", f"uniprot_match={anchor}")
     assert result.returncode == 0, result.stdout + result.stderr
     output = f"{tmp_path}/data/Hsapiens/output/mytranscripts"
     match_table = f"{tmp_path}/data/Hsapiens/config/uniprot/uniprot_protein_match.tsv"
@@ -938,9 +969,9 @@ def test_dry_run_long_read_orfs_go_to_the_uniprot_step(dry_run, tmp_path, synthe
 @pytest.fixture
 def dry_run_no_database(dry_run, synthetic_dir):
     """Dry run of a species without a configuration (custom), with the files of the synthetic dataset as the user's."""
-    def _run(*config, files=("genome_fasta", "custom_annotation", "gtf_cdna"), configfile=None, species="custom"):
-        given = {"genome_fasta": synthetic_dir / "genome.fa", "custom_annotation": synthetic_dir / "ensembl.gtf",
-                 "gtf_cdna": synthetic_dir / "ensembl.gtf"}
+    def _run(*config, files=("genome", "annotation", "isoforms"), configfile=None, species="custom"):
+        given = {"genome": synthetic_dir / "genome.fa", "annotation": synthetic_dir / "ensembl.gtf",
+                 "isoforms": synthetic_dir / "ensembl.gtf"}
         return dry_run("mytranscripts", *[f"{key}={given[key]}" for key in files], *config,
                        configfile=configfile, species=species)
     return _run
@@ -983,9 +1014,9 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
     assert warnings == [
         "WARNING: The GO layer is left out: it reads a table of genes and GO terms, and the configuration has no "
         "biomart_dataset (the BioMart dataset of the species) and no biomart_table (a table on disk).",
-        "WARNING: The Reactome layer is left out: the configuration has no reactome (the address of the Reactome file of pathways).",
+        "WARNING: The Reactome layer is left out: the configuration has no reactome_pathways (the address of the Reactome file of pathways).",
         "WARNING: The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no "
-        "mirna_regions_to_use, mirwalk_urls, rna_fasta_mirwalk, gtf_mirwalk, refseq_chr_accessions.",
+        "mirna_regions, mirna_mirwalk_sites, mirna_refseq_rna, mirna_refseq_gtf, refseq_chromosome_names.",
         "WARNING: The UniProt and PhosphoSitePlus layer is left out: the configuration has no uniprot_fasta and "
         "uniprot_dat (the addresses or the files of the UniProt proteome of the species).",
         "WARNING: The RepeatMasker layer is left out: RepeatMasker needs the species (--scientific_name, or scientific_name: a name that Dfam "
@@ -998,7 +1029,7 @@ def test_dry_run_no_database_with_features(dry_run_no_database, tmp_path, synthe
     """A run with no database whose annotation also has features: the layer gets the gene models and no database annotation."""
     features = tmp_path / "my_features.gff3"
     features.write_text(FEATURE_LINE)
-    result = dry_run_no_database(f"custom_annotation={synthetic_dir / 'ensembl.gtf'},{features}", files=("genome_fasta", "gtf_cdna"))
+    result = dry_run_no_database(f"annotation={synthetic_dir / 'ensembl.gtf'},{features}", files=("genome", "isoforms"))
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["layer_custom_features"] == 1
     layer = planned_command(result.stdout, "layer_custom_features.py")
@@ -1009,7 +1040,7 @@ def test_dry_run_no_database_with_features(dry_run_no_database, tmp_path, synthe
 
 def test_dry_run_no_database_fasta_input(dry_run_no_database, tmp_path, synthetic_dir):
     """Isoforms given as a FASTA: the GMAP index of the user's genome is not kept in the folder of the Ensembl files."""
-    result = dry_run_no_database(f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}", files=("genome_fasta", "custom_annotation"))
+    result = dry_run_no_database(f"isoforms={synthetic_dir / 'ensembl_cdna.fa'}", files=("genome", "annotation"))
     assert result.returncode == 0, result.stdout + result.stderr
     commands = " ".join(result.stdout.split())
     assert f"gmap_build -D {tmp_path}/data/Custom/config/genome -d gmap_index {synthetic_dir / 'genome.fa'} " in commands
@@ -1026,8 +1057,8 @@ def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, 
     configfile.write_text("scientific_name: Danio rerio\n"
                           "uniprot_fasta:\n  - https://host/p/UP1_7955.fasta.gz\n"
                           "uniprot_dat:\n  - https://host/p/UP1_7955.dat.gz\n"
-                          "reactome: https://host/p/Ensembl2Reactome.txt\n"
-                          'mirna_regions_to_use: ["3UTR"]\n')
+                          "reactome_pathways: https://host/p/Ensembl2Reactome.txt\n"
+                          'mirna_regions: ["3UTR"]\n')
     result = dry_run_no_database(configfile=str(configfile))
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
@@ -1067,7 +1098,7 @@ def hsapiens_config_without(tmp_path, prefixes, keys="removed", database="mytran
     return str(snakefile), str(configfile)
 
 
-# The two addresses of the RefSeq database. NCBI's table of chromosome names (refseq_chr_accessions) is not one of them
+# The two addresses of the RefSeq database. NCBI's table of chromosome names (refseq_chromosome_names) is not one of them
 REFSEQ_DATABASE = ("refseq_gtf", "refseq_proteins")
 
 
@@ -1080,7 +1111,7 @@ def test_dry_run_only_ensembl(dry_run, tmp_path, synthetic_dir, keys):
     without a value (refseq_gtf:) plan the same run as no RefSeq keys.
     """
     snakefile, configfile = hsapiens_config_without(tmp_path, ("refseq_",), keys)
-    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", snakefile=snakefile, configfile=configfile)
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl.gtf'}", snakefile=snakefile, configfile=configfile)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert not [rule for rule in jobs if "refseq" in rule or "mirwalk" in rule or "mirna" in rule]
@@ -1095,7 +1126,7 @@ def test_dry_run_only_ensembl(dry_run, tmp_path, synthetic_dir, keys):
             f"--extra_gtf {output}/sqanti_corrected.cds.gff3 &> ") in coordinates
     assert f"--ensembl_fasta {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa --refseq_fasta --ensembl_gtf " in planned_command(result.stdout, "parse_protein_databases.py")
     assert [line for line in result.stderr.splitlines() if line.startswith("WARNING")] == [
-        "WARNING: The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no refseq_chr_accessions."]
+        "WARNING: The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no refseq_chromosome_names."]
 
 
 @pytest.mark.parametrize("keys", ["removed", "empty"])
@@ -1106,7 +1137,7 @@ def test_dry_run_only_ensembl_keeps_the_mirna_layer(dry_run, tmp_path, synthetic
     is kept. Nothing else of RefSeq is downloaded.
     """
     snakefile, configfile = hsapiens_config_without(tmp_path, REFSEQ_DATABASE, keys)
-    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", snakefile=snakefile, configfile=configfile)
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl.gtf'}", snakefile=snakefile, configfile=configfile)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert [rule for rule in jobs if "refseq" in rule] == ["get_refseq_acc"]
@@ -1130,7 +1161,7 @@ def test_dry_run_only_refseq(dry_run, tmp_path, synthetic_dir, keys):
     """
     snakefile, configfile = hsapiens_config_without(tmp_path, ("ensembl_",), keys)
     genome = synthetic_dir / "genome.fa"
-    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", f"genome_fasta={genome}",
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl.gtf'}", f"genome={genome}",
                      snakefile=snakefile, configfile=configfile)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
@@ -1164,7 +1195,7 @@ def test_dry_run_only_refseq_without_biomart(dry_run, tmp_path, synthetic_dir, c
     snakefile, configfile = hsapiens_config_without(tmp_path, ("ensembl_", "biomart_"))
     table = tmp_path / "genes_and_go.tsv"
     table.write_text("Gene stable ID\tGene name\tGO term accession\tGO term name\tGO domain\n")
-    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", f"genome_fasta={synthetic_dir / 'genome.fa'}",
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl.gtf'}", f"genome={synthetic_dir / 'genome.fa'}",
                      *[value.replace("TABLE", str(table)) for value in config], snakefile=snakefile, configfile=configfile)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
@@ -1189,7 +1220,7 @@ def test_dry_run_no_database_with_a_table_of_the_user(dry_run_no_database, tmp_p
     """
     table = tmp_path / "genes_and_go.tsv"
     table.write_text("Gene stable ID\tGO term accession\tGO term name\tGO domain\n")
-    asked = [f"biomart_table={table}", "reactome=https://host/p/Ensembl2Reactome.txt"]
+    asked = [f"biomart_table={table}", "reactome_pathways=https://host/p/Ensembl2Reactome.txt"]
     result = dry_run_no_database(*asked)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
@@ -1212,7 +1243,7 @@ def test_dry_run_table_of_chromosome_names_of_the_user(dry_run, tmp_path, synthe
     """chromosome_names: the table of the user is joined with NCBI's in the table of the run, in the three modes."""
     table = tmp_path / "names.tsv"
     table.write_text("1\tChr01\n")
-    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    config = [f"isoforms={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
     result = dry_run(database, f"chromosome_names={table}", *config)
     assert result.returncode == 0, result.stdout + result.stderr
     config_dir = f"{tmp_path}/data/Hsapiens/config"
@@ -1224,7 +1255,7 @@ def test_dry_run_only_refseq_fasta_input(dry_run, tmp_path, synthetic_dir):
     """Isoforms given as a FASTA in a run with RefSeq only: the GMAP index is built from the user's genome, in its own folder."""
     snakefile, configfile = hsapiens_config_without(tmp_path, ("ensembl_",), "empty")
     genome = synthetic_dir / "genome.fa"
-    result = dry_run("mytranscripts", f"fasta_cdna={synthetic_dir / 'ensembl_cdna.fa'}", f"genome_fasta={genome}",
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl_cdna.fa'}", f"genome={genome}",
                      snakefile=snakefile, configfile=configfile)
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["run_gmap_index"] == 1
@@ -1236,14 +1267,14 @@ def test_dry_run_only_refseq_fasta_input(dry_run, tmp_path, synthetic_dir):
 
 
 @pytest.mark.parametrize("files, config, message", [
-    (("custom_annotation", "gtf_cdna"), [],
-     "ERROR: The run does not use the Ensembl database, so it needs the genome of the species: --genome genome.fa, or --config genome_fasta=/abs/genome.fa"),
-    (("genome_fasta", "gtf_cdna"), [],
+    (("annotation", "isoforms"), [],
+     "ERROR: The run does not use the Ensembl database, so it needs the genome of the species: --genome genome.fa, or --config genome=/abs/genome.fa"),
+    (("genome", "isoforms"), [],
      "so it needs your annotation of the species as the reference"),
-    (("custom_annotation", "gtf_cdna"), ["genome_fasta=/data/genome.fa.gz"],
-     "ERROR: genome_fasta has to be a plain FASTA, because SQANTI3 does not read a gzipped genome."),
-    (("genome_fasta", "custom_annotation", "gtf_cdna"), ["ensembl_gtf=https://host/p/annotation.gtf.gz"],
-     "ERROR: The configuration has ensembl_gtf but not ensembl_reference, ensembl_proteins."),
+    (("annotation", "isoforms"), ["genome=/data/genome.fa.gz"],
+     "ERROR: genome has to be a plain FASTA, because SQANTI3 does not read a gzipped genome."),
+    (("genome", "annotation", "isoforms"), ["ensembl_gtf=https://host/p/annotation.gtf.gz"],
+     "ERROR: The configuration has ensembl_gtf but not ensembl_genome, ensembl_proteins."),
 ])
 def test_dry_run_no_database_missing_input(dry_run_no_database, files, config, message):
     """What a run with no database needs is asked for while the job graph is built, before any job runs."""
@@ -1255,7 +1286,7 @@ def test_dry_run_no_database_missing_input(dry_run_no_database, files, config, m
 
 def test_dry_run_empty_database_keys_on_the_command_line(dry_run, synthetic_dir):
     """--config refseq_gtf= switches RefSeq off as the empty keys of a YAML do."""
-    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", "refseq_chr_accessions=", "refseq_gtf=",
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl.gtf'}", "refseq_chromosome_names=", "refseq_gtf=",
                      "refseq_proteins=")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
@@ -1265,7 +1296,7 @@ def test_dry_run_empty_database_keys_on_the_command_line(dry_run, synthetic_dir)
 
 def test_dry_run_some_empty_database_keys_stop(dry_run, synthetic_dir):
     """A database with only some of its keys empty is a mistake, and the message names the keys."""
-    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", "refseq_gtf=")
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl.gtf'}", "refseq_gtf=")
     assert result.returncode != 0
     assert ("ERROR: The configuration has refseq_proteins but not refseq_gtf. Give all the refseq "
             "addresses of the species, or none of them.") in " ".join((result.stdout + result.stderr).split())
@@ -1274,9 +1305,9 @@ def test_dry_run_some_empty_database_keys_stop(dry_run, synthetic_dir):
 
 def test_dry_run_refseq_without_the_table_of_ncbi_stops(dry_run, synthetic_dir):
     """The RefSeq annotation is read with NCBI's table of chromosomes, so a run with RefSeq and without it stops at the start."""
-    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", "refseq_chr_accessions=")
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl.gtf'}", "refseq_chromosome_names=")
     assert result.returncode != 0
-    assert "ERROR: The configuration has the RefSeq addresses but no refseq_chr_accessions" in result.stdout + result.stderr
+    assert "ERROR: The configuration has the RefSeq addresses but no refseq_chromosome_names" in result.stdout + result.stderr
     assert "Job stats:" not in result.stdout
 
 
@@ -1289,7 +1320,7 @@ def test_dry_run_utrsite_lineage(dry_run, synthetic_dir, database):
     layer_utrscan.py gets the lineage of the species config, so the UTRsite motifs of other organisms are left
     out. utrscan_taxon_filter=False keeps them, with no warning, and --config can give another lineage.
     """
-    config = [f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
+    config = [f"isoforms={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
     result = dry_run(database, *config)
     assert result.returncode == 0, result.stdout + result.stderr
     assert " --lineage 2759 33208 7742 40674 --output " in planned_command(result.stdout, "layer_utrscan.py")
@@ -1322,9 +1353,9 @@ def test_dry_run_no_database_utrsite_lineage(dry_run_no_database):
 
 
 def test_dry_run_genome_fasta_with_ensembl_stops(dry_run, synthetic_dir):
-    result = dry_run("mytranscripts", f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", f"genome_fasta={synthetic_dir / 'genome.fa'}")
+    result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl.gtf'}", f"genome={synthetic_dir / 'genome.fa'}")
     assert result.returncode != 0
-    assert "ERROR: genome_fasta is for runs without the Ensembl database." in result.stdout + result.stderr
+    assert "ERROR: genome is for runs without the Ensembl database." in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("keys, names_table", [(("refseq_",), False), (REFSEQ_DATABASE, True)])
@@ -1355,7 +1386,7 @@ def test_dry_run_ensembl_mode_without_refseq(dry_run, tmp_path, keys, names_tabl
     assert " --db ensembl --biomart_table " in planned_command(result.stdout, "layer_go.py")
     warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
     assert warnings == ([] if names_table else [
-        "WARNING: The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no refseq_chr_accessions."])
+        "WARNING: The miRNA layer is left out: miRWalk gives its sites on RefSeq mRNAs, and the configuration has no refseq_chromosome_names."])
 
 
 def test_dry_run_refseq_mode_without_ensembl(dry_run, tmp_path, synthetic_dir):
@@ -1366,7 +1397,7 @@ def test_dry_run_refseq_mode_without_ensembl(dry_run, tmp_path, synthetic_dir):
     """
     snakefile, configfile = hsapiens_config_without(tmp_path, ("ensembl_",), database="refseq")
     genome = synthetic_dir / "genome.fa"
-    result = dry_run("refseq", f"genome_fasta={genome}", snakefile=snakefile, configfile=configfile)
+    result = dry_run("refseq", f"genome={genome}", snakefile=snakefile, configfile=configfile)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert not [rule for rule in jobs if "ensembl" in rule]
@@ -1392,16 +1423,16 @@ def test_dry_run_refseq_mode_without_ensembl(dry_run, tmp_path, synthetic_dir):
 @pytest.mark.parametrize("database, removed, config, message", [
     ("ensembl", ("ensembl_",), [],
      "ERROR: This run annotates the transcripts of ensembl, and the configuration of the species has no "
-     "ensembl_reference, ensembl_gtf, ensembl_proteins. Only a run with isoforms (--isoforms) runs without a database."),
+     "ensembl_genome, ensembl_gtf, ensembl_proteins. Only a run with isoforms (--isoforms) runs without a database."),
     ("refseq", ("refseq_",), [],
      "ERROR: This run annotates the transcripts of refseq, and the configuration of the species has no "
      "refseq_gtf, refseq_proteins. Only a run with isoforms (--isoforms) runs without a database."),
     ("refseq", ("ensembl_",), [],
      "ERROR: The run does not use the Ensembl database, so it needs the genome of the species: --genome genome.fa"),
     ("refseq", ("ensembl_gtf",), [],
-     "ERROR: The configuration has ensembl_reference, ensembl_proteins but not ensembl_gtf."),
+     "ERROR: The configuration has ensembl_genome, ensembl_proteins but not ensembl_gtf."),
     ("ensembl", ("refseq_chr",), [],
-     "ERROR: The configuration has the RefSeq addresses but no refseq_chr_accessions"),
+     "ERROR: The configuration has the RefSeq addresses but no refseq_chromosome_names"),
 ])
 def test_dry_run_reference_modes_say_what_is_missing(dry_run, tmp_path, database, removed, config, message):
     """A reference mode needs its own database, and a run without the Ensembl genome needs the genome of the user."""
@@ -1458,7 +1489,7 @@ def test_one_database_leaves_the_other_out(dry_run_of_a_run):
 
 def test_isoforms_use_the_databases_of_the_species(dry_run_of_a_run, tmp_path, synthetic_dir):
     """With isoforms and no --databases, the run uses the databases of the species, and Ensembl is the main one."""
-    result = dry_run_of_a_run(f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}")
+    result = dry_run_of_a_run(f"isoforms={synthetic_dir / 'ensembl.gtf'}")
     assert result.returncode == 0, result.stdout + result.stderr
     config_dir = f"{tmp_path}/data/Hsapiens/config"
     assert f"--refGTF {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf " in " ".join(result.stdout.split())
@@ -1472,7 +1503,7 @@ def test_refseq_first_is_the_reference_of_the_isoforms(dry_run_of_a_run, tmp_pat
     chromosome names of the genome, which is still the Ensembl one. GO and Reactome look for the gene by its name,
     as RefSeq gene IDs are gene names, and the Ensembl proteins are still used for the protein IDs.
     """
-    result = dry_run_of_a_run(f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}", "databases=refseq,ensembl")
+    result = dry_run_of_a_run(f"isoforms={synthetic_dir / 'ensembl.gtf'}", "databases=refseq,ensembl")
     assert result.returncode == 0, result.stdout + result.stderr
     config_dir = f"{tmp_path}/data/Hsapiens/config"
     genome = f"{config_dir}/ensembl/Homo_sapiens.GRCh38.dna.primary_assembly.fa"
@@ -1488,12 +1519,12 @@ def test_refseq_first_is_the_reference_of_the_isoforms(dry_run_of_a_run, tmp_pat
 
 def test_databases_none_needs_the_files_of_the_user(dry_run_of_a_run, synthetic_dir):
     """--databases none on a species with databases is the run with only the files of the user."""
-    isoforms = f"gtf_cdna={synthetic_dir / 'ensembl.gtf'}"
+    isoforms = f"isoforms={synthetic_dir / 'ensembl.gtf'}"
     result = dry_run_of_a_run(isoforms, "databases=none")
     assert result.returncode != 0
     assert "ERROR: The run uses no database" in result.stdout + result.stderr
-    result = dry_run_of_a_run(isoforms, "databases=none", f"genome_fasta={synthetic_dir / 'genome.fa'}",
-                              f"custom_annotation={synthetic_dir / 'ensembl.gtf'}")
+    result = dry_run_of_a_run(isoforms, "databases=none", f"genome={synthetic_dir / 'genome.fa'}",
+                              f"annotation={synthetic_dir / 'ensembl.gtf'}")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert "prepare_ensembl_gtf" not in jobs and "prepare_refseq_gtf" not in jobs
@@ -1505,4 +1536,4 @@ def test_database_without_addresses_stops(dry_run_no_database):
     result = dry_run_no_database("databases=ensembl")
     assert result.returncode != 0
     assert ("ERROR: The run asks for the ensembl database (--databases), and the configuration of the species does not "
-            "have its addresses: ensembl_reference, ensembl_gtf, ensembl_proteins.") in result.stdout + result.stderr
+            "have its addresses: ensembl_genome, ensembl_gtf, ensembl_proteins.") in result.stdout + result.stderr

@@ -86,8 +86,8 @@ def test_check_chromosome_consistency_log(tmp_path):
                         + exon_line("PB.3.1", 101, 200, chrom="SIRV1"))
     cmd = [SNAKEMAKE, "-p", "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_mytranscripts.smk"),
            "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
-           "--config", f"path_output={tmp_path}", "species=hsapiens", f"gtf_cdna={user_gtf}",
-           "ensembl_gtf=https://host/p/ref.gtf.gz", "ensembl_reference=https://host/p/genome.fa.gz",
+           "--config", f"outputdir={tmp_path}", "species=hsapiens", f"isoforms={user_gtf}",
+           "ensembl_gtf=https://host/p/ref.gtf.gz", "ensembl_genome=https://host/p/genome.fa.gz",
            "--directory", str(tmp_path), "--cores", "1", "--allowed-rules", "check_chromosome_consistency", "chromosome_names",
            "--nolock", "--drop-metadata", str(tmp_path / "data" / "Hsapiens" / "config" / "check_chromosomes.done")]
     result = subprocess.run(cmd, capture_output=True, text=True)

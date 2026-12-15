@@ -1,10 +1,10 @@
 # The configuration of a species that has no file in config/species/: a species that is not in Ensembl or
 # RefSeq, or a run that only uses your own files. IsoAnnot reads it when --species names a species without a
 # configuration, and such a run needs your files:
-#   --genome           the genome FASTA, not gzipped (config key genome_fasta)
+#   --genome           the genome FASTA, not gzipped (config key genome)
 #   --annotation       your annotation of the species, a GFF3 or a GTF. It can also hold features of your own.
-#                      Repeat the option for several files (config key custom_annotation, files separated by commas)
-#   --isoforms         the isoforms, as a GTF or a FASTA (config keys gtf_cdna and fasta_cdna)
+#                      Repeat the option for several files (config key annotation, files separated by commas)
+#   --isoforms         the isoforms, as a GTF or a FASTA (config key isoforms)
 #   --scientific_name  the scientific name (config key scientific_name)
 # To add what the species has (its UniProt proteome, the addresses of one database), copy the lines you need to a
 # file of your own, fill them in and give the file with --configfile: it is read after this one.

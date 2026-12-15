@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Layer with the user's own features (config key custom_annotation: one GFF3 or several).
+Layer with the user's own features (config key annotation: one GFF3 or several).
 
 Column 1 of each feature says where it is:
   1. a chromosome of the genome: the feature is written on every isoform that contains it;

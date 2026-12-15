@@ -9,7 +9,7 @@ main_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scrip
 sys.path.insert(0, main_path)
 
 CONFIG_DIR = os.path.join(os.path.dirname(main_path), "config")
-REFSEQ_KEYS = ["refseq_proteins", "refseq_gtf", "refseq_chr_accessions"]
+REFSEQ_KEYS = ["refseq_proteins", "refseq_gtf", "refseq_chromosome_names"]
 
 
 def read_config(species):
@@ -72,7 +72,7 @@ def test_only_arabidopsis_keeps_the_version_of_ensembl_ids():
 def test_drerio_refseq_is_grcz11():
     """The zebrafish configuration used the GRCz12tu RefSeq annotation with the GRCz11 Ensembl genome."""
     config = read_config("drerio")
-    assert "GRCz11" in os.path.basename(config["ensembl_reference"])
+    assert "GRCz11" in os.path.basename(config["ensembl_genome"])
     assert {assembly_folder(config[key]) for key in REFSEQ_KEYS} == {"GCF_000002035.6_GRCz11"}
 
 

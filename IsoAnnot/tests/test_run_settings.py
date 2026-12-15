@@ -6,9 +6,11 @@ import pytest
 main_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
 sys.path.insert(0, main_path)
 
-from run_settings import SKIPPABLE_LAYERS, STRUCTURAL_LAYERS, asked_databases, databases_in_config, run_databases, run_mode, skipped_layers
+import gzip
 
-ENSEMBL = {"ensembl_reference": "g.fa.gz", "ensembl_gtf": "a.gtf.gz", "ensembl_proteins": "p.fa.gz"}
+from run_settings import SKIPPABLE_LAYERS, STRUCTURAL_LAYERS, asked_databases, isoforms_format, databases_in_config, run_databases, run_mode, skipped_layers
+
+ENSEMBL = {"ensembl_genome": "g.fa.gz", "ensembl_gtf": "a.gtf.gz", "ensembl_proteins": "p.fa.gz"}
 REFSEQ = {"refseq_gtf": "r.gtf.gz", "refseq_proteins": "r.faa.gz"}
 BOTH = {**ENSEMBL, **REFSEQ}
 
@@ -70,7 +72,7 @@ def test_run_databases(config, mode, expected):
      "its addresses: refseq_gtf, refseq_proteins."),
     (REFSEQ, "ensembl",
      "ERROR: This run annotates the transcripts of ensembl, and the configuration of the species has no "
-     "ensembl_reference, ensembl_gtf, ensembl_proteins. Only a run with isoforms (--isoforms) runs without a database."),
+     "ensembl_genome, ensembl_gtf, ensembl_proteins. Only a run with isoforms (--isoforms) runs without a database."),
     ({**BOTH, "databases": "refseq,ensembl"}, "ensembl",
      "ERROR: This run annotates the transcripts of ensembl, so ensembl has to be the first database of --databases."),
 ])
@@ -79,7 +81,7 @@ def test_run_databases_stop(config, mode, message):
 
 
 @pytest.mark.parametrize("config, mode", [
-    ({"gtf_cdna": "/abs/iso.gtf"}, "mytranscripts"), ({"fasta_cdna": "/abs/iso.fa", "databases": "ensembl"}, "mytranscripts"),
+    ({"isoforms": "/abs/iso.gtf"}, "mytranscripts"), ({"isoforms": "/abs/iso.fa", "databases": "ensembl"}, "mytranscripts"),
     ({"databases": "ensembl,refseq"}, "ensembl"), ({"databases": "refseq,ensembl"}, "refseq"),
     ({"databases": ["refseq"]}, "refseq"),
 ])
@@ -88,7 +90,7 @@ def test_run_mode(config, mode):
     assert run_mode(config) == mode
 
 
-@pytest.mark.parametrize("config", [{}, {"databases": "none"}, {"gtf_cdna": "", "databases": ""}])
+@pytest.mark.parametrize("config", [{}, {"databases": "none"}, {"isoforms": "", "databases": ""}])
 def test_run_without_isoforms_names_its_database(config):
     """A run without isoforms does not choose a database by itself: annotating a reference takes days."""
     assert stop_message(run_mode, config).startswith(
@@ -125,3 +127,42 @@ def test_wrong_skipped_layers_stop(value, message):
     with pytest.raises(SystemExit) as stop:
         skipped_layers({"skip_layers": value})
     assert str(stop.value) == message
+
+
+GTF_LINE = '1\tPacBio\texon\t101\t200\t.\t+\t.\ttranscript_id "PB.1.1"; gene_id "PB.1";\n'
+
+
+@pytest.mark.parametrize("filename, text, expected", [
+    ("isoforms.gtf", GTF_LINE, "gtf"),
+    ("isoforms.gtf.gz", GTF_LINE, "gtf"),
+    ("isoforms.txt", "# a comment\n\n" + GTF_LINE, "gtf"),
+    ("isoforms.fasta", ">PB.1.1\nACGT\n", "fasta"),
+    ("isoforms.gtf", "\n>PB.1.1\nACGT\n", "fasta"),
+])
+def test_isoforms_format(tmp_path, filename, text, expected):
+    """The first line that is not empty and not a comment says what the file is. A GTF can be gzipped."""
+    isoforms = tmp_path / filename
+    with (gzip.open if filename.endswith(".gz") else open)(isoforms, "wt") as handle:
+        handle.write(text)
+    assert isoforms_format({"isoforms": str(isoforms)}) == expected
+
+
+@pytest.mark.parametrize("filename, text, message", [
+    ("isoforms.fastq", "@PB.1.1\nACGT\n+\nIIII\n", "looks like a FASTQ (starts with '@')"),
+    ("isoforms.fasta.gz", ">PB.1.1\nACGT\n", "is a gzipped FASTA, and SQANTI3 does not read a gzipped one. Decompress it first: gunzip -k "),
+    ("isoforms.bed", "1\t100\t200\tPB.1.1\n", "is not a GTF and not a FASTA"),
+    ("isoforms.gtf", "", "is not a GTF and not a FASTA"),
+    ("isoforms.gtf.gz", None, "ERROR: Could not read the isoforms file"),
+    (None, None, "ERROR: A run that annotates your isoforms needs them: --isoforms isoforms.gtf"),
+])
+def test_isoforms_format_stops(tmp_path, filename, text, message):
+    config = {}
+    if filename:
+        isoforms = tmp_path / filename
+        config["isoforms"] = str(isoforms)
+        if text is not None:
+            with (gzip.open if filename.endswith(".gz") else open)(isoforms, "wt") as handle:
+                handle.write(text)
+    with pytest.raises(SystemExit) as stop:
+        isoforms_format(config)
+    assert message in str(stop.value)

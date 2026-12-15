@@ -25,7 +25,7 @@ def select_reference_gtf(wildcards):
 #     return expand(rules.prepare_ensembl_support.output.transcripts, prefix=wildcards['prefix'])
 
 def select_genome(wildcards):
-    # The Ensembl genome, or the genome of the user (genome_fasta) in a run without Ensembl
+    # The Ensembl genome, or the genome of the user (genome) in a run without Ensembl
     return user_genome() or rules.prepare_ensembl_reference.output
 
 def select_chromosome_names(wildcards):

@@ -9,7 +9,7 @@ from operator import itemgetter
 # isoannot.sh reads the version from this line: keep it as __version__ = "x.y.z"
 __version__ = "0.9.3"
 
-# Values of uniprot_anchor (config) and of --anchor (uniprotPhosphosite_genomicCoordinates.py). The first one
+# Values of uniprot_match (config) and of --anchor (uniprotPhosphosite_genomicCoordinates.py). The first one
 # is the default: the match by ID first, and the later tiers for the proteins left without a match. The
 # Snakefile, the script and the tests take the name from here
 UNIPROT_ANCHOR_DEFAULT = "id_first"

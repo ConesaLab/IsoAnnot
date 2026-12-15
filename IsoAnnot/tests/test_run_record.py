@@ -19,10 +19,10 @@ from run_record import describe_references, isoannot_version, write_run_record
 def test_describe_references_gives_date_size_and_checksum(tmp_path):
     genome = tmp_path / "genome.fa.gz"
     genome.write_bytes(b"ACGT\n")
-    described = describe_references([("ensembl_reference", "https://host/genome.fa.gz", str(genome))])
+    described = describe_references([("ensembl_genome", "https://host/genome.fa.gz", str(genome))])
     assert len(described) == 1
     entry = described[0]
-    assert entry["name"] == "ensembl_reference"
+    assert entry["name"] == "ensembl_genome"
     assert entry["source"] == "https://host/genome.fa.gz"
     assert entry["path"] == str(genome)
     assert entry["size"] == 5
@@ -76,7 +76,7 @@ def run_gunzip_rule(tmp_path, gz_content):
     gtf_gz.write_bytes(gz_content)
     result = subprocess.run([SNAKEMAKE, "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_ensembl.smk"),
                              "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
-                             "--config", f"path_output={tmp_path}", "species=hsapiens", "nls_chunks=7",
+                             "--config", f"outputdir={tmp_path}", "species=hsapiens", "nls_chunks=7",
                              "--directory", str(tmp_path), "--cores", "1", "--nolock", str(gtf_gz)[:-3]],
                             capture_output=True, text=True, env=dict(os.environ, ISOANNOT_COMMAND="isoannot.sh --database ensembl"))
     record = yaml.safe_load((tmp_path / "isoannot_run.yaml").read_text())
@@ -92,7 +92,7 @@ def test_record_of_a_finished_run(tmp_path):
     assert record["status"] == "finished"
     assert record["command"] == "isoannot.sh --database ensembl"
     assert record["settings"]["nls_chunks"] == 7
-    assert record["settings"]["path_output"] == str(tmp_path)
+    assert record["settings"]["outputdir"] == str(tmp_path)
     assert [(entry["name"], entry["source"], entry["path"]) for entry in record["references"]] == \
         [("ensembl_gtf", species_config["ensembl_gtf"], str(gtf_gz))]
     assert record["references"][0]["md5"] == hashlib.md5(gtf_gz.read_bytes()).hexdigest()
