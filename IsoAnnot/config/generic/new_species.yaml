@@ -1,19 +1,16 @@
-# A run with no database: a species that is not in Ensembl or RefSeq, or a run that only uses your own annotation.
-# Launch it with --database mytranscripts and your files:
-#   --genome       the genome FASTA, not gzipped (config key genome_fasta)
-#   --annotation   your annotation of the species, a GFF3 or a GTF. It can also hold features of your own.
-#                  Repeat the option for several files (config key custom_annotation, files separated by commas)
-#   --isoforms     the isoforms, as a GTF or a FASTA (config keys gtf_cdna and fasta_cdna)
-#   --name         names the output file and the folders of the run (config keys species_name and prefix)
-# To add what the species has (its UniProt proteome, the addresses of one database), copy this file, fill it in
-# and give it with --species custom --configfile.
+# The configuration of a species that has no file in config/species/: a species that is not in Ensembl or
+# RefSeq, or a run that only uses your own files. IsoAnnot reads it when --species names a species without a
+# configuration, and such a run needs your files:
+#   --genome           the genome FASTA, not gzipped (config key genome)
+#   --annotation       your annotation of the species, a GFF3 or a GTF. It can also hold features of your own.
+#                      Repeat the option for several files (config key annotation, files separated by commas)
+#   --isoforms         the isoforms, as a GTF or a FASTA (config key isoforms)
+#   --scientific_name  the scientific name (config key scientific_name)
+# To add what the species has (its UniProt proteome, the addresses of one database), copy the lines you need to a
+# file of your own, fill them in and give the file with --configfile: it is read after this one.
 
 # Scientific name, as Dfam knows it (Danio rerio). RepeatMasker needs it: without it, its layer is left out
-species:
-species_name: custom
-prefix: Custom
-db: mytranscripts
-transcript_versioned: True
+# scientific_name: Danio rerio
 
 # The UniProt proteome of the species, for the UniProt and PhosphoSitePlus features and the UniProt protein IDs.
 # Each one is a web address or the full path of a file on disk, gzipped or not. Without them that layer is left out
@@ -26,7 +23,6 @@ transcript_versioned: True
 # Gene stable ID, GO term accession, GO term name, GO domain), or the BioMart dataset of the species when Ensembl
 # has it. Without one of them the GO layer is left out. See "GO and Reactome without the Ensembl annotation" in
 # docs/Using-your-own-annotation-as-a-reference.md
-# layer_go: si
 # biomart_table: /abs/genes_and_go.tsv
 # biomart_dataset: drerio_gene_ensembl
 

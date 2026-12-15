@@ -171,14 +171,19 @@ def test_get_fasta_sequences_keeps_pacbio_ids(tmp_path):
         "PB.1.1": "MKRK", "PB.1.2": "MAAA", "ENSP00000000001": "MCCC"}
 
 
-@pytest.mark.parametrize("config_name", [
-    f"{db}/{species}"
-    for db in ("refseq", "mytranscripts")
-    for species in sorted(os.listdir(os.path.join(CONFIG_DIR, db)))
-    if os.path.isfile(os.path.join(CONFIG_DIR, db, species, "config.yaml"))
+@pytest.mark.parametrize("mode, config, versioned", [
+    ("refseq", {}, True), ("mytranscripts", {}, True), ("ensembl", {}, False),
+    ("ensembl", {"ensembl_transcript_versioned": True}, True), ("ensembl", {"ensembl_transcript_versioned": "True"}, True),
+    ("refseq", {"ensembl_transcript_versioned": False}, True),
 ])
-def test_versioned_configs(config_name):
-    """RefSeq and mytranscripts IDs are always versioned, so transcript_versioned must be True."""
-    with open(os.path.join(CONFIG_DIR, config_name, "config.yaml")) as handle:
-        values = [line.split(":", 1)[1].strip() for line in handle if line.startswith("transcript_versioned:")]
-    assert values == ["True"]
+def test_versioned_ids_follow_the_mode(mode, config, versioned):
+    """
+    RefSeq IDs and the IDs of the user are always versioned. Ensembl IDs are not, except in the species whose
+    configuration says the version is part of the ID (ensembl_transcript_versioned, Arabidopsis).
+    """
+    snakefile = os.path.join(CONFIG_DIR, "generic", "Snakefile.smk")
+    with open(snakefile) as handle:
+        line = next(line for line in handle if line.startswith("transcript_versioned = "))
+    namespace = {"db": mode, "config": config}
+    exec(line, namespace)
+    assert namespace["transcript_versioned"] is versioned

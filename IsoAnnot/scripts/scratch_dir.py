@@ -55,7 +55,7 @@ def make_scratch_dir(scratch_dir, prefix, mounts_file="/proc/mounts"):
         logging.error(f"The scratch folder {scratch_dir} is on a network filesystem ({fs_type}). RepeatMasker writes "
                       "thousands of temporary files, which can block a shared filesystem for every user. "
                       "Give a folder on a local disk with --scratch (on a cluster, the local disk of the "
-                      "compute nodes), or leave the layer out with --config repeat_masker=False. Abort!")
+                      "compute nodes), or leave the layer out with --skip repeatmasker. Abort!")
         sys.exit(1)
     return tempfile.mkdtemp(prefix=f"{prefix}_", dir=scratch_dir)
 

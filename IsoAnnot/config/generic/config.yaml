@@ -1,37 +1,54 @@
-interproscan_path: "software/interproscan/interproscan.sh"
-pfam_clan_url: https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.clans.tsv.gz
-pfam_clan_desc_url: https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-C.gz
-nls_chunks: 50
-nls_java_memory: 2g
-# Reuse NucImport results of earlier runs in this output folder (data/global/nucimport_cache), keyed by protein sequence
-nls_cache: True
-# A modification reported by both Swiss-Prot and PhosphoSitePlus is written once, with Swiss-Prot as the source.
-# True writes one row for each source
-ptm_both_sources: False
+# Settings of every run, whatever the species. A species config (config/species/<species>.yaml), a file given
+# with --configfile and --config change them, in that order. Every key is explained in docs/Configuration-files.md.
+# The layers are not switched here: every layer is made, and a run leaves layers out with --skip.
+
+# ---------------------------------------------------------------------------------------------------------------
+# 1. What the annotation has. Changing one of these changes the GFF3
+# ---------------------------------------------------------------------------------------------------------------
 # How the proteins of the run are matched to the UniProt entries whose features they get: id_first (the cross-references
 # of UniProt; then, for the proteins left without a match, the identical sequence, the proteins that are an exact piece
-# of a UniProt protein and, in the ensembl and refseq modes, the position on the genome), links (only the
+# of a UniProt protein and, in the runs that annotate a database, the position on the genome), links (only the
 # cross-references, as up to v0.9.3) or sequence (only a protein with exactly the sequence of the entry or of one of
 # its isoforms)
-uniprot_anchor: id_first
-# Number of chunks the transcripts are split into for UTRscan. The chunks run in parallel
-utrscan_chunks: 50
+uniprot_match: id_first
+# A modification reported by both Swiss-Prot and PhosphoSitePlus is written once, with Swiss-Prot as the source.
+# True writes one row for each source
+uniprot_ptm_both_sources: False
 # UTRscan motifs of transcripts without a CDS, written as ncRNAmotif. Leave them out with utrscan_noncoding=False
 utrscan_noncoding: True
 # Keep a UTRsite motif only when the species belongs to the group of organisms UTRsite describes it in (the
 # taxonomy_lineage of the species config). utrscan_taxon_filter=False keeps the motifs of every group
 utrscan_taxon_filter: True
-# RepeatMasker layer. Turn it off with repeat_masker=False
-repeat_masker: True
-# Folder RepeatMasker works in: it has to be on a local disk, never on a network filesystem. Empty: the system's
-# temporary folder. Set it with --scratch
-scratch_dir:
 # Dfam families RepeatMasker searches: curated (90 MB download, 600 MB on disk) or all, curated and uncurated
 # (4.2 GB download, 25 GB on disk)
 repeatmasker_dfam: curated
+
+# ---------------------------------------------------------------------------------------------------------------
+# 2. How fast the run goes and what it uses. The GFF3 is the same with any value
+# ---------------------------------------------------------------------------------------------------------------
+# Number of chunks the proteins are split into for NucImport. The chunks run in parallel
+nls_chunks: 50
+# Memory of Java for each NucImport chunk, as Java takes it after -Xmx
+nls_java_memory: 2g
+# Reuse the NucImport results of earlier runs (nucimport_cache in the shared folder), keyed by protein sequence
+nls_cache: True
+# Number of chunks the transcripts are split into for UTRscan. The chunks run in parallel
+utrscan_chunks: 50
+# Folder RepeatMasker works in: it has to be on a local disk, never on a network filesystem. Empty: the system's
+# temporary folder. Set it with --scratch
+scratch:
+
+# ---------------------------------------------------------------------------------------------------------------
+# 3. The install: where the tools are and where their data comes from
+# ---------------------------------------------------------------------------------------------------------------
+# InterProScan, installed with InterproScan_install.sh. A path that is not absolute is taken from the install folder
+interproscan_path: "software/interproscan/interproscan.sh"
+# The Pfam clans and their names, for the CLAN features of the InterProScan layer
+pfam_clan_url: https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.clans.tsv.gz
+pfam_clan_desc_url: https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-C.gz
 # A fixed Dfam release, so results do not change when Dfam publishes a new one. dfam_prefix is the start of its file names
 dfam_url: https://www.dfam.org/releases/Dfam_4.0/families/FamDB
 dfam_prefix: dfam40
+# RepeatMasker is installed from this release, which is checked with its SHA-256
 repeatmasker_url: https://github.com/Dfam-consortium/RepeatMasker/archive/refs/tags/v4.2.6.tar.gz
 repeatmasker_sha256: 05e1ac50a8918de9b7dea6a298ca08702d518ec399489e7ae32d6b10addec1cf
-

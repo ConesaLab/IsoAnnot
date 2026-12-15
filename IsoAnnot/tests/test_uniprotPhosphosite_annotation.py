@@ -328,7 +328,7 @@ def test_feature_by_position_has_one_note_when_it_was_placed_through_a_piece(run
 
 
 def test_nothing_is_placed_by_position_without_the_match_table(run_script, synthetic_dir, tmp_path):
-    """Without the table (uniprot_anchor links or sequence) a protein only gets the features placed through itself."""
+    """Without the table (uniprot_match links or sequence) a protein only gets the features placed through itself."""
     lines, log = run_refseq_motifs(run_script, synthetic_dir, tmp_path,
                                    [motif_line("MOD_RES", "Phosphoserine", 1116, 1118, "S", "NP_900009")])
     assert lines == []

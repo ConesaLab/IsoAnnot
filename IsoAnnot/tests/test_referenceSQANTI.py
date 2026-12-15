@@ -115,7 +115,7 @@ def test_genome_with_other_chromosome_names_stops_the_run(run_script, synthetic_
 
 def test_ensembl_mode_without_a_table_of_chromosome_names(run_script, synthetic_dir, tmp_path):
     """
-    --database ensembl without RefSeq has no table of chromosome names (--chr_ref without a value): the sequences
+    --databases ensembl (no RefSeq) has no table of chromosome names (--chr_ref without a value): the sequences
     of the genome are the chromosomes, and the tables are the ones of a run with NCBI's table.
     """
     outputs = {name: tmp_path / f"sqanti_{name}.txt" for name in ("classification", "junctions", "NMD")}

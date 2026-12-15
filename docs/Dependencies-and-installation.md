@@ -42,7 +42,9 @@ The computational requirements to run IsoAnnot may vary depending on the organis
 - **Disk space**: 14 GB
 - **Execution time**: ~20 hours
 
-The number of cores can be modified by editing the `--cores` parameter in the last line of `IsoAnnot/isoannot.sh` (default is 8 cores).
+IsoAnnot uses the CPUs of the SLURM job it runs in (`--cpus-per-task`), and 8 cores outside SLURM.
+
+IsoAnnot also reuses the results of previous runs. The first time you run it on a human dataset, every protein has to be analysed by NucImport, which can take about 16 hours for a long-read transcriptome of 55,000 isoforms. In a later run on the same dataset or a similar one, the proteins with a sequence that was already analysed are skipped and their NLS are copied, so the run takes far less. The results are kept in [the shared folder](Running-IsoAnnot.md#shared), so every run that uses the same shared folder reuses them.
 
 <a name="software"></a>
 
@@ -50,10 +52,8 @@ The number of cores can be modified by editing the `--cores` parameter in the la
 
 IsoAnnot requires the following software to be installed before use:
 
-1. **Operating System**: GNU/Linux (tested and supported)
-2. **Python**: Python 3 (managed automatically by conda)
-3. **Conda**: For dependency management
-4. **Snakemake**: Workflow management system (version 8; IsoAnnot is developed and tested with 8.28)
+1. **Conda**: For dependency management
+2. **Snakemake**: Workflow management system (version 8; IsoAnnot is developed and tested with 8.28)
 
 <a name="prerequisites"></a>
 

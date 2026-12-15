@@ -9,30 +9,57 @@ See the dedicated page for [installation instructions](Dependencies-and-installa
 ## IsoAnnot v1.0 [LATEST, date to set]
 
 #### Major changes:
-- **Your own annotation as the reference**: `--database mytranscripts` with `--genome`, `--annotation` and `--isoforms` annotates the isoforms of any species from its genome and one annotation file (GFF3 or GTF), without Ensembl and RefSeq, for example a species that is in no database. SQANTI3 classifies the isoforms against the annotation, and an isoform whose ORF is a protein of the annotation takes that protein's ID. With Ensembl or RefSeq in the configuration, your annotation is joined to them, so genes that the databases lack are also known. See [Using your own annotation as a reference](Using-your-own-annotation-as-a-reference.md).
+- **A new command line**: `--database` is gone. `--isoforms` says that the run annotates your isoforms, and `--databases` says which databases the run uses (`ensembl`, `refseq`, both or `none`), the main one first: the main database is the one that is annotated in a run without isoforms, and the one your isoforms are compared with otherwise. `--databases refseq,ensembl` with isoforms, which compares them with the RefSeq annotation, is new. `--species` is always given, and it names the output file (`hsapiens_tappas_ensembl_annotation_file.gff3`, before `human_tappas_...`). See [Running IsoAnnot](Running-IsoAnnot.md) and the table of old and new names below.
+- **Every layer is made by default, and `--skip` leaves layers out**: `--skip go,reactome` replaces the keys that switched each layer in its own way (`layer_go`, `repeat_masker`, `reactome: no`, removing `nls_model`). A layer that is left out runs none of its jobs and installs none of its tools. A layer whose data the species does not have is left out with a warning.
+- **One configuration file per species** (`config/species/hsapiens.yaml`), read by every run of the species, instead of one folder per database and species. The configuration keys with unclear names were renamed, and [Configuration files](Configuration-files.md) has one table with every key.
+- **The configuration is checked before the run starts**: a key that IsoAnnot does not know, a value that a key does not take, a file that does not exist, an address that is not one, or InterProScan missing stop the run before any job, and every problem is reported in one message.
+- **Your own annotation as the reference**: `--genome`, `--annotation` and `--isoforms`, with a name of your own after `--species`, annotate the isoforms of any species from its genome and one annotation file (GFF3 or GTF), without Ensembl and RefSeq, for example a species that is in no database. SQANTI3 classifies the isoforms against the annotation, and an isoform whose ORF is a protein of the annotation takes that protein's ID. With Ensembl or RefSeq in the configuration, your annotation is joined to them, so genes that the databases lack are also known. See [Using your own annotation as a reference](Using-your-own-annotation-as-a-reference.md).
 - **Your own features**: a GFF3 of features of your own is written as one more layer of the output, with its own sources and feature types (for example the phosphosites of a proteomics experiment, m6A sites or uORFs). There are three ways to say where a feature is: on the genome, on a transcript or on a protein. A feature given on an Ensembl or RefSeq transcript or protein is placed on every isoform of the run that has that position. The features that cannot be placed are listed in a table with the reason, and the run goes on. See [Adding your own features](Adding-your-own-features.md).
-- **One database is enough**: every mode needs only its own database. The `ensembl` mode no longer reads RefSeq files, and the `refseq` mode runs without Ensembl when you give the genome with `--genome`. Before, every species needed the addresses of both. GO terms and Reactome pathways can be written without the Ensembl annotation: from the BioMart dataset of the species by gene name, or from a table of your own with the genes and their GO terms (`biomart_table`). A layer that the run cannot make is left out with a warning at the start of the run that says why.
+- **One database is enough**: a run needs only the databases it names. A run with `--databases ensembl` no longer reads RefSeq files, and one with `--databases refseq` runs without Ensembl when you give the genome with `--genome`. Before, every species needed the addresses of both. GO terms and Reactome pathways can be written without the Ensembl annotation: from the BioMart dataset of the species by gene name, or from a table of your own with the genes and their GO terms (`biomart_table`). A layer that the run cannot make is left out with a warning at the start of the run that says why.
 - **Chromosome names**: the genome of the run decides the chromosome names, and every other input is translated to them (`1`, `chr1` and `NC_000001.11` are the same chromosome). A long-read GTF with `chr1` names no longer has to be renamed by hand. Transcripts on sequences that the genome does not have (spike-ins, scaffolds) are left out and listed, instead of stopping the run. See [Chromosome names](Chromosome-names.md).
-- **UniProt and PhosphoSitePlus features by position**: a protein is first matched to UniProt by its ID, then by an identical sequence, then as an exact piece of a UniProt protein. A protein with no match, or whose match has no features, takes the features that the other proteins of the gene place on the same genome position, in the same reading frame and on the same residue. These lines end with the note `(by position)` or `(piece of P15289)` in their description. In the full human runs, the transcripts with UniProt or PhosphoSitePlus features go from 118,472 to 226,237 in Ensembl and from 63,961 to 128,974 in RefSeq. No transcript that had features before lost or changed a line. `uniprot_anchor: links` gives the lines of v0.9.3.
-- **Ensembl non-coding transcripts get UTRscan, RepeatMasker and miRNA features**: the transcript sequences are now built from the genome with the exons of the annotation, as in the RefSeq mode, so lncRNAs are included.
+- **UniProt and PhosphoSitePlus features by position**: a protein is first matched to UniProt by its ID, then by an identical sequence, then as an exact piece of a UniProt protein. A protein with no match, or whose match has no features, takes the features that the other proteins of the gene place on the same genome position, in the same reading frame and on the same residue. These lines end with the note `(by position)` or `(piece of P15289)` in their description. In the full human runs, the transcripts with UniProt or PhosphoSitePlus features go from 118,472 to 226,237 in Ensembl and from 63,961 to 128,974 in RefSeq. No transcript that had features before lost or changed a line. `uniprot_match: links` gives the lines of v0.9.3.
+- **Ensembl non-coding transcripts get UTRscan, RepeatMasker and miRNA features**: the transcript sequences are now built from the genome with the exons of the annotation, as the RefSeq ones, so lncRNAs are included.
 - **InterProScan 5.78-109.0** replaces 5.62. The install script is no longer interactive, the disordered regions are the same on every machine, and a run stops when one of the five analyses gives no match at all in 1,000 proteins or more, instead of writing an annotation that silently lacks it. An installation of 5.62 still works, with a warning. TODO: one sentence on the disordered sub-regions, after the decision.
 
-⚠️**Warning**: runs with the three commands of v0.9.3 work unchanged, but their output differs in the UniProt, UTRscan, RepeatMasker and InterProScan layers, as described above.
+⚠️**Warning**: the commands and the configuration files of v0.9.3 do not work with v1.0. An option or a key of v0.9.3 stops the run with a message that names it, and the table below gives the new name. The output of the same run also differs in the UniProt, UTRscan, RepeatMasker and InterProScan layers, as described above, and in the name of the output file.
+
+| v0.9.3 | v1.0 |
+|--------|------|
+| `--database ensembl` (or `refseq`) | `--databases ensembl,refseq` (or `refseq,ensembl`) is the same run. `--databases ensembl` uses Ensembl alone |
+| `--database mytranscripts --isoforms <file>` | `--isoforms <file>` |
+| `--name mybug`, `--species custom` | `--species mybug` |
+| `--config layer_go=no reactome=no repeat_masker=False` | `--skip go,reactome,repeatmasker` |
+| `config/<database>/<species>/config.yaml` | `config/species/<species>.yaml` |
+| Keys `species` (scientific name), `species_name`, `prefix`, `db` | `scientific_name`. The others are gone: `--species` gives the name |
+| `transcript_versioned` | `ensembl_transcript_versioned`, only for Ensembl Plants |
+| `gtf_cdna`, `fasta_cdna` | `isoforms` |
+| `custom_annotation`, `genome_fasta` | `annotation`, `genome` |
+| `path_output`, `shared_dir`, `scratch_dir` | `outputdir`, `shareddir`, `scratch` |
+| `ensembl_reference`, `refseq_chr_accessions` | `ensembl_genome`, `refseq_chromosome_names` |
+| `reactome` | `reactome_pathways` |
+| `uniprot_anchor`, `ptm_both_sources` | `uniprot_match`, `uniprot_ptm_both_sources` |
+| `mirna_regions_to_use`, `mirna_db_evidence_score_threshold` | `mirna_regions`, `mirna_min_score` |
+| `mirwalk_urls`, `rna_fasta_mirwalk`, `gtf_mirwalk` | `mirna_mirwalk_sites`, `mirna_refseq_rna`, `mirna_refseq_gtf` |
+| `transcript_gtf`, `genomic_gtf`, `protein_gtf` | `extra_transcript_layers`, `extra_genomic_layers`, `extra_protein_layers` |
+| `ensembl_cdna`, `refseq_cdna`, `biomart_schema` | Removed: no rule read them |
 
 #### Minor fixes/enhancements:
-- New options: `--genome`, `--annotation` (repeat it for several files), `--isoforms`, `--name` and `--help`.
+- New options: `--databases`, `--skip`, `--genome`, `--annotation` (repeat it for several files), `--isoforms`, `--scientific_name` and `--help`.
+- New options `--cores`, `--dry-run` and `--force`, so the launcher is no longer edited to set the cores, to list the jobs of a run or to run every job again.
+- IsoAnnot stops before the run starts when the command has an option it does not know or an option without its value. Before, a typo was ignored and the run went on with the default. The messages of the launcher go to the standard error.
+- `--isoforms` takes a GTF or a FASTA whatever the name of the file: IsoAnnot reads from the file which one it is.
+- `--configfile` adds to the configuration of the species, instead of replacing it.
 - UTR motifs are kept only for the organisms they are described in (`taxonomy_lineage`), so a human annotation has no motifs described only in insects.
 - A chromosome named with an accession keeps its name in the `Chr=` field (`Chr=NC_000022.11`).
 - A table says how each protein was matched to UniProt (`uniprot_protein_match.tsv`), and another lists the transcripts that take nothing by position because their protein does not fit their CDS (`uniprot_position_skipped.tsv`).
 - Glycosylation sites keep their whole description (`N-Linked (Glcnac...) Asparagine`), which was cut at the first dot.
 - UniProt files can be given from disk, not only as web addresses.
-- The configuration keys of the unused cDNA downloads (`ensembl_cdna`, `refseq_rna`) can be removed. TODO: check the key names.
+- The configuration keys of the unused cDNA downloads (`ensembl_cdna`, `refseq_cdna`) were removed.
 
 #### TODO before the release (from the draft of the release notes):
 - TODO: the result of the reference panel with InterProScan 5.78.
 - TODO: the GFF3 size of the fly and Arabidopsis long-read runs without databases.
 - TODO: the full-size numbers of the hold-out test of the features placed by position.
-- TODO: check that removing `nls_model` from the configuration is how the NLS layer is turned off.
 - TODO: the size at full scale of the PhosphoSitePlus sites on a codon split by an intron that are not written.
 
 > [Download release](https://github.com/ConesaLab/IsoAnnot/releases/tag/v1.0)

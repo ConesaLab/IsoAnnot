@@ -1,5 +1,4 @@
-species: Arabidopsis thaliana
-species_name: arabidopsis
+scientific_name: Arabidopsis thaliana
 # NCBI taxonomy IDs of the groups the species belongs to (Eukaryota, Viridiplantae), for the UTRsite motifs
 taxonomy_lineage: [2759, 33090]
 
@@ -8,14 +7,11 @@ biomart_dataset: athaliana_eg_gene
 
 ensembl_proteins: https://ftp.ensemblgenomes.org/pub/release-62/plants/fasta/arabidopsis_thaliana/pep/Arabidopsis_thaliana.TAIR10.pep.all.fa.gz
 ensembl_gtf: https://ftp.ensemblgenomes.org/pub/release-62/plants/gtf/arabidopsis_thaliana/Arabidopsis_thaliana.TAIR10.62.gtf.gz
-ensembl_reference: https://ftp.ensemblgenomes.org/pub/release-62/plants/fasta/arabidopsis_thaliana/dna/Arabidopsis_thaliana.TAIR10.dna.toplevel.fa.gz
+ensembl_genome: https://ftp.ensemblgenomes.org/pub/release-62/plants/fasta/arabidopsis_thaliana/dna/Arabidopsis_thaliana.TAIR10.dna.toplevel.fa.gz
 
-prefix: Athaliana
-db: ensembl
-transcript_versioned: True
 
 refseq_proteins: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/plant/Arabidopsis_thaliana/all_assembly_versions/GCF_000001735.4_TAIR10.1/GCF_000001735.4_TAIR10.1_protein.faa.gz
-refseq_chr_accessions: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/plant/Arabidopsis_thaliana/all_assembly_versions/GCF_000001735.4_TAIR10.1/GCF_000001735.4_TAIR10.1_assembly_structure/Primary_Assembly/assembled_chromosomes/chr2acc
+refseq_chromosome_names: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/plant/Arabidopsis_thaliana/all_assembly_versions/GCF_000001735.4_TAIR10.1/GCF_000001735.4_TAIR10.1_assembly_structure/Primary_Assembly/assembled_chromosomes/chr2acc
 refseq_gtf: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/plant/Arabidopsis_thaliana/all_assembly_versions/GCF_000001735.4_TAIR10.1/GCF_000001735.4_TAIR10.1_genomic.gtf.gz
 
 uniprot_fasta:
@@ -26,5 +22,8 @@ uniprot_dat:
   - https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/reference_proteomes/Eukaryota/UP000006548/UP000006548_3702.dat.gz
   - https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/reference_proteomes/Eukaryota/UP000006548/UP000006548_3702_additional.dat.gz
 
-reactome: https://plantreactome.gramene.org/download/current/Ensembl2PlantReactome_All_Levels.txt
-layer_go: si
+reactome_pathways: https://plantreactome.gramene.org/download/current/Ensembl2PlantReactome_All_Levels.txt
+
+# The version is part of the Ensembl transcript IDs of this species (AT1G01010.1), so it is kept when
+# the Ensembl transcripts are annotated
+ensembl_transcript_versioned: True

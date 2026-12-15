@@ -27,7 +27,7 @@ def nls_dir(tmp_path):
 @pytest.fixture
 def run_rule(tmp_path):
     """
-    Runs the Snakefile rules for the given targets, with the ensembl hsapiens config and path_output=tmp_path.
+    Runs the Snakefile rules for the given targets, with the ensembl hsapiens config and outputdir=tmp_path.
     Only the given rule is allowed, so its input files are used as they are and nothing upstream runs.
     Scripts run with the test interpreter (first python3 on PATH). Returns the CompletedProcess.
     """
@@ -35,11 +35,10 @@ def run_rule(tmp_path):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
 
     def _run(rule, targets, *config, dry_run=False):
-        config_dir = os.path.join(ISOANNOT_DIR, "config", "ensembl", "hsapiens")
         cmd = [SNAKEMAKE, "-p",
-               "--snakefile", os.path.join(config_dir, "Snakefile.smk"),
-               "--configfile", os.path.join(config_dir, "config.yaml"),
-               "--config", "db=ensembl", f"path_output={tmp_path}", *config,
+               "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_ensembl.smk"),
+               "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
+               "--config", f"outputdir={tmp_path}", "species=hsapiens", *config,
                "--directory", str(tmp_path), "--cores", "2", "--allowed-rules", rule,
                "--nolock", "--drop-metadata", *[str(t) for t in targets]]
         if dry_run:

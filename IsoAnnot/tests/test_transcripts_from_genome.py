@@ -88,7 +88,6 @@ def test_prepare_ensembl_transcripts_rule(synthetic_dir, tmp_path):
     """The rule of ensembl mode builds the transcript FASTA from the Ensembl GTF and genome, without chr2acc."""
     if not SNAKEMAKE or not os.path.isfile(SNAKEMAKE):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
-    config_dir = os.path.join(ISOANNOT_DIR, "config", "ensembl", "hsapiens")
     ensembl_dir = tmp_path / "data" / "Hsapiens" / "config" / "ensembl"
     ensembl_dir.mkdir(parents=True)
     for name, source in [("Homo_sapiens.GRCh38.115.chr.gtf.gz", "ensembl.gtf"),
@@ -96,9 +95,9 @@ def test_prepare_ensembl_transcripts_rule(synthetic_dir, tmp_path):
         with gzip.open(ensembl_dir / name, "wt") as handle:
             handle.write((synthetic_dir / source).read_text())
     target = ensembl_dir / "ensembl_transcripts.fa"
-    result = subprocess.run([SNAKEMAKE, "--snakefile", os.path.join(config_dir, "Snakefile.smk"),
-                             "--configfile", os.path.join(config_dir, "config.yaml"),
-                             "--config", "db=ensembl", f"path_output={tmp_path}",
+    result = subprocess.run([SNAKEMAKE, "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_ensembl.smk"),
+                             "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
+                             "--config", f"outputdir={tmp_path}", "species=hsapiens",
                              "--directory", str(tmp_path), "--cores", "1", "--nolock", str(target)],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

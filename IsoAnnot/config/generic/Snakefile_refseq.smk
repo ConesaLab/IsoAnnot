@@ -1,3 +1,6 @@
+# The mode of the run: it annotates the transcripts of RefSeq. Snakefile.smk reads it as db
+MODE = "refseq"
+
 def select_fasta_proteins(wildcards):
     return rules.prepare_refseq_proteins.output
 
@@ -19,7 +22,7 @@ def select_reference_gtf(wildcards):
     return rules.prepare_refseq_gtf.output
 
 def select_genome(wildcards):
-    # The Ensembl genome, or the genome of the user (genome_fasta) in a run without Ensembl
+    # The Ensembl genome, or the genome of the user (genome) in a run without Ensembl
     return user_genome() or rules.prepare_ensembl_reference.output
 
 def select_chromosome_names(wildcards):

@@ -247,7 +247,7 @@ def main():
                     if len(gtf_contents) < n_lines:
                         logging.warning(f"{n_lines - len(gtf_contents)} of {n_lines} lines in {gtf_file} were dropped because "
                                         f"their transcript ID is not in the classification file. If that is most of "
-                                        f"the file, check the transcript_versioned setting of the config file.")
+                                        f"the file, check the ensembl_transcript_versioned setting of the species configuration.")
 
                     gtf_dfs.append(gtf_contents)
                 except Exception as e:

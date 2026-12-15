@@ -1,0 +1,76 @@
+"""
+The configuration keys IsoAnnot knows, and the check that stops a run with a key that is not one of them.
+
+It is imported by config/generic/Snakefile.smk, so it only needs the standard library.
+A key with a typo (layer_g0=no) used to be accepted and ignored, and the run went on with the default.
+"""
+import difflib
+import sys
+
+# A new key that the rules read has to be added here: tests/test_config_keys.py fails when one is missing
+KNOWN_KEYS = {
+    # Set by isoannot.sh from its own options
+    "databases", "skip_layers", "outputdir", "shareddir", "scratch", "check_install",
+    # The files of the user (--isoforms, --annotation, --genome, --chromosome_names)
+    "isoforms", "annotation", "genome", "chromosome_names",
+    # The species
+    "species", "scientific_name", "taxonomy_lineage", "ensembl_transcript_versioned",
+    # Addresses of the databases
+    "ensembl_genome", "ensembl_gtf", "ensembl_proteins", "ensembl_fasta_regex",
+    "refseq_gtf", "refseq_proteins", "refseq_chromosome_names", "refseq_fasta_regex",
+    "uniprot_fasta", "uniprot_dat",
+    # GO and Reactome
+    "reactome_pathways", "biomart_host", "biomart_dataset", "biomart_table",
+    # UniProt and PhosphoSitePlus
+    "uniprot_match", "uniprot_ptm_both_sources",
+    # InterProScan and Pfam
+    "interproscan_path", "pfam_clan_url", "pfam_clan_desc_url",
+    # NucImport
+    "nls_model", "nls_chunks", "nls_java_memory", "nls_cache", "nls_threshold_import", "nls_threshold_cnls",
+    # UTRscan
+    "utrscan_chunks", "utrscan_noncoding", "utrscan_taxon_filter",
+    # RepeatMasker
+    "repeatmasker_dfam", "dfam_url", "dfam_prefix", "repeatmasker_url",
+    "repeatmasker_sha256",
+    # miRNA binding sites
+    "mirna_mirwalk_sites", "mirna_refseq_rna", "mirna_refseq_gtf", "mirna_regions", "mirna_mirbase_set",
+    "mirna_site_types", "mirna_min_score",
+    # Layers made outside IsoAnnot, added to the blocks of the GFF3
+    "extra_transcript_layers", "extra_genomic_layers", "extra_protein_layers",
+}
+
+
+def unknown_keys(config):
+    """
+    The keys of the configuration that IsoAnnot does not know, each with the known key that is closest to it
+    (None when no key is close).
+
+    :param config: the configuration of the run, after the defaults, the species config and --config
+    :return: list of (key, closest known key or None), sorted by key
+    """
+    unknown = []
+    for key in sorted(str(key) for key in config if key not in KNOWN_KEYS):
+        close = difflib.get_close_matches(key, sorted(KNOWN_KEYS), n=1, cutoff=0.7)
+        unknown.append((key, close[0] if close else None))
+    return unknown
+
+
+def check_config_keys(config, config_files=()):
+    """
+    Stops the run when the configuration has a key that IsoAnnot does not know.
+
+    :param config: the configuration of the run, after the defaults, the species config and --config
+    :param config_files: the configuration files of the run, named in the message
+    """
+    unknown = unknown_keys(config)
+    if not unknown:
+        return
+    lines = ["ERROR: The configuration has keys that IsoAnnot does not know, so the run is not started:"]
+    for key, close in unknown:
+        lines.append(f"  {key}" + (f" (did you mean {close}?)" if close else ""))
+    # Snakemake lists a file once for each time it is loaded
+    config_files = list(dict.fromkeys(str(config_file) for config_file in config_files))
+    lines.append("They come from --config or from a configuration file"
+                 + (f" ({', '.join(config_files)})" if config_files else "")
+                 + ". The keys are explained in docs/Configuration-files.md.")
+    sys.exit("\n".join(lines))

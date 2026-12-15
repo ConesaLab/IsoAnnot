@@ -19,14 +19,13 @@ IsoAnnot can add features of your own to the annotation: the results of an exper
 ```bash
 cd IsoAnnot
 ./isoannot.sh \
-    --database mytranscripts \
     --species hsapiens \
     --outputdir isoannot_results \
     --isoforms isoforms.gtf \
     --annotation my_features.gff3
 ```
 
-The file is your annotation (`--annotation`, or the config key `custom_annotation`), so it can hold gene models as well: every line that is not part of a gene model is a feature. Lines that describe a chromosome or a region (`chromosome`, `scaffold`, `region`...) are not read.
+The file is your annotation (`--annotation`, or the config key `annotation`), so it can hold gene models as well: every line that is not part of a gene model is a feature. Lines that describe a chromosome or a region (`chromosome`, `scaffold`, `region`...) are not read.
 
 <a name="file"></a>
 

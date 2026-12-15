@@ -32,13 +32,13 @@ While a run lasts, its folder is locked, so a second run started in the same fol
 
 ```bash
 ./isoannot.sh \
-    --database <db> \
     --species <species> \
+    --databases <databases> \
     --outputdir <run folder> \
     --unlock
 ./isoannot.sh \
-    --database <db> \
     --species <species> \
+    --databases <databases> \
     --outputdir <run folder>
 ```
 
@@ -46,22 +46,19 @@ While a run lasts, its folder is locked, so a second run started in the same fol
 
 ### Resuming interrupted runs
 
-If execution stops, IsoAnnot will automatically resume from the last completed step on the next run. Completed steps are not re-executed.
+If execution stops, IsoAnnot will automatically resume from the last completed step on the next run. Completed steps are not re-executed. To run every step again in the same folder, add `--force`.
 
 <a name="dryrun"></a>
 
 ### Dry run (preview)
 
-To see which steps will be executed without running them:
+To see which steps will be executed without running them, add `--dry-run` to the command:
 
-1. Edit the last line of `IsoAnnot/isoannot.sh` and add `-n`:
-    ```bash
-    exec snakemake ... -n
-    ```
+```bash
+./isoannot.sh --species hsapiens --databases ensembl --outputdir results --dry-run
+```
 
-2. Run the pipeline
-
-3. Remove `-n` to execute normally
+No job is run and nothing is downloaded: only the run folder is created, with Snakemake's own records. The configuration is checked as in a real run, except that InterProScan does not have to be installed. Launch the same command without `--dry-run` to execute normally.
 
 <a name="force"></a>
 
@@ -82,13 +79,13 @@ To force IsoAnnot to re-execute all steps:
 
 ### Adjusting CPU cores
 
-To change the number of CPU cores used:
+To change the number of CPU cores used, add `--cores` to the command:
 
-1. Edit the last line of `IsoAnnot/isoannot.sh`
-2. Modify the `--cores` parameter (default is 8):
-    ```bash
-    exec snakemake ... --cores 16  # Use 16 cores
-    ```
+```bash
+./isoannot.sh --species hsapiens --databases ensembl --outputdir results --cores 16
+```
+
+Without `--cores`, a SLURM job uses its CPUs (`SLURM_CPUS_PER_TASK`), and a run outside SLURM uses 8.
 
 <a name="options"></a>
 
@@ -98,9 +95,9 @@ Add these to the last line of `isoannot.sh` after the existing parameters:
 
 | Option | Description |
 |--------|-------------|
-| `-n` or `--dry-run` | Show what would be done without executing |
+| `-n` | Show what would be done without executing (already an option: `--dry-run`) |
 | `-F` or `--force` | Force re-execution of all steps |
-| `--cores N` | Use N CPU cores |
+| `--cores N` | Use N CPU cores (already an option: `--cores`) |
 | `-p` | Print shell commands (already included) |
 | `--rerun-incomplete` | Re-run incomplete jobs (already included) |
 
@@ -108,13 +105,17 @@ Add these to the last line of `isoannot.sh` after the existing parameters:
 
 ## Troubleshooting
 
-**Problem**: "The snakefile or configfile requested do not exist"
+**Problem**: "There is no configuration for the species ..."
 
-- **Solution**: Ensure config files exist for your species at `config/<database>/<species>/`
+- **Solution**: Check the name given with `--species` against the files of `config/species/`. A species without a file there runs with your own files (`--genome` and `--annotation`) or with a configuration of your own (`--configfile`). See [A species without a configuration](Configuration-files.md#new)
+
+**Problem**: "The configuration has keys that IsoAnnot does not know" or "The configuration of the run has ... problems"
+
+- **Solution**: The message names each key or value and what it has to be. The keys are listed in [Every configuration key](Configuration-files.md#parameters), and the keys of v0.9.3 that changed their name in the [version history](Version-history.md)
 
 **Problem**: InterProScan not found
 
-- **Solution**: Run `./InterproScan_install.sh` (see [InterProScan](Dependencies-and-installation.md#interproscan)) or verify `interproscan_path` in `config/generic/config.yaml`. `./InterproScan_install.sh --check` lists what is missing from an install
+- **Solution**: Run `./InterproScan_install.sh` (see [InterProScan](Dependencies-and-installation.md#interproscan)) or verify `interproscan_path` in `config/generic/config.yaml`. A run that is not a dry run checks it before any job. To run without InterProScan, leave its layer out with `--skip interproscan`. `./InterproScan_install.sh --check` lists what is missing from an install
 
 **Problem**: "No match of MOBIDB_LITE in ... proteins" (or of another analysis) in `logs/<Prefix>/<db>/parse_interproscan.log`
 

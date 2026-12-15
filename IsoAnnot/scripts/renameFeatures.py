@@ -24,7 +24,7 @@ def getPosType(attributes):
 
 
 def addUnknown(res, line, fields, unknown_pairs):
-    # Unknown source/feature pairs (e.g. from user transcript_gtf/genomic_gtf/protein_gtf files) used to
+    # Unknown source/feature pairs (e.g. from user extra_transcript_layers, extra_genomic_layers or extra_protein_layers files) used to
     # stop the loop, which truncated the file with exit code 0. Keep them without a position.
     unknown_pairs[f"{fields[1]}/{fields[2]}"] += 1
     addPosType(res, line, "N")

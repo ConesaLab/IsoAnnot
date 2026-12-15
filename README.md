@@ -1,6 +1,6 @@
 # IsoAnnot
 
-IsoAnnot is a new tool for generating functional and structural annotation at isoform level, capable of collecting and integrating information from different databases to categorize and describe each isoform, including functional and structural information for both transcript and protein. It annotates the reference transcripts of Ensembl or RefSeq, or your own isoforms (for example from long reads), and writes a GFF3 annotation file that tappAS reads.
+IsoAnnot is a tool for generating functional and structural annotation at isoform level, capable of collecting and integrating information from different databases to categorize and describe each isoform, including functional and structural information for both transcript and protein. It annotates the reference transcripts of Ensembl or RefSeq, or your own isoforms (for example from long reads), and writes a GFF3 annotation file that tappAS reads.
 
 ⚠️ IsoAnnot is in pre-release. Please download it from the [releases page](https://github.com/ConesaLab/IsoAnnot/releases) and report any problem in the [issues](https://github.com/ConesaLab/IsoAnnot/issues).
 
@@ -8,11 +8,8 @@ The documentation is in the pages of [`docs/`](docs/index.md), listed in [Docume
 
 ## Requirements
 
-- **Operating System**: GNU/Linux (tested and supported)
 - **Conda**: For dependency management
 - **Snakemake**: Workflow management system (version 8; IsoAnnot is developed and tested with 8.28)
-- **InterProScan 5.78-109.0**, with **SignalP 4.1** and **TMHMM 2.0c**. They are licensed programs, free for academic use, and InterProScan does not include them, so you download them yourself.
-- Perl 5 on the computer that runs IsoAnnot.
 
 The computational requirements, and the details of each program, are in [Dependencies and installation](docs/Dependencies-and-installation.md).
 
@@ -43,40 +40,40 @@ Every step is explained in [Dependencies and installation](docs/Dependencies-and
 
 `./isoannot.sh --help` lists every option, and [Running IsoAnnot](docs/Running-IsoAnnot.md) explains them.
 
-**Ensembl reference annotation.** To generate *Homo sapiens* reference annotation from Ensembl:
+**Ensembl reference annotation.** To generate *Homo sapiens* reference annotation from Ensembl (the first database of `--databases` is the one that is annotated):
 
 ```bash
 cd IsoAnnot
 ./isoannot.sh \
-    --database ensembl \
     --species hsapiens \
+    --databases ensembl,refseq \
     --outputdir isoannot_results
 ```
 
-**Output location**: `isoannot_results/data/Hsapiens/human_tappas_ensembl_annotation_file.gff3`
+**Output location**: `isoannot_results/data/Hsapiens/hsapiens_tappas_ensembl_annotation_file.gff3`
 
 **Your own transcripts, with a database.** To annotate your own isoforms (e.g., from PacBio sequencing) with the Ensembl and RefSeq files of the species:
 
 ```bash
 cd IsoAnnot
 ./isoannot.sh \
-    --database mytranscripts \
     --species hsapiens \
-    --outputdir isoannot_results \
-    --isoforms isoforms.gtf
+    --isoforms isoforms.gtf \
+    --outputdir isoannot_results
 ```
 
-**Your own annotation, without databases.** For a species that is in no database, or to use only your own annotation, give the genome, the annotation and the isoforms, and no `--species`:
+Every layer is made by default. `--skip repeatmasker,mirna` leaves layers out.
+
+**Your own annotation, without databases.** For a species that is in no database, give a name of your own after `--species`, with the genome, the annotation and the isoforms:
 
 ```bash
 cd IsoAnnot
 ./isoannot.sh \
-    --database mytranscripts \
-    --outputdir isoannot_results \
+    --species mybug \
     --genome genome.fa \
     --annotation my_annotation.gff3 \
     --isoforms isoforms.gtf \
-    --name mybug
+    --outputdir isoannot_results
 ```
 
 ## Documentation
@@ -105,4 +102,4 @@ For issues, questions, or contributions:
 
 ## License
 
-[License information to be added]
+IsoAnnot is distributed under the [GNU General Public License v3.0](LICENSE). The programs and data files it includes or downloads keep their own licences.

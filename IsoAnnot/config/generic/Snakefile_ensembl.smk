@@ -1,3 +1,6 @@
+# The mode of the run: it annotates the transcripts of Ensembl. Snakefile.smk reads it as db
+MODE = "ensembl"
+
 def select_fasta_proteins(wildcards): 
     return rules.get_ensembl_proteins.output.fa
 
@@ -22,7 +25,7 @@ def select_reference_gtf(wildcards):
 #     return expand(rules.prepare_ensembl_support.output.transcripts, prefix=wildcards['prefix'])
 
 def select_genome(wildcards):
-    # The Ensembl genome, or the genome of the user (genome_fasta) in a run without Ensembl
+    # The Ensembl genome, or the genome of the user (genome) in a run without Ensembl
     return user_genome() or rules.prepare_ensembl_reference.output
 
 def select_chromosome_names(wildcards):

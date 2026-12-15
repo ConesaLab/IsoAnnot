@@ -26,16 +26,15 @@ def test_prepare_refseq_gtf_keeps_chromosomes_listed_in_chr2acc(tmp_path):
     """
     if not SNAKEMAKE or not os.path.isfile(SNAKEMAKE):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
-    config_dir = os.path.join(ISOANNOT_DIR, "config", "refseq", "hsapiens")
     refseq_dir = tmp_path / "data" / "Hsapiens" / "config" / "refseq"
     refseq_dir.mkdir(parents=True)
     with gzip.open(refseq_dir / "GCF_000001405.40_GRCh38.p14_genomic.gtf.gz", "wt") as handle:
         handle.write("#gtf-version 2.2\n" + "\n".join(GTF_LINES) + "\n")
     (refseq_dir / "chr2acc").write_text(CHR2ACC)
     target = refseq_dir / "GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf"
-    result = subprocess.run([SNAKEMAKE, "--snakefile", os.path.join(config_dir, "Snakefile.smk"),
-                             "--configfile", os.path.join(config_dir, "config.yaml"),
-                             "--config", "db=refseq", f"path_output={tmp_path}",
+    result = subprocess.run([SNAKEMAKE, "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_refseq.smk"),
+                             "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
+                             "--config", f"outputdir={tmp_path}", "species=hsapiens",
                              "--directory", str(tmp_path), "--cores", "1", "--nolock", str(target)],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

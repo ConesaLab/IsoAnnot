@@ -7,9 +7,9 @@ from collections import Counter, defaultdict
 from operator import itemgetter
 
 # isoannot.sh reads the version from this line: keep it as __version__ = "x.y.z"
-__version__ = "0.9.3"
+__version__ = "1.0.0"
 
-# Values of uniprot_anchor (config) and of --anchor (uniprotPhosphosite_genomicCoordinates.py). The first one
+# Values of uniprot_match (config) and of --anchor (uniprotPhosphosite_genomicCoordinates.py). The first one
 # is the default: the match by ID first, and the later tiers for the proteins left without a match. The
 # Snakefile, the script and the tests take the name from here
 UNIPROT_ANCHOR_DEFAULT = "id_first"
@@ -510,12 +510,11 @@ def query_biomart_with_retry(dataset, attributes, layer_name="biomart", max_retr
             return result
         except Exception as err:
             if attempt == max_retries:
-                # The Reactome layer is turned off with the reactome key; layer_reactome=no has no effect
-                config_key = "reactome" if layer_name == "layer_reactome" else layer_name
                 message = f"Fatal Error in '{layer_name}': BioMart query failed after {max_retries} attempts due to server/network error ({err})."
                 if disable_hint:
-                    message += (f" To run IsoAnnot without BioMart, deactivate this layer by passing '--config {config_key}=no' to isoannot.sh, "
-                                f"or set '{config_key}: no' in your species config.yaml.")
+                    # The layers are left out by their short name: layer_go is go
+                    message += (f" To run IsoAnnot without BioMart, leave this layer out by passing "
+                                f"'--skip {layer_name.replace('layer_', '', 1)}' to isoannot.sh.")
                 raise RuntimeError(message)
             delay = initial_delay * (2 ** (attempt - 1))
             logging.warning(f"[{layer_name}] BioMart attempt {attempt}/{max_retries} failed ({err}). Retrying in {delay}s...")

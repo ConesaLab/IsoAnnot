@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Writes the gene models of the user's custom annotation (config key custom_annotation: a GFF3 or a GTF) as a
+Writes the gene models of the user's custom annotation (config key annotation: a GFF3 or a GTF) as a
 GTF that SQANTI3 and the rest of IsoAnnot can read, and the proteins of the transcripts that have a CDS.
 
 The custom annotation is one more reference, next to Ensembl and RefSeq. Its other lines are the user's

@@ -55,26 +55,10 @@ class TestRemoveExtension:
 class TestOutputLayerDb:
     """Test suite for _output_layer_db."""
 
-    @pytest.mark.parametrize("layer_go, expected", [
-        ("si", "/out/data/Hsapiens/output/{db}/layers/layer_go.gtf"),
-        (True, "/out/data/Hsapiens/output/{db}/layers/layer_go.gtf"),
-        ("yes", "/out/data/Hsapiens/output/{db}/layers/layer_go.gtf"),
-        ("no", []),
-        (False, []),
-        ("", []),
-    ])
-    def test_layer_go_gate(self, layer_go, expected):
-        """Without an external rule, the layer_go value alone turns the layer on or off; "no" no longer counts as on."""
-        helpers = load_helpers("is_feature_enabled", "_output_layer_db", config={"layer_go": layer_go},
-                               prefix="Hsapiens", db="ensembl", path_output="/out")
-        assert helpers["_output_layer_db"]("layer_go", []) == expected
-
-    @pytest.mark.parametrize("layer_go", ["si", True, "yes", "no", False])
-    def test_layer_go_values(self, layer_go):
-        """A boolean layer_go (YAML true/false) no longer raises TypeError at parse time."""
-        helpers = load_helpers("is_feature_enabled", "_output_layer_db", config={"layer_go": layer_go},
-                               prefix="Hsapiens", db="ensembl", path_output="/out")
-        assert helpers["_output_layer_db"]("layer_go", lambda x: "hsapiens_gene_ensembl") == "/out/data/Hsapiens/output/{db}/layers/layer_go.gtf"
+    def test_path_of_the_layer(self):
+        """The file of a layer does not depend on the configuration: tappas_annotation decides which layers it takes."""
+        helpers = load_helpers("_output_layer_db", config={}, prefix="Hsapiens", db="ensembl", path_output="/out")
+        assert helpers["_output_layer_db"]("layer_go") == "/out/data/Hsapiens/output/{db}/layers/layer_go.gtf"
 
 
 class TestGatherInterproscan:

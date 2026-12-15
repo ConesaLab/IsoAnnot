@@ -84,11 +84,10 @@ def test_check_chromosome_consistency_log(tmp_path):
     user_gtf = tmp_path / "isoforms.gtf"
     user_gtf.write_text(exon_line("PB.1.1", 101, 200, chrom="NC_000001.11") + exon_line("PB.2.1", 101, 200, chrom="chr2")
                         + exon_line("PB.3.1", 101, 200, chrom="SIRV1"))
-    config_dir = os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "hsapiens")
-    cmd = [SNAKEMAKE, "-p", "--snakefile", os.path.join(config_dir, "Snakefile.smk"),
-           "--configfile", os.path.join(config_dir, "config.yaml"),
-           "--config", "db=mytranscripts", f"path_output={tmp_path}", f"gtf_cdna={user_gtf}",
-           "ensembl_gtf=https://host/p/ref.gtf.gz", "ensembl_reference=https://host/p/genome.fa.gz",
+    cmd = [SNAKEMAKE, "-p", "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_mytranscripts.smk"),
+           "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
+           "--config", f"outputdir={tmp_path}", "species=hsapiens", f"isoforms={user_gtf}",
+           "ensembl_gtf=https://host/p/ref.gtf.gz", "ensembl_genome=https://host/p/genome.fa.gz",
            "--directory", str(tmp_path), "--cores", "1", "--allowed-rules", "check_chromosome_consistency", "chromosome_names",
            "--nolock", "--drop-metadata", str(tmp_path / "data" / "Hsapiens" / "config" / "check_chromosomes.done")]
     result = subprocess.run(cmd, capture_output=True, text=True)
