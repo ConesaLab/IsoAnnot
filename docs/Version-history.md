@@ -21,6 +21,8 @@ See the dedicated page for [installation instructions](Dependencies-and-installa
 
 #### Minor fixes/enhancements:
 - New options: `--genome`, `--annotation` (repeat it for several files), `--isoforms`, `--name` and `--help`.
+- New options `--cores` and `--dry-run`, so the launcher is no longer edited to set the cores or to list the jobs of a run.
+- IsoAnnot stops before the run starts when the command has an option it does not know, an option without its value, a file that does not exist or a configuration key that is not one of its keys (it names the closest one). Before, a typo was ignored and the run went on with the default.
 - UTR motifs are kept only for the organisms they are described in (`taxonomy_lineage`), so a human annotation has no motifs described only in insects.
 - A chromosome named with an accession keeps its name in the `Chr=` field (`Chr=NC_000022.11`).
 - A table says how each protein was matched to UniProt (`uniprot_protein_match.tsv`), and another lists the transcripts that take nothing by position because their protein does not fit their CDS (`uniprot_position_skipped.tsv`).

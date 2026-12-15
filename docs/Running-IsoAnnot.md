@@ -53,6 +53,8 @@ cd IsoAnnot
 
 - `--shareddir`: Folder with what every run can reuse: the downloaded reference files, RepeatMasker, the NucImport cache and the conda environments. By default, the folder in the `ISOANNOT_SHARED` environment variable, or `~/.isoannot/`. See [The shared folder](#shared).
 - `--unlock`: Remove the lock that a killed run left in its folder, and stop (see [Unlocking the working directory](Working-with-Snakemake-and-troubleshooting.md#unlock)).
+- `--cores`: Number of cores of the run. By default, the CPUs of the SLURM job (`SLURM_CPUS_PER_TASK`), or 8 outside SLURM.
+- `--dry-run`: List the jobs of the run and stop. No job is run and nothing is downloaded (only the run folder is created, with Snakemake's own records), so it is a quick way to check a command before a long run.
 - `--scratch`: Folder on a local disk where RepeatMasker works. By default, the system's temporary folder. On a cluster, give the local disk of the compute nodes (see [note 5](Configuration-files.md#note5)).
 - `--config`: Additional configuration options, as `key=value` pairs. The five options above can also be given this way, with absolute paths: `--isoforms` is `gtf_cdna=` or `fasta_cdna=`, `--annotation` is `custom_annotation=` (several files separated by commas), `--genome` is `genome_fasta=`, `--chromosome_names` is `chromosome_names=`, and `--name mybug` is `species_name=mybug prefix=Mybug`.
 
@@ -114,13 +116,17 @@ This example annotates potato (*Solanum tuberosum*) transcripts from a custom FA
 | `--genome` | Genome of a run without the Ensembl database. Sets `genome_fasta` | Without Ensembl | A FASTA, not gzipped |
 | `--chromosome_names` | Table of the other names of each chromosome of the genome. Sets `chromosome_names` | No | A tab-separated table, one chromosome per row. See [Chromosome names](Chromosome-names.md) |
 | `--name` | Name of the species of a run without databases. Sets `species_name` and `prefix` | No | Letters, numbers, `_`, `.` and `-` (`custom` by default) |
-| `--config` | Override config values | No | `key=value` pairs |
+| `--cores` | Number of cores of the run | No | A whole number (`$SLURM_CPUS_PER_TASK`, or 8 by default) |
+| `--dry-run` | List the jobs of the run and stop | No | No value |
+| `--config` | Override config values | No | `key=value` pairs. A key that IsoAnnot does not know stops the run |
 | `--configfile` | Custom config file path | No | Path to YAML file |
 | `--snakefile` | Custom snakefile path | No | Path to Snakefile |
 | `--version` | Print the IsoAnnot version and exit. Every run also prints it as its first line | No | |
 | `--help` | Print the options and exit | No | |
 
 *Or the same file with `--config gtf_cdna=...` or `--config fasta_cdna=...`
+
+IsoAnnot stops before the run starts, and says what it did not expect, when the command has an option it does not know, an option without its value, a file that does not exist or a configuration key that is not one of the [configuration parameters](Configuration-files.md#parameters).
 
 <details>
   <summary>Output of <code>./isoannot.sh --help</code></summary>
@@ -155,6 +161,8 @@ Other options:
                         (--annotation, several files separated by commas), genome_fasta= (--genome),
                         chromosome_names= (--chromosome_names),
                         species_name= and prefix= (--name)
+  --cores <number>      Number of cores of the run ($SLURM_CPUS_PER_TASK, or 8 by default)
+  --dry-run             List the jobs of the run and stop: no job is run
   --configfile <file>   Configuration file, instead of the one of the species
   --snakefile <file>    Snakefile, instead of the one of the species
   --unlock              Remove the lock that a killed run left in its folder, and stop

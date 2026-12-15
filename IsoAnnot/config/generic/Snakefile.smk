@@ -13,6 +13,10 @@ configfile: os.path.join(install_dir, "config", "generic", "config.yaml")
 sys.path.insert(0, os.path.join(install_dir, "scripts"))
 from run_record import write_run_record
 from IsoAnnot import has_feature_lines
+from config_keys import check_config_keys
+
+# A key that IsoAnnot does not know (a typo in --config or in a config file) stops the run before any job
+check_config_keys(config, workflow.configfiles)
 
 def is_fasta_input():
     db = config.get("db", "ensembl")

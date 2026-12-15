@@ -1376,3 +1376,13 @@ def test_dry_run_reference_modes_say_what_is_missing(dry_run, tmp_path, database
     assert result.returncode != 0
     assert message in " ".join((result.stdout + result.stderr).split())
     assert "Job stats:" not in result.stdout
+
+
+def test_unknown_config_key_stops_the_run(dry_run):
+    """A key with a typo after --config stops Snakemake before any job, with the key and the closest known one."""
+    result = dry_run("ensembl", "layer_g0=no")
+    assert result.returncode != 0
+    output = result.stdout + result.stderr
+    assert "ERROR: The configuration has keys that IsoAnnot does not know, so the run is not started:" in output
+    assert "  layer_g0 (did you mean layer_go?)" in output
+    assert "Job stats:" not in output

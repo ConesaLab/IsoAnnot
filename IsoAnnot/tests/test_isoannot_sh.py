@@ -38,6 +38,22 @@ def launch(tmp_path):
     return _run
 
 
+@pytest.fixture
+def files(tmp_path):
+    """
+    The folder of the files of the user, which the launcher checks: it makes the empty files asked for and
+    returns the folder as text.
+    """
+    folder = tmp_path / "in"
+    folder.mkdir()
+
+    def _make(*names):
+        for name in names:
+            (folder / name).touch()
+        return str(folder)
+    return _make
+
+
 def config_tokens(argv):
     """
     The key=value tokens isoannot.sh passed after --config, up to the next option. shared_dir is always passed
@@ -67,15 +83,12 @@ def test_config_stops_at_next_option(launch):
     assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "ensembl", "hsapiens", "Snakefile.smk")
 
 
-def test_config_drops_words_without_equals(launch):
-    """Only key=value tokens after --config reach snakemake. -n or a stray word are dropped with a warning."""
-    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out",
-                  "--config", "layer_go=no", "extra", "-n", "reactome=no")
-    assert config_tokens(argv) == ["db=ensembl", "path_output=/abs/out", "layer_go=no", "reactome=no"]
-    assert "-n" not in argv
-    assert "extra" not in argv
-    assert launch.stderr.splitlines() == ["Warning: --config only takes key=value pairs. Ignoring: extra",
-                                          "Warning: --config only takes key=value pairs. Ignoring: -n"]
+@pytest.mark.parametrize("word", ["extra", "-n"])
+def test_config_word_without_equals_stops(tmp_path, word):
+    """Only key=value pairs are taken after --config. -n or a stray word stop the launcher, which names the word."""
+    assert launch_stops(tmp_path, "--database", "ensembl", "--species", "hsapiens", "--outputdir", "out",
+                        "--config", "layer_go=no", word, "reactome=no") == [
+        f"--config only takes key=value pairs, and this is not one: {word}"]
 
 
 def test_config_ignores_environment(launch):
@@ -211,63 +224,71 @@ def test_run_with_no_database(launch):
                                    "custom_annotation=/abs/my.gff3", "gtf_cdna=/abs/isoforms.gtf", "species_name=mybug"]
 
 
-def test_named_options_are_the_config_keys(launch):
+def test_named_options_are_the_config_keys(launch, files):
     """--genome, --annotation, --isoforms and --name give snakemake the config keys that the old --config form gives."""
+    folder = files("genome.fa", "my.gff3", "isoforms.gtf")
     named = launch("--database", "mytranscripts", "--species", "custom", "--outputdir", "/abs/out",
-                   "--genome", "/abs/genome.fa", "--annotation", "/abs/my.gff3", "--isoforms", "/abs/isoforms.gtf",
-                   "--name", "mybug")
+                   "--genome", f"{folder}/genome.fa", "--annotation", f"{folder}/my.gff3",
+                   "--isoforms", f"{folder}/isoforms.gtf", "--name", "mybug")
     with_config = launch("--database", "mytranscripts", "--species", "custom", "--outputdir", "/abs/out", "--config",
-                         "genome_fasta=/abs/genome.fa", "custom_annotation=/abs/my.gff3", "gtf_cdna=/abs/isoforms.gtf",
-                         "species_name=mybug", "prefix=Mybug")
-    assert config_tokens(named) == ["db=mytranscripts", "path_output=/abs/out", "genome_fasta=/abs/genome.fa",
-                                    "custom_annotation=/abs/my.gff3", "gtf_cdna=/abs/isoforms.gtf", "species_name=mybug",
-                                    "prefix=Mybug"]
+                         f"genome_fasta={folder}/genome.fa", f"custom_annotation={folder}/my.gff3",
+                         f"gtf_cdna={folder}/isoforms.gtf", "species_name=mybug", "prefix=Mybug")
+    assert config_tokens(named) == ["db=mytranscripts", "path_output=/abs/out", f"genome_fasta={folder}/genome.fa",
+                                    f"custom_annotation={folder}/my.gff3", f"gtf_cdna={folder}/isoforms.gtf",
+                                    "species_name=mybug", "prefix=Mybug"]
     assert named == with_config
 
 
-def test_chromosome_names_is_a_config_key(launch):
+def test_chromosome_names_is_a_config_key(launch, files):
+    folder = files("names.tsv")
     argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out",
-                  "--chromosome_names", "/abs/names.tsv")
-    assert config_tokens(argv) == ["db=ensembl", "path_output=/abs/out", "chromosome_names=/abs/names.tsv"]
+                  "--chromosome_names", f"{folder}/names.tsv")
+    assert config_tokens(argv) == ["db=ensembl", "path_output=/abs/out", f"chromosome_names={folder}/names.tsv"]
 
 
-def test_genome_without_species_is_the_run_with_no_database(launch):
+def test_genome_without_species_is_the_run_with_no_database(launch, files):
     """--database mytranscripts with --genome and no --species uses the configuration of --species custom."""
-    argv = launch("--database", "mytranscripts", "--outputdir", "/abs/out", "--genome", "/abs/genome.fa",
-                  "--annotation", "/abs/my.gff3", "--isoforms", "/abs/isoforms.gtf")
+    folder = files("genome.fa", "my.gff3", "isoforms.gtf")
+    argv = launch("--database", "mytranscripts", "--outputdir", "/abs/out", "--genome", f"{folder}/genome.fa",
+                  "--annotation", f"{folder}/my.gff3", "--isoforms", f"{folder}/isoforms.gtf")
     custom_dir = os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "custom")
     assert argv[argv.index("--snakefile") + 1] == os.path.join(custom_dir, "Snakefile.smk")
     assert argv[argv.index("--configfile") + 1] == os.path.join(custom_dir, "config.yaml")
-    assert config_tokens(argv) == ["db=mytranscripts", "path_output=/abs/out", "genome_fasta=/abs/genome.fa",
-                                   "custom_annotation=/abs/my.gff3", "gtf_cdna=/abs/isoforms.gtf"]
+    assert config_tokens(argv) == ["db=mytranscripts", "path_output=/abs/out", f"genome_fasta={folder}/genome.fa",
+                                   f"custom_annotation={folder}/my.gff3", f"gtf_cdna={folder}/isoforms.gtf"]
 
 
-def test_species_is_kept_with_a_genome(launch):
+def test_species_is_kept_with_a_genome(launch, files):
     """A species given with --genome is used: a long-read run with only the RefSeq database of the species also needs the genome."""
+    folder = files("genome.fa", "isoforms.gtf")
     argv = launch("--database", "mytranscripts", "--species", "hsapiens", "--outputdir", "/abs/out",
-                  "--genome", "/abs/genome.fa", "--isoforms", "/abs/isoforms.gtf")
+                  "--genome", f"{folder}/genome.fa", "--isoforms", f"{folder}/isoforms.gtf")
     assert argv[argv.index("--snakefile") + 1] == os.path.join(ISOANNOT_DIR, "config", "mytranscripts", "hsapiens", "Snakefile.smk")
 
 
-def test_annotation_can_be_repeated(launch):
+def test_annotation_can_be_repeated(launch, files):
     """Several --annotation files reach snakemake as one custom_annotation value, separated by commas."""
+    folder = files("genes.gff3", "isoforms.gtf", "m6A.gff3", "a.gff3", "b.gff3")
     argv = launch("--database", "mytranscripts", "--species", "hsapiens", "--outputdir", "/abs/out",
-                  "--annotation", "/abs/genes.gff3", "--isoforms", "/abs/isoforms.gtf", "--annotation", "/abs/m6A.gff3",
-                  "--annotation", "/abs/a.gff3,/abs/b.gff3")
+                  "--annotation", f"{folder}/genes.gff3", "--isoforms", f"{folder}/isoforms.gtf",
+                  "--annotation", f"{folder}/m6A.gff3", "--annotation", f"{folder}/a.gff3,{folder}/b.gff3")
     assert config_tokens(argv) == ["db=mytranscripts", "path_output=/abs/out",
-                                   "custom_annotation=/abs/genes.gff3,/abs/m6A.gff3,/abs/a.gff3,/abs/b.gff3",
-                                   "gtf_cdna=/abs/isoforms.gtf"]
+                                   f"custom_annotation={folder}/genes.gff3,{folder}/m6A.gff3,{folder}/a.gff3,{folder}/b.gff3",
+                                   f"gtf_cdna={folder}/isoforms.gtf"]
 
 
-def test_relative_files_made_absolute(launch, tmp_path):
+def test_relative_files_made_absolute(launch, tmp_path, files):
     """Relative --genome, --annotation and --isoforms are taken from the folder isoannot.sh is run in, like --outputdir."""
+    folder = files("b.gff3")
     cwd = tmp_path / "work" / "with space"
-    cwd.mkdir()
+    (cwd / "features").mkdir(parents=True)
+    for name in ("genome.fa", "../genes.gff3", "features/m6A.gff3", "isoforms.gtf"):
+        (cwd / name).touch()
     argv = launch("--database", "mytranscripts", "--outputdir", "/abs/out", "--genome", "genome.fa",
-                  "--annotation", "../genes.gff3", "--annotation", "features/m6A.gff3,/abs/b.gff3",
+                  "--annotation", "../genes.gff3", "--annotation", f"features/m6A.gff3,{folder}/b.gff3",
                   "--isoforms", "./isoforms.gtf", cwd=cwd)
     assert config_tokens(argv) == ["db=mytranscripts", "path_output=/abs/out", f"genome_fasta={cwd}/genome.fa",
-                                   f"custom_annotation={cwd}/../genes.gff3,{cwd}/features/m6A.gff3,/abs/b.gff3",
+                                   f"custom_annotation={cwd}/../genes.gff3,{cwd}/features/m6A.gff3,{folder}/b.gff3",
                                    f"gtf_cdna={cwd}/./isoforms.gtf"]
 
 
@@ -277,10 +298,11 @@ def test_relative_files_made_absolute(launch, tmp_path):
     ("isoforms.fa", "fasta_cdna"), ("isoforms.fasta", "fasta_cdna"), ("isoforms.fna", "fasta_cdna"),
     ("isoforms.fas", "fasta_cdna"),
 ])
-def test_isoforms_key_from_the_file_name(launch, filename, key):
+def test_isoforms_key_from_the_file_name(launch, files, filename, key):
     """--isoforms is gtf_cdna or fasta_cdna by the extension of the file. A GTF can be gzipped."""
-    argv = launch("--database", "mytranscripts", "--species", "hsapiens", "--outputdir", "/abs/out", "--isoforms", f"/abs/{filename}")
-    assert config_tokens(argv) == ["db=mytranscripts", "path_output=/abs/out", f"{key}=/abs/{filename}"]
+    folder = files(filename)
+    argv = launch("--database", "mytranscripts", "--species", "hsapiens", "--outputdir", "/abs/out", "--isoforms", f"{folder}/{filename}")
+    assert config_tokens(argv) == ["db=mytranscripts", "path_output=/abs/out", f"{key}={folder}/{filename}"]
 
 
 def launch_stops(tmp_path, *args):
@@ -323,6 +345,70 @@ def test_species_is_still_required_without_a_genome(tmp_path):
             "You need to provide the species name, ie: hsapiens, mmusculus..."]
 
 
+@pytest.mark.parametrize("option", ["--isoform", "--outputidr", "--nolock", "-n", "results"])
+def test_unknown_option_stops(tmp_path, option):
+    """An option the launcher does not know (a typo, a snakemake option, a stray word) stops it, and is named."""
+    assert launch_stops(tmp_path, "--database", "ensembl", "--species", "hsapiens", "--outputdir", "out", option) == [
+        f"isoannot.sh does not know the option: {option}. Run isoannot.sh --help to see the options"]
+
+
+@pytest.mark.parametrize("args, option", [
+    (["--database", "ensembl", "--species", "hsapiens", "--outputdir"], "--outputdir"),
+    (["--database", "ensembl", "--outputdir", "--species", "hsapiens"], "--outputdir"),
+    (["--database", "ensembl", "--species", "hsapiens", "--outputdir", "out", "--cores", "--dry-run"], "--cores"),
+])
+def test_option_without_its_value_stops(tmp_path, args, option):
+    """An option at the end of the command or followed by another option has no value: it used to take the next option as one."""
+    assert launch_stops(tmp_path, *args) == [f"The option {option} needs a value. Run isoannot.sh --help to see the options"]
+
+
+def test_unknown_database_stops(tmp_path):
+    """--database only takes the three modes: another value used to end in a message about the species."""
+    assert launch_stops(tmp_path, "--database", "ensmbl", "--species", "hsapiens", "--outputdir", "out") == [
+        "--database takes ensembl, refseq or mytranscripts, and this is not one of them: ensmbl"]
+
+
+@pytest.mark.parametrize("option, filename", [
+    ("--isoforms", "isoforms.gtf"), ("--genome", "genome.fa"), ("--annotation", "genes.gff3"),
+    ("--chromosome_names", "names.tsv"),
+])
+def test_missing_file_stops(tmp_path, option, filename):
+    """A file of the user that does not exist stops the launcher, which names the option and the file."""
+    assert launch_stops(tmp_path, "--database", "mytranscripts", "--species", "hsapiens", "--outputdir", "out",
+                        option, filename) == [f"The file given with {option} does not exist: {filename}"]
+
+
+def test_one_missing_annotation_of_several_stops(tmp_path):
+    """Each file of --annotation is checked: the ones of a repeated option and the ones separated by commas."""
+    (tmp_path / "genes.gff3").touch()
+    assert launch_stops(tmp_path, "--database", "mytranscripts", "--species", "hsapiens", "--outputdir", "out",
+                        "--annotation", "genes.gff3,m6A.gff3") == ["The file given with --annotation does not exist: m6A.gff3"]
+
+
+@pytest.mark.parametrize("args, env, expected", [
+    (["--cores", "4"], {"SLURM_CPUS_PER_TASK": "32"}, "4"),
+    ([], {"SLURM_CPUS_PER_TASK": "32"}, "32"),
+    ([], {}, "8"),
+])
+def test_cores(launch, args, env, expected):
+    """The cores of the run are --cores, then the CPUs of the SLURM job, then 8."""
+    argv = launch("--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out", *args, **env)
+    assert argv[argv.index("--cores") + 1] == expected
+
+
+@pytest.mark.parametrize("cores", ["0", "all", "2.5", "-4"])
+def test_cores_takes_a_whole_number(tmp_path, cores):
+    assert launch_stops(tmp_path, "--database", "ensembl", "--species", "hsapiens", "--outputdir", "out",
+                        "--cores", cores) == [f"--cores takes a whole number from 1: {cores}"]
+
+
+def test_dry_run_adds_n(launch):
+    """--dry-run gives snakemake -n, which lists the jobs and runs nothing. Without it there is no -n."""
+    run = ["--database", "ensembl", "--species", "hsapiens", "--outputdir", "/abs/out"]
+    assert "-n" in launch(*run, "--dry-run")
+    assert "-n" not in launch(*run)
+
+
 def test_help_prints_the_options_and_starts_nothing(launch):
     """--help needs no other option. It names every option of the launcher and does not start snakemake."""
     lines = launch("--help")
@@ -330,8 +416,8 @@ def test_help_prints_the_options_and_starts_nothing(launch):
                         "--outputdir <folder> [options]")
     options = {line.split()[0] for line in lines if line.startswith("  --")}
     assert options == {"--database", "--species", "--outputdir", "--isoforms", "--annotation", "--genome", "--chromosome_names", "--name",
-                       "--shareddir", "--scratch", "--config", "--configfile", "--snakefile", "--unlock", "--version",
-                       "--help"}
+                       "--shareddir", "--scratch", "--config", "--cores", "--dry-run", "--configfile", "--snakefile",
+                       "--unlock", "--version", "--help"}
     assert "--snakefile" not in [line.strip() for line in lines]
     assert ("  isoannot.sh --database mytranscripts --outputdir results --genome genome.fa \\" in lines
             and "      --annotation my_annotation.gff3 --isoforms isoforms.gtf --name mybug" in lines)

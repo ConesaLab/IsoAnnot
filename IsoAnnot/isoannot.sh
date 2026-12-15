@@ -34,6 +34,8 @@ Other options:
                         (--annotation, several files separated by commas), genome_fasta= (--genome),
                         chromosome_names= (--chromosome_names),
                         species_name= and prefix= (--name)
+  --cores <number>      Number of cores of the run (\$SLURM_CPUS_PER_TASK, or 8 by default)
+  --dry-run             List the jobs of the run and stop: no job is run
   --configfile <file>   Configuration file, instead of the one of the species
   --snakefile <file>    Snakefile, instead of the one of the species
   --unlock              Remove the lock that a killed run left in its folder, and stop
@@ -49,6 +51,16 @@ USAGE
 }
 
 # A relative path is taken from the folder isoannot.sh is launched in, as --outputdir is: Snakemake works in the run folder
+# An option that takes a value stops the launcher when the value is missing: at the end of the command, or when
+# the next word is another option (--outputdir --species hsapiens)
+need_value() {
+    if [[ $# -lt 2 || "$2" == --* ]]
+    then
+        echo "The option $1 needs a value. Run isoannot.sh --help to see the options"
+        exit 1
+    fi
+}
+
 absolute_path() {
     if [[ "$1" == /* ]]
     then
@@ -58,7 +70,6 @@ absolute_path() {
     fi
 }
 
-POSITIONAL=()
 ANNOTATIONS=()
 # Empty, so a CONFIG variable from the environment is not passed to snakemake
 CONFIG=""
@@ -68,51 +79,61 @@ key="$1"
 
 case $key in
     --configfile)
+    need_value "$@"
     CONFIGFILE="$2"
     shift # past argument
     shift # past value
     ;;
     --snakefile)
+    need_value "$@"
     SNAKEFILE="$2"
     shift # past argument
     shift # past value
     ;;
     --database)
+    need_value "$@"
     DATABASE="$2"
     shift # past argument
     shift # past value
     ;;
     --species)
+    need_value "$@"
     SPECIES="$2"
     shift # past argument
     shift # past value
     ;;
     --outputdir)
+    need_value "$@"
     OUTPUTDIR="$2"
     shift # past argument
     shift # past value
     ;;
     --scratch)
+    need_value "$@"
     SCRATCH="$2"
     shift # past argument
     shift # past value
     ;;
     --shareddir)
+    need_value "$@"
     SHAREDDIR="$2"
     shift # past argument
     shift # past value
     ;;
     --genome)
+    need_value "$@"
     GENOME="$2"
     shift # past argument
     shift # past value
     ;;
     --chromosome_names)
+    need_value "$@"
     CHROMOSOME_NAMES="$2"
     shift # past argument
     shift # past value
     ;;
     --annotation)
+    need_value "$@"
     # The option can be repeated. One value can also be several files separated by commas, as custom_annotation is
     IFS=',' read -ra ANNOTATION_FILES <<< "$2"
     ANNOTATIONS+=("${ANNOTATION_FILES[@]}")
@@ -120,11 +141,13 @@ case $key in
     shift # past value
     ;;
     --isoforms)
+    need_value "$@"
     ISOFORMS="$2"
     shift # past argument
     shift # past value
     ;;
     --name)
+    need_value "$@"
     NAME="$2"
     shift # past argument
     shift # past value
@@ -137,20 +160,27 @@ case $key in
     shift # past argument
     # Take every key=value up to the next --option, so --config a=1 b=2 keeps b=2 too.
     # The quoted form --config "a=1 b=2" still works because $CONFIG is word-split below.
-    # Other words (-n, a stray value) are not passed on: snakemake would read them as options or reject them
+    # Another word (-n, a stray value) stops the launcher: snakemake would read it as an option or reject it
     while [[ $# -gt 0 && "$1" != --* ]]
     do
         if [[ "$1" == *=* ]]
         then
             CONFIG="$CONFIG $1"
         else
-            echo "Warning: --config only takes key=value pairs. Ignoring: $1" >&2
+            echo "--config only takes key=value pairs, and this is not one: $1"
+            exit 1
         fi
         shift # past value
     done
     ;;
-    --default)
-    DEFAULT=YES
+    --cores)
+    need_value "$@"
+    CORES="$2"
+    shift # past argument
+    shift # past value
+    ;;
+    --dry-run)
+    DRYRUN=YES
     shift # past argument
     ;;
     --version)
@@ -161,16 +191,14 @@ case $key in
     usage
     exit 0
     ;;
-    *)    # unknown option
-    POSITIONAL+=("$1") # save it in an array for later
-    shift # past argument
+    *)    # An option with a typo used to be dropped without a word, and the run went on without it
+    echo "isoannot.sh does not know the option: $1. Run isoannot.sh --help to see the options"
+    exit 1
     ;;
 esac
 done
-set -- "${POSITIONAL[@]}" # restore positional parameters
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
-SHADOW_DIR="$( paste -d'/' <(echo "$DIR") <(paste -d'_' <( echo ".$SPECIES" ) <( echo "$DATABASE" )) )"
 
 # The version is kept in one place, scripts/IsoAnnot.py
 VERSION="$( sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$DIR/scripts/IsoAnnot.py" )"
@@ -185,6 +213,12 @@ fi
 if [ -z "$DATABASE" ]
 then
     echo "You need to provide the database name: refseq, ensembl or mytranscripts"
+    exit 1
+fi
+
+if [ "$DATABASE" != "ensembl" ] && [ "$DATABASE" != "refseq" ] && [ "$DATABASE" != "mytranscripts" ]
+then
+    echo "--database takes ensembl, refseq or mytranscripts, and this is not one of them: $DATABASE"
     exit 1
 fi
 
@@ -293,6 +327,36 @@ then
     SCRATCH="$PWD/$SCRATCH"
 fi
 
+# The cores of the run: --cores, then the CPUs of the SLURM job, then 8
+if [ -z "$CORES" ]
+then
+    CORES="${SLURM_CPUS_PER_TASK:-8}"
+elif [[ ! "$CORES" =~ ^[1-9][0-9]*$ ]]
+then
+    echo "--cores takes a whole number from 1: $CORES"
+    exit 1
+fi
+
+# A file of the user that does not exist stops the launcher here, not after the downloads of the run
+for USER_FILE in "ISOFORMS:--isoforms" "GENOME:--genome" "CHROMOSOME_NAMES:--chromosome_names"
+do
+    USER_OPTION="${USER_FILE#*:}"
+    USER_FILE="${USER_FILE%%:*}"
+    if [ -n "${!USER_FILE}" ] && [ ! -f "${!USER_FILE}" ]
+    then
+        echo "The file given with $USER_OPTION does not exist: ${!USER_FILE}"
+        exit 1
+    fi
+done
+for ANNOTATION in "${ANNOTATIONS[@]}"
+do
+    if [ ! -f "$ANNOTATION" ]
+    then
+        echo "The file given with --annotation does not exist: $ANNOTATION"
+        exit 1
+    fi
+done
+
 if [ -z "$SNAKEFILE" ]
 then
     SNAKEFILE="$DIR/config/${DATABASE}/${SPECIES}/Snakefile.smk"
@@ -309,9 +373,6 @@ then
     exit 1
 fi
 
-# TODO ASK the user the directory where they want to store the final annotation. Connect with isoannot.sh script
-
-
 # First line of every run, so the log says which version made the output
 echo "IsoAnnot $VERSION"
 # The shared folder can take tens of GB, so the user is told where it is
@@ -324,6 +385,4 @@ then
 fi
 
 # No --nolock: Snakemake refuses a second run in a folder where one is still running
-exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores ${SLURM_CPUS_PER_TASK:-8} all --rerun-incomplete --resources n_downloads=1 #-n
-#exec snakemake -p --use-conda --conda-frontend conda --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE $CONFIG --directory $DIR --cores 8 all  --rerun-incomplete --nolock --summary
-#exec snakemake -p --nolock --use-conda --conda-frontend conda --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE $CONFIG --directory $DIR --cores 8 all --rerun-incomplete --dag | dot -Tsvg > dag.svg
+exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile $SNAKEFILE --configfile $CONFIGFILE --config db=$DATABASE "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores "$CORES" all --rerun-incomplete --resources n_downloads=1 ${DRYRUN:+-n}
