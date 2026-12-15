@@ -34,7 +34,7 @@ def test_prepare_refseq_gtf_keeps_chromosomes_listed_in_chr2acc(tmp_path):
     target = refseq_dir / "GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf"
     result = subprocess.run([SNAKEMAKE, "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_refseq.smk"),
                              "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
-                             "--config", f"path_output={tmp_path}",
+                             "--config", f"path_output={tmp_path}", "species=hsapiens",
                              "--directory", str(tmp_path), "--cores", "1", "--nolock", str(target)],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

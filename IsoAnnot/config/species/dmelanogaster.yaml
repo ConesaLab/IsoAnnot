@@ -1,5 +1,4 @@
-species:  Drosophila melanogaster
-species_name: Drosophila
+scientific_name: Drosophila melanogaster
 # NCBI taxonomy IDs of the groups the species belongs to (Eukaryota, Metazoa, Arthropoda, Insecta), for the UTRsite motifs
 taxonomy_lineage: [2759, 33208, 6656, 50557]
 
@@ -10,7 +9,6 @@ ensembl_proteins: https://ftp.ensembl.org/pub/release-115/fasta/drosophila_melan
 ensembl_gtf:  https://ftp.ensembl.org/pub/release-115/gtf/drosophila_melanogaster/Drosophila_melanogaster.BDGP6.54.115.chr.gtf.gz
 ensembl_reference: https://ftp.ensembl.org/pub/release-115/fasta/drosophila_melanogaster/dna/Drosophila_melanogaster.BDGP6.54.dna.toplevel.fa.gz
 
-prefix: Dmelanogaster
 
 refseq_proteins: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/invertebrate/Drosophila_melanogaster/all_assembly_versions/GCF_000001215.4_Release_6_plus_ISO1_MT/GCF_000001215.4_Release_6_plus_ISO1_MT_protein.faa.gz
 refseq_gtf: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/invertebrate/Drosophila_melanogaster/all_assembly_versions/GCF_000001215.4_Release_6_plus_ISO1_MT/GCF_000001215.4_Release_6_plus_ISO1_MT_genomic.gtf.gz

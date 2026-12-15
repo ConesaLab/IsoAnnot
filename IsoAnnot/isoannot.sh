@@ -7,8 +7,9 @@ usage() {
     cat <<USAGE
 Usage: isoannot.sh --species <species> --outputdir <folder> [--isoforms <file>] [--databases <list>] [options]
 
-  --species <name>      Species of a configuration in config/species/: hsapiens, mmusculus...
-                        Not needed for a run without databases (--isoforms with --genome)
+  --species <name>      Species of the run. It names the output file and the folders of the run. With a
+                        configuration in config/species/ (hsapiens, mmusculus...) its databases are used.
+                        Any other name is a run with only your files, and needs --genome and --annotation
   --outputdir <folder>  Folder of the run, one per run
   --isoforms <file>     Your isoforms (long reads), which are then what is annotated: a GTF (.gtf, .gtf.gz)
                         or a FASTA (.fa, .fasta, .fna, .fas), not gzipped. Without it, the transcripts of
@@ -25,8 +26,9 @@ Your own files. A relative path is taken from the folder you launch from:
   --chromosome_names <table>
                         Table of chromosome names, for inputs that name the chromosomes in another way
                         than the genome: one chromosome per row, all its names in tab-separated columns
-  --name <name>         Name of the species of a run without databases: it names the output file and
-                        the folders of the run (custom by default)
+  --scientific_name <name>
+                        Scientific name of a species without a configuration ("Danio rerio"), which
+                        RepeatMasker and Reactome need
 
 Other options:
   --shareddir <folder>  Folder shared by the runs: downloads, tools and conda environments
@@ -35,8 +37,8 @@ Other options:
   --config key=value... Configuration values, for example layer_go=no. The options above can also be
                         given this way: gtf_cdna= or fasta_cdna= (--isoforms), custom_annotation=
                         (--annotation, several files separated by commas), genome_fasta= (--genome),
-                        chromosome_names= (--chromosome_names),
-                        species_name= and prefix= (--name)
+                        chromosome_names= (--chromosome_names), scientific_name= (--scientific_name).
+                        Quote a value with a space: --config "scientific_name=Danio rerio"
   --cores <number>      Number of cores of the run (\$SLURM_CPUS_PER_TASK, or 8 by default)
   --dry-run             List the jobs of the run and stop: no job is run
   --configfile <file>   Configuration file with values that change or add to the ones of the species
@@ -48,8 +50,8 @@ Other options:
 Examples:
   isoannot.sh --species hsapiens --databases ensembl,refseq --outputdir results
   isoannot.sh --species hsapiens --isoforms isoforms.gtf --outputdir results
-  isoannot.sh --genome genome.fa --annotation my_annotation.gff3 --isoforms isoforms.gtf \\
-      --name mybug --outputdir results
+  isoannot.sh --species mybug --genome genome.fa --annotation my_annotation.gff3 \\
+      --isoforms isoforms.gtf --outputdir results
 USAGE
 }
 
@@ -75,7 +77,7 @@ absolute_path() {
 
 ANNOTATIONS=()
 # Empty, so a CONFIG variable from the environment is not passed to snakemake
-CONFIG=""
+CONFIG=()
 while [[ $# -gt 0 ]]
 do
 key="$1"
@@ -149,9 +151,9 @@ case $key in
     shift # past argument
     shift # past value
     ;;
-    --name)
+    --scientific_name)
     need_value "$@"
-    NAME="$2"
+    SCIENTIFIC_NAME="$2"
     shift # past argument
     shift # past value
     ;;
@@ -162,17 +164,26 @@ case $key in
     --config)
     shift # past argument
     # Take every key=value up to the next --option, so --config a=1 b=2 keeps b=2 too.
-    # The quoted form --config "a=1 b=2" still works because $CONFIG is word-split below.
     # Another word (-n, a stray value) stops the launcher: snakemake would read it as an option or reject it
     while [[ $# -gt 0 && "$1" != --* ]]
     do
-        if [[ "$1" == *=* ]]
+        if [[ "$1" != *=* ]]
         then
-            CONFIG="$CONFIG $1"
-        else
             echo "--config only takes key=value pairs, and this is not one: $1"
             exit 1
         fi
+        # One quoted argument can hold several pairs (--config "a=1 b=2") or one pair whose value has spaces
+        # (--config "scientific_name=Danio rerio"): a word without = belongs to the value of the pair before it
+        read -ra CONFIG_WORDS <<< "$1"
+        for CONFIG_WORD in "${CONFIG_WORDS[@]}"
+        do
+            if [[ "$CONFIG_WORD" == *=* ]]
+            then
+                CONFIG+=("$CONFIG_WORD")
+            else
+                CONFIG[${#CONFIG[@]}-1]+=" $CONFIG_WORD"
+            fi
+        done
         shift # past value
     done
     ;;
@@ -227,20 +238,25 @@ then
     esac
 fi
 
-# A run with the genome of the user and no species is the run without databases
-if [ -z "$SPECIES" ] && [ -n "$GENOME" ]
-then
-    SPECIES="custom"
-fi
-
 if [ -z "$SPECIES" ]
 then
-    echo "You need to provide the species name, ie: hsapiens, mmusculus..."
+    echo "You need to provide the species with --species: hsapiens, mmusculus... or a name of your own for a species without a configuration, which runs with your files"
+    exit 1
+fi
+
+# The species is part of the output file and of the folders of the run
+if [[ ! "$SPECIES" =~ ^[A-Za-z0-9_.-]+$ ]]
+then
+    echo "--species can only have letters, numbers, underscores, dots and hyphens: $SPECIES. The scientific name goes in --scientific_name"
     exit 1
 fi
 
 # The files of the user, given with their own options, are passed to snakemake as the config keys they stand for
-OPTION_CONFIG=()
+OPTION_CONFIG=("species=$SPECIES")
+if [ -n "$SCIENTIFIC_NAME" ]
+then
+    OPTION_CONFIG+=("scientific_name=$SCIENTIFIC_NAME")
+fi
 if [ -n "$DATABASES" ]
 then
     OPTION_CONFIG+=("databases=$DATABASES")
@@ -286,23 +302,6 @@ then
         exit 1
         ;;
     esac
-fi
-
-if [ -n "$NAME" ]
-then
-    if [ "$SPECIES" != "custom" ]
-    then
-        echo "--name is for a run without databases (--species custom). A run of --species $SPECIES takes its names from its configuration"
-        exit 1
-    fi
-    # The name is part of the output file and of the folders of the run
-    if [[ ! "$NAME" =~ ^[A-Za-z0-9_.-]+$ ]]
-    then
-        echo "--name can only have letters, numbers, underscores, dots and hyphens: $NAME"
-        exit 1
-    fi
-    # The folders of a species start with a capital letter: Hsapiens, Mybug
-    OPTION_CONFIG+=("species_name=$NAME" "prefix=${NAME^}")
 fi
 
 # Every run has its own folder: the results, the logs and Snakemake's own records (.snakemake) go there,
@@ -373,14 +372,28 @@ then
     SNAKEFILE="$DIR/config/generic/Snakefile_run.smk"
 fi
 
-# The configuration of the species. A file given with --configfile is read after it, so it only needs the
-# values that it changes or adds
-SPECIES_CONFIG="$DIR/config/species/${SPECIES}.yaml"
-if [ ! -f "$SNAKEFILE" ] || [ ! -f "$SPECIES_CONFIG" ]
+if [ ! -f "$SNAKEFILE" ]
 then
-    echo "The snakefile or configfile requested do not exist. Please, make sure that you are using a supported species."
+    echo "The file given with --snakefile does not exist: $SNAKEFILE"
     exit 1
 fi
+
+# The configuration of the species. A species without one runs with the files of the user, from the defaults of a
+# new species. A typo in the name of a species would also be a species without a configuration, so that run has to
+# come with its files, or with a configuration of its own (--configfile)
+SPECIES_CONFIG="$DIR/config/species/${SPECIES}.yaml"
+if [ ! -f "$SPECIES_CONFIG" ]
+then
+    if [ -z "$CONFIGFILE" ] && { [ -z "$GENOME" ] || [ ${#ANNOTATIONS[@]} -eq 0 ]; }
+    then
+        KNOWN_SPECIES="$(cd "$DIR/config/species" && ls *.yaml | sed 's/\.yaml$//' | paste -sd' ' | sed 's/ /, /g')"
+        echo "There is no configuration for the species $SPECIES. The species with a configuration are: $KNOWN_SPECIES. A species without one runs with your own files: give its genome with --genome and its annotation with --annotation"
+        exit 1
+    fi
+    NEW_SPECIES=YES
+    SPECIES_CONFIG="$DIR/config/generic/new_species.yaml"
+fi
+# A file given with --configfile is read after it, so it only needs the values that it changes or adds
 CONFIGFILES=("$SPECIES_CONFIG")
 if [ -n "$CONFIGFILE" ]
 then
@@ -396,12 +409,16 @@ fi
 echo "IsoAnnot $VERSION"
 # The shared folder can take tens of GB, so the user is told where it is
 echo "Shared folder: $SHAREDDIR"
+if [ "$NEW_SPECIES" = "YES" ]
+then
+    echo "There is no configuration for the species $SPECIES: the run uses your files${CONFIGFILE:+ and the configuration of --configfile}"
+fi
 
 # A run that was killed leaves its folder locked. --unlock removes the lock and stops
 if [ "$UNLOCK" = "YES" ]
 then
-    exec snakemake --unlock --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores 1 all
+    exec snakemake --unlock --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" "${CONFIG[@]}" --directory "$OUTPUTDIR" --cores 1 all
 fi
 
 # No --nolock: Snakemake refuses a second run in a folder where one is still running
-exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" $CONFIG --directory "$OUTPUTDIR" --cores "$CORES" all --rerun-incomplete --resources n_downloads=1 ${DRYRUN:+-n}
+exec snakemake -p --use-conda --conda-frontend conda --conda-prefix "$SHAREDDIR/conda" --snakefile "$SNAKEFILE" --configfile "${CONFIGFILES[@]}" --config "path_output=$OUTPUTDIR" "shared_dir=$SHAREDDIR" ${SCRATCH:+"scratch_dir=$SCRATCH"} "${OPTION_CONFIG[@]}" "${CONFIG[@]}" --directory "$OUTPUTDIR" --cores "$CORES" all --rerun-incomplete --resources n_downloads=1 ${DRYRUN:+-n}

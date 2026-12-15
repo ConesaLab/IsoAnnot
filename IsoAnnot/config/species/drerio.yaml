@@ -1,5 +1,4 @@
-species:  Danio rerio
-species_name: zebrafish
+scientific_name: Danio rerio
 # NCBI taxonomy IDs of the groups the species belongs to (Eukaryota, Metazoa, Vertebrata), for the UTRsite motifs
 taxonomy_lineage: [2759, 33208, 7742]
 
@@ -10,7 +9,6 @@ ensembl_proteins: https://ftp.ensembl.org/pub/release-115/fasta/danio_rerio/pep/
 ensembl_gtf: https://ftp.ensembl.org/pub/release-115/gtf/danio_rerio/Danio_rerio.GRCz11.115.chr.gtf.gz
 ensembl_reference: https://ftp.ensembl.org/pub/release-115/fasta/danio_rerio/dna/Danio_rerio.GRCz11.dna.primary_assembly.fa.gz
 
-prefix: Drerio
 
 # RefSeq annotation GCF_000002035.6-RS_2024_08 on GRCz11, the assembly of the Ensembl genome above
 # From genomes/all/, which keeps the same path when NCBI suppresses an assembly

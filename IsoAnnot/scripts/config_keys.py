@@ -14,7 +14,7 @@ KNOWN_KEYS = {
     # The files of the user (--isoforms, --annotation, --genome, --chromosome_names)
     "gtf_cdna", "fasta_cdna", "custom_annotation", "genome_fasta", "chromosome_names",
     # The species
-    "species", "species_name", "prefix", "taxonomy_lineage", "ensembl_transcript_versioned",
+    "species", "scientific_name", "taxonomy_lineage", "ensembl_transcript_versioned",
     # Addresses of the databases
     "ensembl_reference", "ensembl_gtf", "ensembl_proteins", "ensembl_cdna", "ensembl_fasta_regex",
     "refseq_gtf", "refseq_proteins", "refseq_cdna", "refseq_chr_accessions", "refseq_fasta_regex",

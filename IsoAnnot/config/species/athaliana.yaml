@@ -1,5 +1,4 @@
-species: Arabidopsis thaliana
-species_name: arabidopsis
+scientific_name: Arabidopsis thaliana
 # NCBI taxonomy IDs of the groups the species belongs to (Eukaryota, Viridiplantae), for the UTRsite motifs
 taxonomy_lineage: [2759, 33090]
 
@@ -10,7 +9,6 @@ ensembl_proteins: https://ftp.ensemblgenomes.org/pub/release-62/plants/fasta/ara
 ensembl_gtf: https://ftp.ensemblgenomes.org/pub/release-62/plants/gtf/arabidopsis_thaliana/Arabidopsis_thaliana.TAIR10.62.gtf.gz
 ensembl_reference: https://ftp.ensemblgenomes.org/pub/release-62/plants/fasta/arabidopsis_thaliana/dna/Arabidopsis_thaliana.TAIR10.dna.toplevel.fa.gz
 
-prefix: Athaliana
 
 refseq_proteins: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/plant/Arabidopsis_thaliana/all_assembly_versions/GCF_000001735.4_TAIR10.1/GCF_000001735.4_TAIR10.1_protein.faa.gz
 refseq_chr_accessions: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/plant/Arabidopsis_thaliana/all_assembly_versions/GCF_000001735.4_TAIR10.1/GCF_000001735.4_TAIR10.1_assembly_structure/Primary_Assembly/assembled_chromosomes/chr2acc

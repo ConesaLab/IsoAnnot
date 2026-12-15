@@ -21,9 +21,13 @@ def species_of(config_file):
     return os.path.basename(config_file)[:-len(".yaml")]
 
 
-# config/species/custom.yaml is the configuration of a run with no database: it has no Ensembl files and no BioMart
-ALL_CONFIGS = sorted(config_file for config_file in glob.glob(os.path.join(CONFIG_DIR, "species", "*.yaml"))
-                     if os.path.basename(config_file) != "custom.yaml")
+ALL_CONFIGS = sorted(glob.glob(os.path.join(CONFIG_DIR, "species", "*.yaml")))
+
+
+def read_new_species_config():
+    """config/generic/new_species.yaml, the defaults of a species without a configuration, which runs with the files of the user."""
+    with open(os.path.join(CONFIG_DIR, "generic", "new_species.yaml")) as h:
+        return yaml.safe_load(h)
 
 
 def assembly_folder(url):
@@ -38,10 +42,24 @@ def test_one_config_file_per_species():
     """
     assert sorted(os.listdir(CONFIG_DIR)) == ["generic", "species"]
     assert sorted(os.listdir(os.path.join(CONFIG_DIR, "species"))) == [
-        "athaliana.yaml", "custom.yaml", "dmelanogaster.yaml", "drerio.yaml", "hsapiens.yaml", "mmusculus.yaml"]
-    for config_file in glob.glob(os.path.join(CONFIG_DIR, "species", "*.yaml")):
+        "athaliana.yaml", "dmelanogaster.yaml", "drerio.yaml", "hsapiens.yaml", "mmusculus.yaml"]
+    for config_file in ALL_CONFIGS:
         with open(config_file) as h:
             assert not {"db", "transcript_versioned"} & set(yaml.safe_load(h)), config_file
+
+
+@pytest.mark.parametrize("config_file", ALL_CONFIGS, ids=species_of)
+def test_scientific_name_is_the_only_species_key(config_file):
+    """
+    --species names the output file and the folders, so the configuration only keeps the scientific name, which
+    RepeatMasker and Reactome need: two words, the genus with a capital letter.
+    """
+    config = read_config(species_of(config_file))
+    assert not {"species", "species_name", "prefix"} & set(config)
+    genus, species = config["scientific_name"].split()
+    assert genus.istitle() and species.islower()
+    # The file is named as the species is written in the commands: the first letter of the genus and the species
+    assert species_of(config_file) == (genus[0] + species).lower()
 
 
 def test_only_arabidopsis_keeps_the_version_of_ensembl_ids():
@@ -78,8 +96,9 @@ def test_biomart_host_is_the_release_of_the_files(config_file):
 
 def test_custom_config_has_no_database():
     """The shipped configuration of a run with no database gives no Ensembl, RefSeq, BioMart or miRWalk address."""
-    config = read_config("custom")
+    config = read_new_species_config()
     assert not [key for key in config if key.startswith(("ensembl_", "refseq_", "biomart_", "mirwalk", "mirna_", "reactome", "layer_go"))]
+    assert not {"species", "species_name", "prefix", "scientific_name"} & set(config)
 
 
 # Checked against the lineage NCBI Taxonomy gives for each species (taxonomy IDs 9606, 10090, 7955, 7227 and 3702)
@@ -106,4 +125,4 @@ def test_taxonomy_lineages_cover_the_utrsite_groups():
 
 def test_custom_config_has_no_lineage():
     """The species of a run with no database is not known: the user gives taxonomy_lineage."""
-    assert "taxonomy_lineage" not in read_config("custom")
+    assert "taxonomy_lineage" not in read_new_species_config()

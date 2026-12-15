@@ -29,11 +29,15 @@ def dry_run(tmp_path):
     def _run(database, *config, snakefile=None, configfile=None, species="hsapiens"):
         # As isoannot.sh does: the configuration of the species, then the file of the user, which changes or adds
         # values. A test that gives its own snakefile gives the whole configuration, to take a key out of it
-        species_config = [] if snakefile and configfile else [os.path.join(ISOANNOT_DIR, "config", "species", f"{species}.yaml")]
+        # A species without a configuration starts from the defaults of a new species
+        species_config = os.path.join(ISOANNOT_DIR, "config", "species", f"{species}.yaml")
+        if not os.path.isfile(species_config):
+            species_config = os.path.join(ISOANNOT_DIR, "config", "generic", "new_species.yaml")
+        species_config = [] if snakefile and configfile else [species_config]
         cmd = [SNAKEMAKE, "-n", "-p",
                "--snakefile", snakefile or os.path.join(ISOANNOT_DIR, "config", "generic", f"Snakefile_{database}.smk"),
                "--configfile", *species_config, *([configfile] if configfile else []),
-               "--config", f"path_output={tmp_path}", *config,
+               "--config", f"path_output={tmp_path}", f"species={species}", *config,
                "--directory", str(tmp_path), "--cores", "8", "all",
                "--rerun-incomplete", "--nolock", "--resources", "n_downloads=1"]
         return subprocess.run(cmd, capture_output=True, text=True)
@@ -210,7 +214,7 @@ def test_dry_run_tappas_annotation_keeps_line_order(dry_run, tmp_path):
     result = dry_run("ensembl")
     assert result.returncode == 0, result.stdout + result.stderr
     command = planned_command(result.stdout, "t2goAnnotationFile.py")
-    gff3 = tmp_path / "data" / "Hsapiens" / "human_tappas_ensembl_annotation_file.gff3"
+    gff3 = tmp_path / "data" / "Hsapiens" / "hsapiens_tappas_ensembl_annotation_file.gff3"
     assert command.endswith(f"mv {gff3}.tmp {gff3}")
     assert "sort" not in command
 
@@ -908,12 +912,12 @@ def test_dry_run_long_read_orfs_go_to_the_uniprot_step(dry_run, tmp_path, synthe
 
 @pytest.fixture
 def dry_run_no_database(dry_run, synthetic_dir):
-    """Dry run of --database mytranscripts --species custom, with the files of the synthetic dataset as the user's."""
-    def _run(*config, files=("genome_fasta", "custom_annotation", "gtf_cdna"), configfile=None):
+    """Dry run of a species without a configuration (custom), with the files of the synthetic dataset as the user's."""
+    def _run(*config, files=("genome_fasta", "custom_annotation", "gtf_cdna"), configfile=None, species="custom"):
         given = {"genome_fasta": synthetic_dir / "genome.fa", "custom_annotation": synthetic_dir / "ensembl.gtf",
                  "gtf_cdna": synthetic_dir / "ensembl.gtf"}
         return dry_run("mytranscripts", *[f"{key}={given[key]}" for key in files], *config,
-                       configfile=configfile, species="custom")
+                       configfile=configfile, species=species)
     return _run
 
 
@@ -922,7 +926,7 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
     A run with no database: the genome and the annotation are the user's, nothing is downloaded from Ensembl,
     RefSeq, UniProt, BioMart or miRWalk, and the layers that need them are left out with a warning.
     """
-    result = dry_run_no_database("species_name=mybug", "prefix=Mybug")
+    result = dry_run_no_database(species="mybug")
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     downloads = sorted(rule for rule in jobs if rule.startswith(("get_", "install_")))
@@ -954,7 +958,7 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
     assert warnings == [
         "WARNING: The UniProt and PhosphoSitePlus layer is left out: the configuration has no uniprot_fasta and "
         "uniprot_dat (the addresses or the files of the UniProt proteome of the species).",
-        "WARNING: The RepeatMasker layer is left out: RepeatMasker needs the species (species: a name that Dfam "
+        "WARNING: The RepeatMasker layer is left out: RepeatMasker needs the species (--scientific_name, or scientific_name: a name that Dfam "
         "knows, such as Danio rerio).",
         "WARNING: The UTRsite motifs of every group of organisms are kept: the configuration has no taxonomy_lineage "
         "(the NCBI taxonomy IDs of the groups the species belongs to, such as taxonomy_lineage=2759,33208,7742 for a fish)."]
@@ -989,7 +993,7 @@ def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, 
     sites cannot be made, so they are left out with one warning each when the configuration asks for them.
     """
     configfile = tmp_path / "my_species.yaml"
-    configfile.write_text("species: Danio rerio\n"
+    configfile.write_text("scientific_name: Danio rerio\n"
                           "uniprot_fasta:\n  - https://host/p/UP1_7955.fasta.gz\n"
                           "uniprot_dat:\n  - https://host/p/UP1_7955.dat.gz\n"
                           "layer_go: si\nreactome: https://host/p/Ensembl2Reactome.txt\n"
@@ -1163,10 +1167,10 @@ def test_dry_run_no_database_with_a_table_of_the_user(dry_run_no_database, tmp_p
     assert "layer_reactome" not in jobs and "get_reactome" not in jobs
     assert f" --db mytranscripts --gene_column any --biomart_table {table} " in planned_command(result.stdout, "layer_go.py")
     assert ("WARNING: The Reactome layer is left out: the pathways of the Reactome file are chosen by the name of the "
-            "species (species: a scientific name, such as Danio rerio).") in result.stderr.splitlines()
+            "species (--scientific_name, or scientific_name: a scientific name, such as Danio rerio).") in result.stderr.splitlines()
     assert "The GO layer is left out" not in result.stderr
 
-    result = dry_run_no_database(*asked, "species=Danio rerio")
+    result = dry_run_no_database(*asked, "scientific_name=Danio rerio")
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["layer_reactome"] == 1
     assert (f" --species 'Danio rerio' --db mytranscripts --gene_column any --biomart_table {table} "
@@ -1402,7 +1406,7 @@ def test_run_without_isoforms_annotates_the_first_database(dry_run_of_a_run, tmp
     result = dry_run_of_a_run(f"databases={databases}")
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["run_refsqanti"] == 1
-    assert f"{tmp_path}/data/Hsapiens/human_tappas_{mode}_annotation_file.gff3_mod" in result.stdout
+    assert f"{tmp_path}/data/Hsapiens/hsapiens_tappas_{mode}_annotation_file.gff3_mod" in result.stdout
     assert f"IsoAnnot annotates the transcripts of {mode}. Databases: {mode} (main), {other}" in result.stderr
 
 

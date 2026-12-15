@@ -39,8 +39,8 @@ def test_every_key_the_rules_read_is_known():
 def test_every_key_of_the_config_files_is_known():
     """The configuration files that come with IsoAnnot only have known keys, so none of them stops a run."""
     config_files = glob.glob(os.path.join(ISOANNOT_DIR, "config", "species", "*.yaml"))
-    config_files.append(os.path.join(ISOANNOT_DIR, "config", "generic", "config.yaml"))
-    assert len(config_files) > 5
+    config_files += glob.glob(os.path.join(ISOANNOT_DIR, "config", "generic", "*.yaml"))
+    assert len(config_files) == 7
     for config_file in config_files:
         with open(config_file) as handle:
             assert set(yaml.safe_load(handle)) - KNOWN_KEYS == set(), config_file

@@ -97,7 +97,7 @@ def test_prepare_ensembl_transcripts_rule(synthetic_dir, tmp_path):
     target = ensembl_dir / "ensembl_transcripts.fa"
     result = subprocess.run([SNAKEMAKE, "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_ensembl.smk"),
                              "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
-                             "--config", f"path_output={tmp_path}",
+                             "--config", f"path_output={tmp_path}", "species=hsapiens",
                              "--directory", str(tmp_path), "--cores", "1", "--nolock", str(target)],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

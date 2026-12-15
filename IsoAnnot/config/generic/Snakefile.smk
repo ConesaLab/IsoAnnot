@@ -29,11 +29,19 @@ def select_gmap_index(wildcards):
         return []
     return rules.run_gmap_index.output
 
-prefix = config["prefix"]
+# The species of the run (--species): the word names the output file, and with a capital letter the folders of
+# the run and of its downloads (hsapiens: hsapiens_tappas_..., data/Hsapiens/)
+if not config.get("species"):
+    sys.exit("ERROR: The run needs the species (--species hsapiens, or --config species=hsapiens): it names the output "
+             "file and the folders of the run.")
+species_name = str(config["species"])
+if not re.fullmatch(r"[A-Za-z0-9_.-]+", species_name):
+    sys.exit(f"ERROR: The species can only have letters, numbers, underscores, dots and hyphens, because it names "
+             f"the output file and the folders of the run: {species_name}. The scientific name is scientific_name.")
+prefix = species_name[0].upper() + species_name[1:]
 # The mode, set by the Snakefile of the mode that includes this one: ensembl, refseq or mytranscripts. It names
 # the output file and the folders of the layers
 db = MODE
-species_name = config["species_name"]
 path_output = config["path_output"]
 nls_model = config.get("nls_model", None)
 nls_chunks = int(config.get("nls_chunks", 50))
@@ -137,9 +145,9 @@ def unavailable_layers():
         if is_feature_enabled(key, False) and not (config.get("biomart_table") or config.get("biomart_dataset")):
             reasons[key] = (f"The {layer} layer is left out: it reads a table of genes and GO terms, and the configuration has no "
                             f"biomart_dataset (the BioMart dataset of the species) and no biomart_table (a table on disk).")
-    if is_feature_enabled("reactome", False) and "reactome" not in reasons and not config.get("species"):
+    if is_feature_enabled("reactome", False) and "reactome" not in reasons and not config.get("scientific_name"):
         reasons["reactome"] = ("The Reactome layer is left out: the pathways of the Reactome file are chosen by the name of the "
-                               "species (species: a scientific name, such as Danio rerio).")
+                               "species (--scientific_name, or scientific_name: a scientific name, such as Danio rerio).")
     if config.get("mirna_regions_to_use"):
         missing = [key for key in ("mirwalk_urls", "rna_fasta_mirwalk", "gtf_mirwalk", "refseq_chr_accessions") if not config.get(key)]
         if missing:
@@ -147,8 +155,8 @@ def unavailable_layers():
     if not (config.get("uniprot_fasta") and config.get("uniprot_dat")):
         reasons["uniprot"] = ("The UniProt and PhosphoSitePlus layer is left out: the configuration has no uniprot_fasta and "
                               "uniprot_dat (the addresses or the files of the UniProt proteome of the species).")
-    if is_feature_enabled("repeat_masker", is_feature_enabled("repeatmasker", True)) and not config.get("species"):
-        reasons["repeat_masker"] = ("The RepeatMasker layer is left out: RepeatMasker needs the species (species: a name that "
+    if is_feature_enabled("repeat_masker", is_feature_enabled("repeatmasker", True)) and not config.get("scientific_name"):
+        reasons["repeat_masker"] = ("The RepeatMasker layer is left out: RepeatMasker needs the species (--scientific_name, or scientific_name: a name that "
                                     "Dfam knows, such as Danio rerio).")
     return reasons
 
@@ -1073,7 +1081,7 @@ rule run_repeatmasker:
         os.path.join(path_output, "data", prefix, "output", "{db}", "repeat_masker", f"{os.path.basename(select_fasta_cdna(config))}.out")
     threads: 16
     params:
-        species=config.get("species") or "",
+        species=config.get("scientific_name") or "",
                 ids_script=os.path.join(install_dir, "scripts/repeatmasker_ids.py"),
         dfam_dir=dfam_dir,
         # The species libraries RepeatMasker builds from Dfam. Their names say the species and whether uncurated
@@ -1134,7 +1142,7 @@ rule filter_interactions:
     input:
         mirwalk=rules.prepare_mirwalk.output
     params:
-        species_name=config.get("species") or "",
+        species_name=config.get("scientific_name") or "",
         # miRBase high-confidence miRNAs by default, all miRNAs with experimental evidence on request
         mirbase=mirbase_file(),
         site_types=mirna_site_types(),
@@ -1683,7 +1691,7 @@ rule layer_reactome:
         reactome_file=rules.get_reactome.output,
         biomart_table=select_biomart_table
     params:
-        species=config.get("species") or "",
+        species=config.get("scientific_name") or "",
         db=db,
         gene_column=biomart_gene_column()
     output:

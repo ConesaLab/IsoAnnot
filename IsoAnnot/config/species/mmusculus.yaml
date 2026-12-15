@@ -1,5 +1,4 @@
-species:  Mus musculus
-species_name: mouse
+scientific_name: Mus musculus
 # NCBI taxonomy IDs of the groups the species belongs to (Eukaryota, Metazoa, Vertebrata, Mammalia), for the UTRsite motifs
 taxonomy_lineage: [2759, 33208, 7742, 40674]
 
@@ -10,7 +9,6 @@ ensembl_proteins: https://ftp.ensembl.org/pub/release-115/fasta/mus_musculus/pep
 ensembl_gtf: https://ftp.ensembl.org/pub/release-115/gtf/mus_musculus/Mus_musculus.GRCm39.115.chr.gtf.gz
 ensembl_reference: https://ftp.ensembl.org/pub/release-115/fasta/mus_musculus/dna/Mus_musculus.GRCm39.dna.primary_assembly.fa.gz
 
-prefix: Mmusculus
 
 refseq_proteins: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/vertebrate_mammalian/Mus_musculus/all_assembly_versions/GCF_000001635.27_GRCm39/GCF_000001635.27_GRCm39_protein.faa.gz
 refseq_gtf: https://ftp.ncbi.nlm.nih.gov/genomes/refseq/vertebrate_mammalian/Mus_musculus/all_assembly_versions/GCF_000001635.27_GRCm39/GCF_000001635.27_GRCm39_genomic.gtf.gz
