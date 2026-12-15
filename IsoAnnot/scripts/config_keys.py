@@ -22,7 +22,7 @@ KNOWN_KEYS = {
     # GO and Reactome
     "reactome_pathways", "biomart_host", "biomart_dataset", "biomart_table",
     # UniProt and PhosphoSitePlus
-    "uniprot_match", "uniprot_ptm_both_sources",
+    "uniprot_match", "uniprot_ptm_both_sources", "uniprot_phosphosite_dir",
     # InterProScan and Pfam
     "interproscan_path", "pfam_clan_url", "pfam_clan_desc_url",
     # NucImport

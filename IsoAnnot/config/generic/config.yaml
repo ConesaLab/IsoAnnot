@@ -14,6 +14,9 @@ uniprot_match: id_first
 # A modification reported by both Swiss-Prot and PhosphoSitePlus is written once, with Swiss-Prot as the source.
 # True writes one row for each source
 uniprot_ptm_both_sources: False
+# Folder with the PhosphoSitePlus tables you downloaded from https://www.phosphosite.org (default: phosphosite/ in the
+# shared folder). Without the tables the run writes the UniProt features alone
+# uniprot_phosphosite_dir: /abs/phosphosite
 # UTRscan motifs of transcripts without a CDS, written as ncRNAmotif. Leave them out with utrscan_noncoding=False
 utrscan_noncoding: True
 # Keep a UTRsite motif only when the species belongs to the group of organisms UTRsite describes it in (the

@@ -156,10 +156,24 @@ The Pfam domains and the disordered regions of a protein can change with the upd
 
 #### 3. PhosphoSitePlus files
 
-IsoAnnot retrieves post-translational modification information from the PhosphoSitePlus database.
+IsoAnnot adds the post-translational modifications of [PhosphoSitePlus](https://www.phosphosite.org) to the ones of UniProt. The tables are not part of IsoAnnot, because PhosphoSitePlus gives them to each user under its own licence, so you download them yourself:
 
-- **Status**: Necessary files are included in the IsoAnnot package
-- **Updates**: Download manually from https://www.phosphosite.org/staticDownloads if you need updated files
+1. Ask for a login at https://www.phosphosite.org and accept its terms of use. PhosphoSitePlus is free for non-commercial use; a commercial use needs a licence of Cell Signaling Technology.
+
+2. Download these seven tables from its Downloads page:
+    - `Acetylation_site_dataset.gz`
+    - `Methylation_site_dataset.gz`
+    - `O-GalNAc_site_dataset.gz`
+    - `O-GlcNAc_site_dataset.gz`
+    - `Phosphorylation_site_dataset.gz`
+    - `Sumoylation_site_dataset.gz`
+    - `Ubiquitination_site_dataset.gz`
+
+3. Put them in the folder `phosphosite/` of [the shared folder](Running-IsoAnnot.md#shared) (`~/.isoannot/phosphosite/` by default), as they are downloaded or decompressed. For any other folder, run IsoAnnot with `--config uniprot_phosphosite_dir=/path/to/folder`.
+
+- **Without the tables** IsoAnnot runs and writes the UniProt features alone. A warning lists the tables it did not find.
+- **The tables have every species of PhosphoSitePlus**, so one download is enough for all your runs.
+- **If you publish results that use them**, PhosphoSitePlus asks you to write "PhosphoSitePlus®, www.phosphosite.org" in the text and to cite: Hornbeck PV, Zhang B, Murray B, Kornhauser JM, Latham V, Skrzypek E. PhosphoSitePlus, 2014: mutations, PTMs and recalibrations. Nucleic Acids Res. 2015 43:D512-20.
 
 <a name="installation"></a>
 

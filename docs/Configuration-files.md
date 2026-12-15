@@ -112,6 +112,7 @@ The table has every key that IsoAnnot knows. "Species file" means that the value
 | **UniProt and PhosphoSitePlus** | | |
 | `uniprot_match` | How the proteins of the run are matched to the UniProt entries whose features they get (see [UniProt and PhosphoSitePlus features](Understanding-the-output-of-IsoAnnot.md#uniprot)) | `id_first` (default): the cross-references of UniProt first, and then the sequence and the position for the proteins left without a match. `links`: only the cross-references, which gives the UniProt lines of v0.9.3. `sequence`: only a protein with exactly the sequence of the entry or of one of its isoforms. With your isoforms, `id_first` and `sequence` also use their ORFs, and a run without one of the databases always does |
 | `uniprot_ptm_both_sources` | Write a modification reported by both Swiss-Prot and PhosphoSitePlus once for each source | `False`: one row, with Swiss-Prot as the source |
+| `uniprot_phosphosite_dir` | Folder with the PhosphoSitePlus tables you downloaded (see [PhosphoSitePlus files](Dependencies-and-installation.md#psp)). Without the tables only the UniProt features are written | A folder. `phosphosite/` in the shared folder |
 | **InterProScan** | | |
 | `interproscan_path` | The InterProScan program. A path that is not absolute is taken from the install folder | `software/interproscan/interproscan.sh`, where `InterproScan_install.sh` puts it |
 | `pfam_clan_url` | Pfam table of families and clans | The file of the current Pfam release |

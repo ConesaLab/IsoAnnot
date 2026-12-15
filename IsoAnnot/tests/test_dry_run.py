@@ -16,6 +16,10 @@ ISOANNOT_DIR = os.path.dirname(main_path)
 SNAKEMAKE = os.environ.get("ISOANNOT_SNAKEMAKE") or shutil.which("snakemake")
 
 
+PHOSPHOSITE_TABLES = ["Acetylation_site_dataset", "Methylation_site_dataset", "O-GalNAc_site_dataset", "O-GlcNAc_site_dataset",
+                      "Phosphorylation_site_dataset", "Sumoylation_site_dataset", "Ubiquitination_site_dataset"]
+
+
 @pytest.fixture
 def dry_run(tmp_path):
     """
@@ -26,7 +30,7 @@ def dry_run(tmp_path):
     if not SNAKEMAKE or not os.path.isfile(SNAKEMAKE):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
 
-    def _run(database, *config, snakefile=None, configfile=None, species="hsapiens"):
+    def _run(database, *config, snakefile=None, configfile=None, species="hsapiens", phosphosite=True):
         # As isoannot.sh does: the configuration of the species, then the file of the user, which changes or adds
         # values. A test that gives its own snakefile gives the whole configuration, to take a key out of it
         # A species without a configuration starts from the defaults of a new species
@@ -34,6 +38,14 @@ def dry_run(tmp_path):
         if not os.path.isfile(species_config):
             species_config = os.path.join(ISOANNOT_DIR, "config", "generic", "new_species.yaml")
         species_config = [] if snakefile and configfile else [species_config]
+        # The PhosphoSitePlus tables are the user's to download: the run gets a folder with the seven, as a user
+        # who has them, unless the test is about them
+        if phosphosite and not any(str(item).startswith("uniprot_phosphosite_dir=") for item in config):
+            tables = tmp_path / "phosphosite_tables"
+            tables.mkdir(exist_ok=True)
+            for table in PHOSPHOSITE_TABLES:
+                (tables / table).write_text("")
+            config = (*config, f"uniprot_phosphosite_dir={tables}")
         cmd = [SNAKEMAKE, "-n", "-p",
                "--snakefile", snakefile or os.path.join(ISOANNOT_DIR, "config", "generic", f"Snakefile_{database}.smk"),
                "--configfile", *species_config, *([configfile] if configfile else []),
@@ -1564,3 +1576,29 @@ def test_database_without_addresses_stops(dry_run_no_database):
     assert result.returncode != 0
     assert ("ERROR: The run asks for the ensembl database (--databases), and the configuration of the species does not "
             "have its addresses: ensembl_genome, ensembl_gtf, ensembl_proteins.") in result.stdout + result.stderr
+
+
+def test_dry_run_reads_the_phosphosite_tables_of_the_user(dry_run, tmp_path):
+    """
+    The PhosphoSitePlus tables are not part of IsoAnnot: the run reads the ones it finds in uniprot_phosphosite_dir, as
+    they are downloaded (.gz) or decompressed, and warns about the ones that are not there.
+    """
+    folder = tmp_path / "phosphosite"
+    folder.mkdir()
+    (folder / "Phosphorylation_site_dataset.gz").write_text("")
+    (folder / "Acetylation_site_dataset").write_text("")
+    result = dry_run("ensembl", f"uniprot_phosphosite_dir={folder}")
+    assert result.returncode == 0, result.stderr
+    command = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert f" --phosphosite_files {folder}/Acetylation_site_dataset {folder}/Phosphorylation_site_dataset.gz --refseq_gtf" in command
+    assert "of 5 of the 7 tables are left out" in result.stderr
+    assert "Ubiquitination_site_dataset" in result.stderr
+
+
+def test_dry_run_without_phosphosite_tables(dry_run):
+    """Without the tables the UniProt features are written alone, and one warning says where the tables go."""
+    result = dry_run("ensembl", phosphosite=False)
+    assert result.returncode == 0, result.stderr
+    assert "--phosphosite_files" not in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
+    assert result.stderr.count("WARNING: The PhosphoSitePlus modifications") == 1
+    assert "layer_uniprot" in result.stdout
