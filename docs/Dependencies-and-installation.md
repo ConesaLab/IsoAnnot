@@ -165,14 +165,14 @@ IsoAnnot retrieves post-translational modification information from the PhosphoS
 
 ## Installation
 
-IsoAnnot is distributed as a compressed file containing the proper directory structure.
+IsoAnnot is distributed as the source code of each release, in the [releases page](https://github.com/ConesaLab/IsoAnnot/releases). The tool is in the `IsoAnnot` folder inside it, and every command of this documentation is run from that folder.
 
 **Installation steps:**
 
-1. Extract the package to your desired installation folder:
+1. Download the source code (`tar.gz`) of the latest release, extract it in your installation folder and go to the `IsoAnnot` folder inside it:
     ```bash
-    tar -xzf IsoAnnot.tar.gz
-    cd IsoAnnot
+    tar -xzf IsoAnnot-<version>.tar.gz
+    cd IsoAnnot-<version>/IsoAnnot
     ```
 
 2. Ensure all prerequisites are installed (see [Installation prerequisites](#prerequisites))

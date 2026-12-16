@@ -6,9 +6,7 @@
 
     * <a href="#main">Main output files</a>
 
-        * <a href="#primary">Primary annotation file</a>
-
-        * <a href="#modified">Modified annotation file</a>
+        * <a href="#primary">Final annotation file</a>
 
 * <a href="#gff3">Understanding the GFF3 annotation file</a>
 
@@ -29,14 +27,14 @@ IsoAnnot writes everything a run makes in the folder given with `--outputdir`. T
 ```
 <output_dir>/data/
 └── <Prefix>/                                    # e.g., Hsapiens/
-    ├── <species>_tappas_<db>_annotation_file.gff3     # Main output
-    ├── <species>_tappas_<db>_annotation_file.gff3_mod # Modified GFF3
+    ├── <species>_tappas_<db>_annotation_file.gff3   # Final annotation (main output)
     ├── config/                                  # Files IsoAnnot computes from the references
     │   ├── ensembl/
     │   ├── refseq/
     │   └── uniprot/                             # uniprot_protein_match.tsv: how each protein was matched to UniProt
     ├── output/
     │   └── <db>/                               # Database-specific outputs
+    │       ├── annotation_without_postype.gff3 # Last step before the final annotation
     │       ├── layers/                         # Annotation layers
     │       │   ├── go.gtf
     │       │   ├── interpro.gtf
@@ -60,11 +58,11 @@ IsoAnnot writes everything a run makes in the folder given with `--outputdir`. T
 
 <a name="primary"></a>
 
-#### Primary annotation file
+#### Final annotation file
 
 **File**: `<species>_tappas_<db>_annotation_file.gff3`
 
-This is the main output file containing comprehensive isoform-level annotations.
+This is the main output file, with the annotation of every isoform. It is the file to load in tappAS.
 
 **Example**: `hsapiens_tappas_ensembl_annotation_file.gff3`
 
@@ -77,14 +75,7 @@ This is the main output file containing comprehensive isoform-level annotations.
 - Functional annotations from multiple databases
 - Structural features
 - Post-translational modifications
-
-<a name="modified"></a>
-
-#### Modified annotation file
-
-**File**: `<species>_tappas_<db>_annotation_file.gff3_mod`
-
-A modified version of the main GFF3 file optimized for downstream analysis tools.
+- `PosType` in every line, which says whether its positions are on the transcript (`T`), the protein (`P`) or the genome (`G`), or that the feature has no position (`N`). tappAS needs it
 
 The run folder also has the record of the run, `isoannot_run.yaml` (see [Record of the run](Running-IsoAnnot.md#record)). The files that every run can reuse are kept in the shared folder (see [The shared folder](Running-IsoAnnot.md#shared)).
 
@@ -169,7 +160,7 @@ The proteins with `none` and `several_fragments` are the ones left without a mat
 
 `uniprot_match: links` turns the tiers 2 to 4 off and gives the UniProt and PhosphoSitePlus lines of v0.9.3. The matches by sequence and by position add lines, mostly in `refseq` runs, where many predicted proteins (`XP_`) have no cross-reference in UniProt.
 
-**Example lines** of a `.gff3_mod` file, for one transcript of the small test dataset (some exon and junction lines left out). The columns are tab-separated: seqid, source, feature, start, end, score, strand, phase and attributes. The `.gff3` file has the same lines without `PosType`.
+**Example lines** of the final file, for one transcript of the small test dataset (some exon and junction lines left out). The columns are tab-separated: seqid, source, feature, start, end, score, strand, phase and attributes.
 
 ```
 ENST00000000001	tappAS	transcript	1	750	.	+	.	ID=ENST00000000001; primary_class=protein_coding; PosType=T

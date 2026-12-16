@@ -377,7 +377,7 @@ def get_sqanti_extra_params(wildcards):
 
 rule all:
     input:
-        expand("{path_output}/data/{prefix}/{species_name}_tappas_{db}_annotation_file.gff3_mod",
+        expand("{path_output}/data/{prefix}/{species_name}_tappas_{db}_annotation_file.gff3",
                path_output=path_output,
                prefix=prefix,
                species_name=species_name,
@@ -1855,7 +1855,7 @@ rule tappas_annotation:
         gene_desc=[],
         protein_assoc=select_protein_ids
     output:
-        os.path.join(path_output, "data", prefix, f"{species_name}_tappas_{{db}}_annotation_file.gff3")
+        os.path.join(path_output, "data", prefix, "output", "{db}", "annotation_without_postype.gff3")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "tappas_annotation.log")
     # No re-sort: t2goAnnotationFile.py already writes each transcript's lines in the order of the legacy
@@ -1876,12 +1876,12 @@ rule renameFeatures:
     input:
         rules.tappas_annotation.output
     output:
-        os.path.join(path_output, "data", prefix, f"{species_name}_tappas_{{db}}_annotation_file.gff3_mod") 
+        os.path.join(path_output, "data", prefix, f"{species_name}_tappas_{{db}}_annotation_file.gff3")
     log:
         os.path.join(path_output, "logs", prefix, "{db}", "renameFeatures.log")
     shell:
         """
-        {install_dir}/scripts/renameFeatures.py {input} &> {log}
+        {install_dir}/scripts/renameFeatures.py {input} {output} &> {log}
         """
 
 def reference_files():

@@ -15,10 +15,10 @@ The computational requirements, and the details of each program, are in [Depende
 
 ## Installation
 
-1. Extract the package to your desired installation folder:
+1. Download the source code (`tar.gz`) of the latest release from the [releases page](https://github.com/ConesaLab/IsoAnnot/releases), extract it in your installation folder and go to the `IsoAnnot` folder inside it:
    ```bash
-   tar -xzf IsoAnnot.tar.gz
-   cd IsoAnnot
+   tar -xzf IsoAnnot-<version>.tar.gz
+   cd IsoAnnot-<version>/IsoAnnot
    ```
 
 2. Create and activate the Snakemake conda environment:
@@ -50,7 +50,7 @@ cd IsoAnnot
     --outputdir isoannot_results
 ```
 
-**Output location**: `isoannot_results/data/Hsapiens/hsapiens_tappas_ensembl_annotation_file.gff3`
+**Output location**: `isoannot_results/data/Hsapiens/hsapiens_tappas_ensembl_annotation_file.gff3`, which is the file to load in tappAS (see [Main output files](docs/Understanding-the-output-of-IsoAnnot.md#main)).
 
 **Your own transcripts, with a database.** To annotate your own isoforms (e.g., from PacBio sequencing) with the Ensembl and RefSeq files of the species:
 

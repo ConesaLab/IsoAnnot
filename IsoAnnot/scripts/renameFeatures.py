@@ -5,7 +5,7 @@ Author: Pedro Salguero - psalguero@cipf.es
 Script to add a new field inside Description field that indicates the PosType for each annot (T, P, G or N)
 '''
 
-import logging, os, re, sys
+import argparse, logging, os, re
 from collections import Counter
 
 #line + (T,P,G,N)
@@ -30,11 +30,11 @@ def addUnknown(res, line, fields, unknown_pairs):
     addPosType(res, line, "N")
 
 
-def updateGTF(filepath):
+def updateGTF(filepath, outputpath):
     unknown_pairs = Counter()
     # open annotation file and process all data. Write to a .tmp file so that a failed run leaves no
-    # partial _mod file behind.
-    with open(filepath, 'r') as f, open(filepath + "_mod.tmp", "w") as res:
+    # partial output file behind.
+    with open(filepath, 'r') as f, open(outputpath + ".tmp", "w") as res:
         # process all entries - no header line in file
         for idx, line in enumerate(f, 1):
             if len(line) == 0:
@@ -49,7 +49,7 @@ def updateGTF(filepath):
                             # feature got PosType=N and lost its position, so a PosType that comes with the
                             # line is kept, and not written a second time.
                             if posType not in ("T", "P", "G", "N"):
-                                os.remove(filepath + "_mod.tmp")
+                                os.remove(outputpath + ".tmp")
                                 raise ValueError(f"Invalid line {idx} (PosType={posType} instead of T, P, G or N): {line}")
                             res.write(line.rstrip("\n") + "\n")
 
@@ -272,10 +272,10 @@ def updateGTF(filepath):
 
                     else:
                         # tappAS refuses to load a file with such a line
-                        os.remove(filepath + "_mod.tmp")
+                        os.remove(outputpath + ".tmp")
                         raise ValueError(f"Invalid line {idx} ({len(fields)} columns instead of 9): {line}")
 
-    os.replace(filepath + "_mod.tmp", filepath + "_mod")
+    os.replace(outputpath + ".tmp", outputpath)
     if unknown_pairs:
         pairs = ", ".join(f"{pair}: {count}" for pair, count in sorted(unknown_pairs.items()))
         logging.warning(f"{sum(unknown_pairs.values())} lines have a source/feature pair that renameFeatures.py "
@@ -283,13 +283,13 @@ def updateGTF(filepath):
     print("File has been created succesfuly")
 
 def main():
-    if len(sys.argv) > 2:
-        sys.stderr.write("Usage: gen-matrix.py annotationFileName")
-        raise SystemExit(1)
-    if len(sys.argv) == 2:
-        filepath = sys.argv[1]        
+    parser = argparse.ArgumentParser(description="Adds PosType to every line of the annotation, which tappAS needs.")
+    parser.add_argument("annotation", help="GFF3 written by t2goAnnotationFile.py")
+    parser.add_argument("output", help="Final GFF3, with PosType in every line")
+    args = parser.parse_args()
+
     print("Relabeling all features...")
-    updateGTF(filepath)
+    updateGTF(args.annotation, args.output)
 
 if __name__ == "__main__":
     main()
