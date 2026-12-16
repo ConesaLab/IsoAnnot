@@ -351,9 +351,9 @@ def test_end_to_end_gff3(synthetic_dir, run_script, tmp_path):
     """
     protein_assoc, _ = run_reference_protein_assoc(run_script, synthetic_dir, tmp_path, "ensembl")
     run_t2go(run_script, synthetic_dir, tmp_path, protein_assoc=protein_assoc)
-    result = run_script("renameFeatures.py", tmp_path / "annotation.gff3")
+    result = run_script("renameFeatures.py", tmp_path / "annotation.gff3", tmp_path / "final.gff3")
     assert result.returncode == 0, result.stderr
-    rows = read_tsv(tmp_path / "annotation.gff3_mod")
+    rows = read_tsv(tmp_path / "final.gff3")
 
     assert all(len(row) == 9 and re.search(r"[^;\s]; PosType=[TGPN]$", row[8]) for row in rows)
 
@@ -404,9 +404,9 @@ def test_end_to_end_gff3_refseq(synthetic_dir, run_script, tmp_path):
     classification = synthetic_dir / "refseq_sqanti_classification.txt"
     protein_assoc, _ = run_reference_protein_assoc(run_script, synthetic_dir, tmp_path, "refseq", classification)
     run_t2go(run_script, synthetic_dir, tmp_path, protein_assoc=protein_assoc, database="refseq")
-    result = run_script("renameFeatures.py", tmp_path / "annotation.gff3")
+    result = run_script("renameFeatures.py", tmp_path / "annotation.gff3", tmp_path / "final.gff3")
     assert result.returncode == 0, result.stderr
-    rows = read_tsv(tmp_path / "annotation.gff3_mod")
+    rows = read_tsv(tmp_path / "final.gff3")
 
     assert all(len(row) == 9 and re.search(r"[^;\s]; PosType=[TGPN]$", row[8]) for row in rows)
 
@@ -512,9 +512,9 @@ def test_rename_features_keeps_unknown_pairs(run_script, tmp_path):
                     "TX1\tPFAM\tFAMILY\t1\t50\t.\t.\t.\tID=PF00001\n"
                     "TX1\tMyTool\tmotif\t30\t40\t.\t+\t.\tID=M2\n"
                     "TX1\ttappAS\tprotein\t1\t150\t.\t+\t.\tID=P0SYA1\n")
-    result = run_script("renameFeatures.py", gff3)
+    result = run_script("renameFeatures.py", gff3, tmp_path / "final.gff3")
     assert result.returncode == 0, result.stderr
-    assert [row[8] for row in read_tsv(tmp_path / "annotation.gff3_mod")] == [
+    assert [row[8] for row in read_tsv(tmp_path / "final.gff3")] == [
         "ID=TX1; PosType=T", "ID=M1; PosType=N", "ID=PF00001; PosType=N", "ID=M2; PosType=N",
         "ID=P0SYA1; PosType=P"]
     warnings = [line for line in result.stderr.splitlines() if "renameFeatures.py does not know" in line]
@@ -527,9 +527,9 @@ def test_rename_features_uniprot_features(run_script, tmp_path, feature):
     """Every feature layer_uniprot can write is a positional protein feature."""
     gff3 = tmp_path / "annotation.gff3"
     gff3.write_text(f"TX1\tUniProtKB/Swiss-Prot_Phosphosite\t{feature}\t5\t9\t.\t.\t.\tID=X\n")
-    result = run_script("renameFeatures.py", gff3)
+    result = run_script("renameFeatures.py", gff3, tmp_path / "final.gff3")
     assert result.returncode == 0, result.stderr
-    assert read_tsv(tmp_path / "annotation.gff3_mod") == [
+    assert read_tsv(tmp_path / "final.gff3") == [
         ["TX1", "UniProtKB/Swiss-Prot_Phosphosite", feature, "5", "9", ".", ".", ".", "ID=X; PosType=P"]]
     assert "does not know" not in result.stderr
 
@@ -539,9 +539,9 @@ def test_rename_features_mirna_features(run_script, tmp_path, feature):
     """Every seed match class get_mirna_bs_annotation.py writes is a positional transcript feature."""
     gff3 = tmp_path / "annotation.gff3"
     gff3.write_text(f"TX1\tmiRWalk\t{feature}\t600\t620\t.\t+\t.\tID=hsa-miR-1; Desc=3UTR_8mer\n")
-    result = run_script("renameFeatures.py", gff3)
+    result = run_script("renameFeatures.py", gff3, tmp_path / "final.gff3")
     assert result.returncode == 0, result.stderr
-    assert read_tsv(tmp_path / "annotation.gff3_mod") == [
+    assert read_tsv(tmp_path / "final.gff3") == [
         ["TX1", "miRWalk", feature, "600", "620", ".", "+", ".", "ID=hsa-miR-1; Desc=3UTR_8mer; PosType=T"]]
     assert "does not know" not in result.stderr
 
@@ -554,7 +554,7 @@ def test_rename_features_malformed_line(run_script, tmp_path):
     gff3 = tmp_path / "annotation.gff3"
     gff3.write_text("TX1\ttappAS\ttranscript\t1\t750\t.\t+\t.\tID=TX1\n"
                     "TX1\ttappAS\tgene\t1\t750\n")
-    result = run_script("renameFeatures.py", gff3)
+    result = run_script("renameFeatures.py", gff3, tmp_path / "final.gff3")
     assert result.returncode != 0
     assert "Invalid line 2 (5 columns instead of 9)" in result.stderr
     assert "NameError" not in result.stderr
@@ -658,9 +658,9 @@ def test_rename_features_keeps_a_given_pos_type(run_script, tmp_path):
                     "TX1\tmy_tool\tmotif\t5\t9\t.\t.\t.\tPosType=T;ID=first\n"
                     "TX1\tPFAM\tDOMAIN\t1\t50\t.\t.\t.\tID=PF00001; PosType=N\n"
                     "TX1\tPFAM\tDOMAIN\t1\t50\t.\t.\t.\tID=PF00002\n")
-    result = run_script("renameFeatures.py", gff3)
+    result = run_script("renameFeatures.py", gff3, tmp_path / "final.gff3")
     assert result.returncode == 0, result.stderr
-    assert [row[8] for row in read_tsv(tmp_path / "annotation.gff3_mod")] == [
+    assert [row[8] for row in read_tsv(tmp_path / "final.gff3")] == [
         "ID=TX1; PosType=T", "ID=m6A_17; PosType=T", "ID=pS_4; Desc=MyPosType=X; PosType=P",
         "PosType=T;ID=first", "ID=PF00001; PosType=N", "ID=PF00002; PosType=P"]
     assert "does not know" not in result.stderr
@@ -681,9 +681,9 @@ def test_uniprot_feature_with_a_note_of_transfer_reaches_the_gff3(synthetic_dir,
                         "--input_genomic", layers["exons"], layers["junctions"], "--input_protein", layers["go"], uniprot,
                         "--output", tmp_path / "annotation.gff3")
     assert result.returncode == 0, result.stderr
-    result = run_script("renameFeatures.py", tmp_path / "annotation.gff3")
+    result = run_script("renameFeatures.py", tmp_path / "annotation.gff3", tmp_path / "final.gff3")
     assert result.returncode == 0, result.stderr
-    rows = [row for row in read_tsv(tmp_path / "annotation.gff3_mod") if row[1] == "UniProtKB/Swiss-Prot_Phosphosite"]
+    rows = [row for row in read_tsv(tmp_path / "final.gff3") if row[1] == "UniProtKB/Swiss-Prot_Phosphosite"]
     assert [(len(row), row[0], row[3], row[8]) for row in rows] == [
         (9, "ENST00000000001", "6", "ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt; PosType=P"),
         (9, "ENST00000000001", "37", "ID=Phosphoserine; Name=Phosphoserine; Desc=Phosphoserine_SwissProt (piece of P0SYA1); PosType=P"),
@@ -695,7 +695,7 @@ def test_rename_features_invalid_pos_type(run_script, tmp_path):
     gff3 = tmp_path / "annotation.gff3"
     gff3.write_text("TX1\ttappAS\ttranscript\t1\t750\t.\t+\t.\tID=TX1\n"
                     "TX1\tmy_tool\tmotif\t5\t9\t.\t.\t.\tID=M1; PosType=transcript\n")
-    result = run_script("renameFeatures.py", gff3)
+    result = run_script("renameFeatures.py", gff3, tmp_path / "final.gff3")
     assert result.returncode != 0
     assert "Invalid line 2 (PosType=transcript instead of T, P, G or N)" in result.stderr
     assert sorted(os.listdir(tmp_path)) == ["annotation.gff3"]
@@ -747,10 +747,10 @@ def test_end_to_end_gff3_with_custom_features(synthetic_dir, run_script, tmp_pat
                         "--input_protein", layers["go"], custom_layers[1], "--output", tmp_path / "annotation.gff3")
     assert result.returncode == 0, result.stderr
     assert "were dropped" not in result.stderr
-    result = run_script("renameFeatures.py", tmp_path / "annotation.gff3")
+    result = run_script("renameFeatures.py", tmp_path / "annotation.gff3", tmp_path / "final.gff3")
     assert result.returncode == 0, result.stderr
     assert "does not know" not in result.stderr
-    rows = read_tsv(tmp_path / "annotation.gff3_mod")
+    rows = read_tsv(tmp_path / "final.gff3")
 
     assert [row for row in rows if row[1].startswith("my_")] == [
         ["ENST00000000001", "my_m6A_experiment", "m6A_site", "150", "150", ".", ".", ".", "ID=m6A_17; PosType=T"],

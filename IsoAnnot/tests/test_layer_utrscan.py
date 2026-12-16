@@ -184,8 +184,8 @@ def test_rename_features_ncrna_motif(run_script, tmp_path):
     """ncRNAmotif is a positional transcript feature, as the other UTRsite ones."""
     gff3 = tmp_path / "annotation.gff3"
     gff3.write_text("NC1\tUTRsite\tncRNAmotif\t300\t306\t.\t-\t.\tID=U0035; Name=MBE; Desc=Musashi binding element (MBE)\n")
-    result = run_script("renameFeatures.py", gff3)
+    result = run_script("renameFeatures.py", gff3, tmp_path / "final.gff3")
     assert result.returncode == 0, result.stderr
-    assert (tmp_path / "annotation.gff3_mod").read_text() == (
+    assert (tmp_path / "final.gff3").read_text() == (
         "NC1\tUTRsite\tncRNAmotif\t300\t306\t.\t-\t.\tID=U0035; Name=MBE; Desc=Musashi binding element (MBE); PosType=T\n")
     assert "does not know" not in result.stderr

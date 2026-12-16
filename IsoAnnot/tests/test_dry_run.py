@@ -222,7 +222,7 @@ def test_dry_run_tappas_annotation_keeps_line_order(dry_run, tmp_path):
     result = dry_run("ensembl")
     assert result.returncode == 0, result.stdout + result.stderr
     command = planned_command(result.stdout, "t2goAnnotationFile.py")
-    gff3 = tmp_path / "data" / "Hsapiens" / "hsapiens_tappas_ensembl_annotation_file.gff3"
+    gff3 = tmp_path / "data" / "Hsapiens" / "output" / "ensembl" / "annotation_without_postype.gff3"
     assert command.endswith(f"mv {gff3}.tmp {gff3}")
     assert "sort" not in command
 
@@ -1016,7 +1016,7 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
             f"--output {tmp_path}/data/Mybug/config/chromosome_names.tsv ") in commands
     assert (f"parse_protein_databases.py --uniprot_fasta --ensembl_fasta --refseq_fasta --ensembl_gtf --refseq_gtf "
             f"--custom_fasta {custom_dir}/custom_proteins.faa --output ") in commands
-    assert f"{tmp_path}/data/Mybug/mybug_tappas_mytranscripts_annotation_file.gff3_mod" in result.stdout
+    assert f"{tmp_path}/data/Mybug/mybug_tappas_mytranscripts_annotation_file.gff3" in result.stdout
 
     warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
     assert warnings == [
@@ -1502,7 +1502,7 @@ def test_run_without_isoforms_annotates_the_first_database(dry_run_of_a_run, tmp
     result = dry_run_of_a_run(f"databases={databases}")
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["run_refsqanti"] == 1
-    assert f"{tmp_path}/data/Hsapiens/hsapiens_tappas_{mode}_annotation_file.gff3_mod" in result.stdout
+    assert f"{tmp_path}/data/Hsapiens/hsapiens_tappas_{mode}_annotation_file.gff3" in result.stdout
     assert f"IsoAnnot annotates the transcripts of {mode}. Databases: {mode} (main), {other}" in result.stderr
 
 
