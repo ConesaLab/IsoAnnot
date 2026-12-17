@@ -39,7 +39,7 @@ def write_nls_file(path, ids):
 
 
 def nls_row(isoform):
-    return f"{isoform}\tNucImport\tNLS\t12\t32\t.\t.\t.\tID=NLS_monopartite; Name=NLS_monopartite; Desc=NLS_NucImport"
+    return f"{isoform}\tNucImport\tNLS\t12\t31\t.\t.\t.\tID=NLS_monopartite; Name=NLS_monopartite; Desc=NLS_NucImport"
 
 
 def test_layer_nls_versioned_ensembl_proteins(tmp_path, synthetic_dir, run_script):
@@ -52,6 +52,25 @@ def test_layer_nls_versioned_ensembl_proteins(tmp_path, synthetic_dir, run_scrip
                         "--output", output)
     assert result.returncode == 0, result.stderr
     assert output.read_text().splitlines() == [nls_row("ENST00000000001"), nls_row("ENST00000000006")]
+
+
+@pytest.mark.parametrize("window, position, end", [
+    ("LPPPPPPSAHRKLSNPRGGE", 332, 351),
+    ("GLKTNFRLLKRRLRESLQ@@", 173, 190),     # ENSP00000355340.3, a protein of 190 residues
+    ("@@@MPKNKAKINETDTFGPG", 1, 17)])
+def test_layer_nls_ends_at_the_last_residue_of_the_window(tmp_path, run_script, window, position, end):
+    """
+    The windows of NucImport have 20 residues and the layer wrote 21. The "@" that fill a window at the start or at
+    the end of the protein are not residues: the feature ended after the protein.
+    """
+    classification = tmp_path / "classification.txt"
+    classification.write_text("isoform\tcoding\nPB.1.1\tcoding\n")
+    nls_file = tmp_path / "nls_final_expanded.tsv"
+    nls_file.write_text(f"ID\tImpProb\tcNLSProb\tSeq\tClass\tPos\nPB.1.1\t0.900\t0.800\t{window}\tClass4\t{position}\n")
+    output = tmp_path / "layer_nls.gtf"
+    result = run_script("layer_nls.py", "--nls_file", nls_file, "--classification_file", classification, "--output", output)
+    assert result.returncode == 0, result.stderr
+    assert output.read_text().split("\t")[3:5] == [str(position), str(end)]
 
 
 # PB and PB.1 are decoy classification rows. PB.1.2 is in the tool output but not in the classification, so
