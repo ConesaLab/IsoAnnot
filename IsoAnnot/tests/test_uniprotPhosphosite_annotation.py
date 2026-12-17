@@ -1,4 +1,6 @@
+import ast
 import os
+import re
 import sys
 
 import pytest
@@ -173,6 +175,32 @@ def test_three_dots_do_not_end_the_description(run_script, synthetic_dir, tmp_pa
     lines, log = run_refseq_motifs(run_script, synthetic_dir, tmp_path,
                                    [motif_line("CARBOHYD", description, 1113, 1115, "N", "NP_900001")])
     assert lines == [f"NM_900001.1\tUniProtKB/Swiss-Prot_Phosphosite\tPTM\t5\t5\t.\t.\t.\tID=Carbohyd; Name=Carbohyd; Desc={desc}_SwissProt"]
+
+
+@pytest.mark.parametrize("feature, description, desc", [
+    ("DISULFID", "ECO:0000269|PubMed:12888274,ECO:0007744|PDB:1N2K", "Disulfide bond"),
+    ("DISULFID", "Interchain. ECO:0000269|PubMed:21908432", "Interchain"),
+    ("DNA_BIND", "", "DNA binding"),
+    ("ACT_SITE", "", "Active site"),
+    ("ACT_SITE", "Nucleophile. ECO:0000255", "Nucleophile"),
+    ("COILED", "", "Regions of coiled coil within the protein"),
+    ("COILED", "ECO:0000255", "Regions of coiled coil within the protein")])
+def test_feature_without_text_is_described_by_its_type(run_script, synthetic_dir, tmp_path, feature, description, desc):
+    """
+    UniProt gives many features only the code of their evidence, or nothing. The code was written as the description
+    ("Eco:0000269|Pubmed:12888274"), and the description was empty when there was no code ("Desc=_SwissProt").
+    """
+    lines, log = run_refseq_motifs(run_script, synthetic_dir, tmp_path,
+                                   [motif_line(feature, description, 1113, 1115, "N", "NP_900001")])
+    assert [line.split("Desc=")[1] for line in lines] == [f"{desc}_SwissProt"]
+
+
+def test_every_uniprot_feature_type_has_a_description():
+    """A type added to the features that are read needs its name: without it, a feature with no text stops the run."""
+    source = open(os.path.join(main_path, "uniprotPhosphosite_annotation.py")).read()
+    allowed = ast.literal_eval(re.search(r"allowed_features = (\[.*?\])", source, re.S).group(1))
+    names = ast.literal_eval(re.search(r"feature_type_names = (\{.*?\})", source, re.S).group(1))
+    assert set(allowed) - set(names) == {"COILED"}
 
 
 def psp_line(description, start, end, sequence, protein_id):

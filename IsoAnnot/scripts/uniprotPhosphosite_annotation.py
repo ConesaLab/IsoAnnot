@@ -283,6 +283,29 @@ def get_uniprot_domains(domaingenomic_filename):
         "COILED": "Regions of coiled coil within the protein"
     }
 
+    # UniProt gives many features no text, only the code of the evidence (ECO:...) or nothing at all. Their
+    # description is the name of the feature type in UniProt
+    feature_type_names = {
+        "ACT_SITE": "Active site",
+        "BINDING": "Binding site",
+        "CA_BIND": "Calcium binding",
+        "CARBOHYD": "Glycosylation",
+        "COMPBIAS": "Compositional bias",
+        "CROSSLNK": "Cross-link",
+        "DISULFID": "Disulfide bond",
+        "DNA_BIND": "DNA binding",
+        "INTRAMEM": "Intramembrane",
+        "LIPID": "Lipidation",
+        "METAL": "Metal binding",
+        "MOD_RES": "Modified residue",
+        "MOTIF": "Motif",
+        "NONT_STD": "Non-standard residue",
+        "REGION": "Region",
+        "SITE": "Site",
+        "TRANSMEM": "Transmembrane",
+        "ZN_FING": "Zinc finger"
+    }
+
     # Get motif info
     with openfile(domaingenomic_filename, "rt") as read_handler:
         tsv_reader =  csv.reader(filter(lambda row: row[0] != "#", read_handler), delimiter="\t")
@@ -313,10 +336,13 @@ def get_uniprot_domains(domaingenomic_filename):
                 'fragment_of': line[15].split(":", 1)[1] if len(line) > 15 and line[15].startswith("fragment:") else None
             }
 
-            try:
-                motif_annotations['desc'] = motif_desc_assign.get(motif_id, desc_regex.match(line[1]).group(1).title())
-            except:
-                motif_annotations['desc'] = line[1]
+            description = None if line[1].startswith("ECO:") else desc_regex.match(line[1])
+            if motif_id in motif_desc_assign:
+                motif_annotations['desc'] = motif_desc_assign[motif_id]
+            elif description:
+                motif_annotations['desc'] = description.group(1).title()
+            else:
+                motif_annotations['desc'] = feature_type_names[motif_type]
 
             # Call the function if required
             motif_annotations = {key: (value(line) if callable(value) else value) for key, value in motif_annotations.items()}
