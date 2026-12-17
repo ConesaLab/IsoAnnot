@@ -78,13 +78,18 @@ def main():
                 # Format GTF attributes column
                 attr = (f"ID=NLS_{row['Class']}; Name=NLS_{row['Class']}; Desc=NLS_NucImport")
 
+                # NucImport gives windows of 20 residues, and fills with "@" the part of a window that is outside the
+                # protein, at its start (the position is then 1) or at its end
+                start = int(row['Pos'])
+                end = start + len(row['Seq'].strip("@")) - 1
+
                 # Step 3: Write GTF row (9 columns standard)
                 writer.writerow([
                     iso_id,              # seqid (Transcript ID)
                     "NucImport",         # source
                     "NLS",               # feature
-                    row['Pos'],          # start (1-based AA position)
-                    int(row['Pos']) + 20, # end (window specified by NucImport)
+                    start,               # start (1-based AA position)
+                    end,                 # end (last residue of the window)
                     ".",                 # score
                     ".",                 # strand (not applicable in protein coords)
                     ".",                 # frame
