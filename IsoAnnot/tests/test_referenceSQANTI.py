@@ -44,6 +44,21 @@ def test_refseq_mode_writes_every_transcript(run_script, synthetic_dir, tmp_path
         "NM_900004.1\tnonNMD", "NR_900005.1\tNA", "NM_900006.3\tnonNMD"]
 
 
+def test_refseq_transcripts_have_their_biotype(run_script, synthetic_dir, tmp_path):
+    """
+    The class of the transcripts (primary_class in the GFF3) is the biotype of the annotation. It was only read in
+    ensembl mode. A RefSeq transcript whose line has no biotype keeps NA, which is not written in the GFF3.
+    """
+    gtf = tmp_path / "refseq.gtf"
+    lines = (synthetic_dir / "refseq.gtf").read_text().splitlines(keepends=True)
+    gtf.write_text("".join(line.replace(' transcript_biotype "mRNA";', "") if "NM_900006" in line else line for line in lines))
+    result, outputs = run_reference_sqanti(run_script, tmp_path, gtf, synthetic_dir / "genome.fa", synthetic_dir / "chr2acc", "refseq")
+    assert result.returncode == 0, result.stderr
+    assert {row["isoform"]: row["structural_category"] for row in read_tsv(outputs["classification"])} == {
+        "NM_900001.1": "mRNA", "NM_900002.1": "mRNA", "NM_900003.2": "mRNA", "NM_900004.1": "mRNA",
+        "NR_900005.1": "lnc_RNA", "NM_900006.3": "NA"}
+
+
 def test_refseq_mode_matches_the_ensembl_mode(run_script, synthetic_dir, tmp_path):
     """Same models, so the refseq and ensembl classifications only differ in IDs and biotype."""
     _, outputs = run_reference_sqanti(run_script, tmp_path, synthetic_dir / "refseq.gtf",

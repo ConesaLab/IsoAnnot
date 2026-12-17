@@ -248,6 +248,10 @@ def gtf_parsing(gtf_file, ref, refseqChrom={}):
 							gene_id = line.split('db_xref "GeneID:')[1].split(";")[0].replace('"', '').strip()
 							transcripts_dicc[transcript_id] = myTranscripts(transcript_id, chrom, strand, 0, 0, gene_name, gene_id, transcript_id, ref)
 
+						# mRNA, lnc_RNA, miRNA... A transcript without it keeps "NA", which is not written in the GFF3
+						if "transcript_biotype" in line:
+							transcripts_dicc[transcript_id].primary_class = line.split("transcript_biotype")[1].split("\"")[1].strip()
+
 					if line.split("\t")[2]=="exon":
 						transcript_id = line.split("transcript_id")[1].split(";")[0].replace('"', '').strip()
 						if transcript_id not in transcripts_dicc:
