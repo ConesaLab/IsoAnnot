@@ -64,8 +64,14 @@ class myTranscripts:
 				cds_len += CDS[1] - CDS[0] + 1
 			# cds_len = cdsEnd - cdsStart + 1
 
+			# The phase of the first CDS is the number of bases of an incomplete first codon. The reference
+			# protein starts with one residue (an "X" in Ensembl) for that codon, so it is counted as one.
 			# Integer division: a float ORF length becomes a protein end like 180.0 in the GFF3 (GitHub #10)
-			orf_length = cds_len//3
+			if self.strand == "+":
+				first_phase = min(self.cds_coord)[2]
+			else:
+				first_phase = max(self.cds_coord, key=lambda CDS: CDS[1])[2]
+			orf_length = (cds_len - first_phase)//3 + (1 if first_phase else 0)
 
 			return [cdsStart, cdsEnd, cds_len, orf_length]
 
@@ -214,7 +220,8 @@ def gtf_parsing(gtf_file, ref, refseqChrom={}):
 
 						CDS_e = int(line.split("\t")[4])
 						CDS_s = int(line.split("\t")[3])
-						transcripts_dicc[transcript_id].cds_coord.append([CDS_s, CDS_e])
+						phase = line.split("\t")[7]
+						transcripts_dicc[transcript_id].cds_coord.append([CDS_s, CDS_e, int(phase) if phase.isdigit() else 0])
 
 						exon_e = int(line.split("\t")[4])
 						exon_s = int(line.split("\t")[3])
@@ -280,7 +287,8 @@ def gtf_parsing(gtf_file, ref, refseqChrom={}):
 
 						CDS_e = int(line.split("\t")[4])
 						CDS_s = int(line.split("\t")[3])
-						transcripts_dicc[transcript_id].cds_coord.append([CDS_s, CDS_e])
+						phase = line.split("\t")[7]
+						transcripts_dicc[transcript_id].cds_coord.append([CDS_s, CDS_e, int(phase) if phase.isdigit() else 0])
 
 						exon_e = int(line.split("\t")[4])
 						exon_s = int(line.split("\t")[3])

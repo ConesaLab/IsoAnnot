@@ -59,6 +59,35 @@ def test_refseq_transcripts_have_their_biotype(run_script, synthetic_dir, tmp_pa
         "NR_900005.1": "lnc_RNA", "NM_900006.3": "NA"}
 
 
+@pytest.mark.parametrize("strand, exons, cds, orf_length", [
+    ("+", [[101, 151], [201, 300]], [[101, 151, 1], [201, 300, 0]], 51),     # incomplete first codon on the + strand
+    ("-", [[101, 200], [301, 352]], [[101, 200, 0], [301, 352, 2]], 51),     # on the - strand the first CDS ends last
+    ("+", [[101, 250]], [[101, 250, 0]], 50),                                # complete first codon
+])
+def test_incomplete_first_codon_counts_as_one_residue(strand, exons, cds, orf_length):
+    """
+    The phase of the first CDS is the number of bases of an incomplete first codon. The reference protein has one
+    residue for it (an "X" in Ensembl), so the protein line has to count it, or its features end after the protein.
+    """
+    from referenceSQANTI import myTranscripts
+    transcript = myTranscripts("T1", "1", strand, 0, 0, "G1", "G1", "T1", "ensembl", coding="coding", refProtein="P1",
+                               firstProtPos=min(c[0] for c in cds), lastProtPos=max(c[1] for c in cds))
+    transcript.exons_coord = exons
+    transcript.cds_coord = cds
+    assert transcript.cds_transcript_coord()[3] == orf_length
+
+
+def test_phase_is_read_from_the_gtf(run_script, synthetic_dir, tmp_path):
+    """A first CDS one base longer with phase 1 gives one residue more; the phase 2 of the inner CDS is not used."""
+    gtf = tmp_path / "ensembl.gtf"
+    gtf.write_text((synthetic_dir / "ensembl.gtf").read_text().replace("CDS\t9501\t9650\t.\t-\t0", "CDS\t9501\t9651\t.\t-\t1"))
+    result, outputs = run_reference_sqanti(run_script, tmp_path, gtf, synthetic_dir / "genome.fa", synthetic_dir / "chr2acc", "ensembl")
+    assert result.returncode == 0, result.stderr
+    orf_length = {row["isoform"]: row["ORF_length"] for row in read_tsv(outputs["classification"])}
+    assert orf_length["ENST00000000003"] == "188"
+    assert orf_length["ENST00000000001"] == "150"
+
+
 def test_refseq_mode_matches_the_ensembl_mode(run_script, synthetic_dir, tmp_path):
     """Same models, so the refseq and ensembl classifications only differ in IDs and biotype."""
     _, outputs = run_reference_sqanti(run_script, tmp_path, synthetic_dir / "refseq.gtf",
