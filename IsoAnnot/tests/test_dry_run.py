@@ -180,7 +180,7 @@ def test_dry_run_uniprot_anchor(dry_run, tmp_path, config, anchor):
     """
     result = dry_run("ensembl", *config)
     assert result.returncode == 0, result.stdout + result.stderr
-    match_table = f"{tmp_path}/steps/references/uniprot/uniprot_protein_match.tsv"
+    match_table = f"{tmp_path}/reports/uniprot_protein_match.tsv"
     assert f" --anchor {anchor} --output_match {match_table} &> " in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     by_position = f" --protein_match {match_table} " in planned_command(result.stdout, "uniprotPhosphosite_annotation.py")
     assert by_position == (anchor == UNIPROT_ANCHOR_DEFAULT)
@@ -821,7 +821,7 @@ def test_dry_run_custom_annotation(dry_run, tmp_path, database):
     assert (f"layer_custom_features.py --custom_annotation {custom} --genepred_file "
             f"{tmp_path}/steps/references/{database}/genePrediction.txt") in commands
     assert (f"--output_transcript {layers}/layer_custom_transcript.gtf --output_protein {layers}/layer_custom_protein.gtf "
-            f"--output_left_out {layers}/layer_custom_left_out.tsv") in commands
+            f"--output_left_out {tmp_path}/reports/custom_features_left_out.tsv") in commands
     # The annotations of both databases, for the features given on their transcripts
     config_dir = f"{tmp_path}/steps/references"
     assert (f"--database_gtfs {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf "
@@ -866,7 +866,7 @@ def test_dry_run_isoform_gtf_gets_the_names_of_the_genome(dry_run, tmp_path, syn
     assert result.returncode == 0, result.stdout + result.stderr
     assert (f"--user_input {user_gtf} " in planned_command(result.stdout, "check_chromosomes.py")
             and f"--chr_ref {config_dir}/chromosome_names.tsv --output_gtf {config_dir}/isoforms_genome_names.gtf --output_left_out "
-                f"{config_dir}/isoforms_not_in_genome.tsv 2> " in planned_command(result.stdout, "check_chromosomes.py"))
+                f"{tmp_path}/reports/isoforms_not_in_genome.tsv 2> " in planned_command(result.stdout, "check_chromosomes.py"))
     assert f"sqanti3_qc.py --isoforms {config_dir}/isoforms_genome_names.gtf --refGTF " in " ".join(result.stdout.split())
 
     user_fasta = synthetic_dir / "ensembl_cdna.fa"
@@ -948,7 +948,7 @@ def test_dry_run_custom_annotation_on_top_of_the_databases(dry_run, tmp_path, sy
     assert f"--ref_gtf {config_dir}/custom/reference_annotation.gtf " in planned_command(result.stdout, "check_chromosomes.py")
     assert f" --custom_fasta {custom_proteins} --output " in planned_command(result.stdout, "parse_protein_databases.py")
     output = f"{tmp_path}/steps"
-    assert (f" --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {config_dir}/uniprot/uniprot_protein_match.tsv --extra_fasta {custom_proteins} "
+    assert (f" --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/reports/uniprot_protein_match.tsv --extra_fasta {custom_proteins} "
             f"{output}/sqanti_corrected.faa --extra_gtf {custom_gtf} {output}/sqanti_corrected.cds.gff3 &> "
             in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py"))
     assert f" --gene_models {custom_gtf} --output_transcript " in planned_command(result.stdout, "layer_custom_features.py")
@@ -964,7 +964,7 @@ def test_dry_run_long_read_orfs_go_to_the_uniprot_step(dry_run, tmp_path, synthe
     result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl.gtf'}", f"uniprot_match={anchor}")
     assert result.returncode == 0, result.stdout + result.stderr
     output = f"{tmp_path}/steps"
-    match_table = f"{tmp_path}/steps/references/uniprot/uniprot_protein_match.tsv"
+    match_table = f"{tmp_path}/reports/uniprot_protein_match.tsv"
     orfs = "" if anchor == "links" else f" --extra_fasta {output}/sqanti_corrected.faa --extra_gtf {output}/sqanti_corrected.cds.gff3"
     assert (f" --anchor {anchor} --output_match {match_table}{orfs} &> "
             in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py"))
@@ -1043,7 +1043,7 @@ def test_dry_run_no_database_with_features(dry_run_no_database, tmp_path, synthe
     layer = planned_command(result.stdout, "layer_custom_features.py")
     assert (f"--chr_ref {tmp_path}/steps/references/chromosome_names.tsv --genome_fasta {synthetic_dir / 'genome.fa'} --gene_models "
             f"{tmp_path}/steps/references/custom/custom_gene_models.gtf ") in layer
-    assert "layer_custom_left_out.tsv --database_gtfs &> " in layer
+    assert "custom_features_left_out.tsv --database_gtfs &> " in layer
 
 
 def test_dry_run_no_database_fasta_input(dry_run_no_database, tmp_path, synthetic_dir):
@@ -1077,7 +1077,7 @@ def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, 
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert "--refseq_fasta --ensembl_fasta --uniprot_parsed " in coordinates
     assert "--refseq_gtf --ensembl_gtf --output_protein " in coordinates
-    assert (f"--chr_ref {tmp_path}/steps/references/chromosome_names.tsv --biomart_host --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/steps/references/uniprot/uniprot_protein_match.tsv --extra_fasta {custom_dir}/custom_proteins.faa {output}/sqanti_corrected.faa "
+    assert (f"--chr_ref {tmp_path}/steps/references/chromosome_names.tsv --biomart_host --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/reports/uniprot_protein_match.tsv --extra_fasta {custom_dir}/custom_proteins.faa {output}/sqanti_corrected.faa "
             f"--extra_gtf {custom_dir}/custom_gene_models.gtf {output}/sqanti_corrected.cds.gff3 &> ") in coordinates
     assert "-species \"Danio rerio\" " in result.stdout
     warnings = [line.split(":")[1].strip() for line in result.stderr.splitlines() if line.startswith("WARNING")]
@@ -1130,7 +1130,7 @@ def test_dry_run_only_ensembl(dry_run, tmp_path, synthetic_dir, keys):
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert f"--refseq_fasta --ensembl_fasta {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa " in coordinates
     assert f"--refseq_gtf --ensembl_gtf {ensembl_dir}/Homo_sapiens.GRCh38.115.chr.gtf " in coordinates
-    assert (f"--chr_ref --biomart_host e115.ensembl.org --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/steps/references/uniprot/uniprot_protein_match.tsv --extra_fasta {output}/sqanti_corrected.faa "
+    assert (f"--chr_ref --biomart_host e115.ensembl.org --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/reports/uniprot_protein_match.tsv --extra_fasta {output}/sqanti_corrected.faa "
             f"--extra_gtf {output}/sqanti_corrected.cds.gff3 &> ") in coordinates
     assert f"--ensembl_fasta {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa --refseq_fasta --ensembl_gtf " in planned_command(result.stdout, "parse_protein_databases.py")
     assert [line for line in result.stderr.splitlines() if line.startswith("WARNING")] == [
@@ -1389,7 +1389,7 @@ def test_dry_run_ensembl_mode_without_refseq(dry_run, tmp_path, keys, names_tabl
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert f"--refseq_fasta --ensembl_fasta {config_dir}/ensembl/Homo_sapiens.GRCh38.pep.all.fa " in coordinates
     assert f"--refseq_gtf --ensembl_gtf {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf " in coordinates
-    assert coordinates.endswith(f"{chr_ref}--biomart_host e115.ensembl.org --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {config_dir}/uniprot/uniprot_protein_match.tsv &> {tmp_path}/logs/get_genomic_coordinates.log")
+    assert coordinates.endswith(f"{chr_ref}--biomart_host e115.ensembl.org --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/reports/uniprot_protein_match.tsv &> {tmp_path}/logs/get_genomic_coordinates.log")
     assert "--refseq_fasta --ensembl_gtf " in planned_command(result.stdout, "parse_protein_databases.py")
     assert " --db ensembl --biomart_table " in planned_command(result.stdout, "layer_go.py")
     warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]

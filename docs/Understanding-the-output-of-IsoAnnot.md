@@ -28,13 +28,18 @@ IsoAnnot writes everything a run makes in the folder given with `--outputdir`. T
 <output_dir>/
 ├── <species>_tappas_<db>_annotation_file.gff3   # Final annotation (main output)
 ├── isoannot_run.yaml                            # Record of the run: settings, reference files and state
+├── reports/                                     # Tables to read after the run
+│   ├── uniprot_protein_match.tsv                # How each protein was matched to UniProt
+│   ├── uniprot_position_skipped.tsv             # Transcripts that take no UniProt feature by position
+│   ├── isoforms_not_in_genome.tsv               # Isoforms on sequences the genome does not have (isoforms given as a GTF)
+│   └── custom_features_left_out.tsv             # Features of your own that no isoform gets (--annotation with features)
 ├── logs/                                        # One log per step (<step>.log)
 └── steps/                                       # Files of the steps of the run
     ├── references/                              # Files IsoAnnot computes from the references
     │   ├── chromosome_names.tsv                 # Chromosome names of the run
     │   ├── ensembl/
     │   ├── refseq/
-    │   └── uniprot/                             # uniprot_protein_match.tsv: how each protein was matched to UniProt
+    │   └── uniprot/
     ├── layers/                                  # One file per annotation layer (layer_go.gtf, layer_uniprot.gtf...)
     ├── interproscan/                            # InterProScan results
     ├── nls/                                     # NucImport results
@@ -125,7 +130,7 @@ UniProt gives the features of a protein (modified residues, binding sites, regio
 The residue numbers of a feature taken by position come from counting the codons of the coding region of the transcript, so two things are checked first:
 
 * **A coding region that starts inside a codon** (an incomplete 5' end: `cds_start_NF` in Ensembl, phase 1 or 2 in the first CDS line of the GTF). The codons are counted from the first complete one. Ensembl, UniProt and the proteins that IsoAnnot translates from your own annotation write the incomplete codon as an `X` at the start of the protein, so the first complete codon is residue 2.
-* **A protein that does not have one residue per codon** (for example a RefSeq protein that is longer than its coding region on the genome). The count cannot be trusted, so the transcript takes no features by position. The features through its own match are not affected. The log has one warning with the number of transcripts, and `steps/uniprot_position_skipped.tsv` lists them (transcript, protein, residues of the protein, bases of the coding region and phase of the first codon). A residue more is accepted for an incomplete last codon, and a residue less when the coding region includes the stop codon.
+* **A protein that does not have one residue per codon** (for example a RefSeq protein that is longer than its coding region on the genome). The count cannot be trusted, so the transcript takes no features by position. The features through its own match are not affected. The log has one warning with the number of transcripts, and `reports/uniprot_position_skipped.tsv` lists them (transcript, protein, residues of the protein, bases of the coding region and phase of the first codon). A residue more is accepted for an incomplete last codon, and a residue less when the coding region includes the stop codon.
 
 A match of tiers 1 to 3 has priority when it gives features. A protein that gets no feature at all through its match (the entry has none, the isoform has no canonical protein, or no feature lies inside the piece) is treated as a protein without a match: it gets features by position, as in tier 4 and with the same note, in every kind of run. A protein that gets one feature through its match takes nothing by position.
 
@@ -143,7 +148,7 @@ XM_900008.1	UniProtKB/Swiss-Prot_Phosphosite	PTM	37	37	.	.	.	ID=Phosphoserine; N
 * `(by position)`: the protein of the transcript has no match (tier 4), or its match gives it no features, and the feature comes from another protein at the same codons.
 * A partial match does not change the protein ID of the transcript: the `CDS` and `protein` lines keep the ID described above, and never get the UniProt ID of the protein they are a piece of.
 
-`steps/references/uniprot/uniprot_protein_match.tsv` lists every protein of the run (Ensembl, RefSeq, your own annotation and, in `mytranscripts` runs, the ORFs of your isoforms) with its match:
+`reports/uniprot_protein_match.tsv` lists every protein of the run (Ensembl, RefSeq, your own annotation and, in `mytranscripts` runs, the ORFs of your isoforms) with its match:
 
 | Column | Content |
 |---|---|

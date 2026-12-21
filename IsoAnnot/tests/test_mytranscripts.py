@@ -97,9 +97,9 @@ def test_check_chromosome_consistency_log(tmp_path):
     # The rule also writes the isoforms with the chromosome names of the genome, which is what SQANTI3 gets
     config_dir = tmp_path / "steps" / "references"
     assert (config_dir / "isoforms_genome_names.gtf").read_text() == exon_line("PB.1.1", 101, 200) + exon_line("PB.2.1", 101, 200, chrom="2")
-    assert (config_dir / "isoforms_not_in_genome.tsv").read_text() == "transcript_id\tsequence\nPB.3.1\tSIRV1\n"
+    assert (tmp_path / "reports" / "isoforms_not_in_genome.tsv").read_text() == "transcript_id\tsequence\nPB.3.1\tSIRV1\n"
     assert (f"WARNING: 1 of the 3 transcripts of {user_gtf} were left out, because they are on 1 sequences that the genome "
-            f"does not have (spike-ins, scaffolds). They are listed in {config_dir}/isoforms_not_in_genome.tsv") in log
+            f"does not have (spike-ins, scaffolds). They are listed in {tmp_path}/reports/isoforms_not_in_genome.tsv") in log
 
 
 @pytest.fixture

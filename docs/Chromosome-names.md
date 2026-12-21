@@ -27,7 +27,7 @@ The table of the run is written to `steps/references/chromosome_names.tsv`, with
 
 **Isoforms given as a GTF.** Before SQANTI3 reads them, IsoAnnot writes them with the names of the genome (`steps/references/isoforms_genome_names.gtf`). A gzipped GTF (`.gtf.gz`) is accepted.
 
-- Transcripts on sequences that the genome does not have, such as spike-ins (SIRV, ERCC) or scaffolds with the names of another source (`chrUn_GL000195v1`), are left out of the run. The log `logs/check_chromosomes.log` has one warning with their number, and they are listed in `steps/references/isoforms_not_in_genome.tsv`.
+- Transcripts on sequences that the genome does not have, such as spike-ins (SIRV, ERCC) or scaffolds with the names of another source (`chrUn_GL000195v1`), are left out of the run. The log `logs/check_chromosomes.log` has one warning with their number, and they are listed in `reports/isoforms_not_in_genome.tsv`.
 - The run stops when more than half of the transcripts are on such sequences: the GTF was then made on another genome, or it needs the table.
 
 In the GFF3, the `Chr=` value is the name of the genome with `chr` in front (`chr1` for `1`). A name that already starts with `chr`, or that is an accession (`NC_000022.11`, `CM000684.2`), is written as it is.
