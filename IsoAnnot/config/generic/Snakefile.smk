@@ -252,6 +252,8 @@ def _remove_extension(config_value, all=False):
 # run folder. Without shareddir (a direct snakemake call) everything stays in the run folder
 path_shared = config.get("shareddir") or None
 run_config_dir = os.path.join(path_output, "steps", "references")
+# The tables written for the user: what was left out of the run and how the proteins were matched
+reports_dir = os.path.join(path_output, "reports")
 run_global_dir = os.path.join(path_output, "steps", "global")
 
 species_references = os.path.join("references", prefix)
@@ -704,7 +706,7 @@ rule check_chromosome_consistency:
     output:
         touch(os.path.join(path_output, "steps", "references", "check_chromosomes.done")),
         gtf=_output_isoforms_on_genome("isoforms_genome_names.gtf"),
-        left_out=_output_isoforms_on_genome("isoforms_not_in_genome.tsv")
+        left_out=os.path.join(reports_dir, "isoforms_not_in_genome.tsv") if isoforms_are == "gtf" else []
     params:
         outputs=lambda wildcards, output: f"--output_gtf {output.gtf} --output_left_out {output.left_out}" if output.gtf else ""
     log:
@@ -1300,7 +1302,7 @@ rule get_genomic_coordinates:
     output:
         protein=os.path.join(path_output, "steps", "references", "uniprot", "uniprot_gcord_proteinGenomic.txt"),
         domain=os.path.join(path_output, "steps", "references", "uniprot", "uniprot_gcord_domainGenomic.txt"),
-        match=os.path.join(path_output, "steps", "references", "uniprot", "uniprot_protein_match.tsv"),
+        match=os.path.join(reports_dir, "uniprot_protein_match.tsv"),
     params:
         biomart_host = config.get("biomart_host", []),
         anchor = uniprot_match,
@@ -1338,7 +1340,7 @@ rule get_uniprot_phosphosite_annotation:
     output:
         os.path.join(path_output, "steps", "uniprot_Phosphosite_info.txt"),
         # Transcripts that took no features by position because their protein and their CDS do not fit
-        skipped=os.path.join(path_output, "steps", "uniprot_position_skipped.tsv")
+        skipped=os.path.join(reports_dir, "uniprot_position_skipped.tsv")
     log:
         os.path.join(path_output, "logs", "get_uniprot_phosphosite_annotation.log")
     shell:           
@@ -1840,7 +1842,7 @@ rule layer_custom_features:
     output:
         transcript=_output_custom_features("layer_custom_transcript.gtf"),
         protein=_output_custom_features("layer_custom_protein.gtf"),
-        left_out=_output_custom_features("layer_custom_left_out.tsv")
+        left_out=os.path.join(reports_dir, "custom_features_left_out.tsv") if custom_features_on else []
     log:
         os.path.join(path_output, "logs", "layer_custom_features.log")
     shell:
