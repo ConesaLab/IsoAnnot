@@ -52,7 +52,7 @@ cd IsoAnnot
     --outputdir isoannot_results
 ```
 
-**Output location**: `isoannot_results/data/Hsapiens/hsapiens_tappas_ensembl_annotation_file.gff3`, which is the file to load in tappAS (see [Main output files](docs/Understanding-the-output-of-IsoAnnot.md#main)).
+**Output location**: `isoannot_results/hsapiens_tappas_ensembl_annotation_file.gff3`, which is the file to load in tappAS (see [Main output files](docs/Understanding-the-output-of-IsoAnnot.md#main)).
 
 **Your own transcripts, with a database.** To annotate your own isoforms (e.g., from PacBio sequencing) with the Ensembl and RefSeq files of the species:
 

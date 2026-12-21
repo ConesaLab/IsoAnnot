@@ -111,15 +111,15 @@ def test_run_repeatmasker_rule(tmp_path):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
 
     out_dir = tmp_path / "out"
-    cdna = out_dir / "data" / "Hsapiens" / "config" / "ensembl" / "ensembl_transcripts.fa"
+    cdna = out_dir / "steps" / "references" / "ensembl" / "ensembl_transcripts.fa"
     cdna.parent.mkdir(parents=True)
     cdna.write_text(f">{SHORT_ID} cdna\nACGTACGT\n>{LONG_ID}\nGGGGCCCC\n")
     # Already downloaded and installed, so get_dfam and install_repeatmasker do not run
-    dfam_dir = out_dir / "data" / "global" / "dfam"
+    dfam_dir = out_dir / "steps" / "global" / "dfam"
     dfam_dir.mkdir(parents=True)
     for dfam_file in ["dfam40.0.h5", "dfam40.curated.consensus.0.h5"]:
         (dfam_dir / dfam_file).write_text("")
-    repeatmasker = out_dir / "data" / "global" / "repeatmasker" / "RepeatMasker"
+    repeatmasker = out_dir / "steps" / "global" / "repeatmasker" / "RepeatMasker"
     repeatmasker.parent.mkdir(parents=True)
     repeatmasker.write_text(FAKE_REPEATMASKER)
     repeatmasker.chmod(0o755)
@@ -129,13 +129,13 @@ def test_run_repeatmasker_rule(tmp_path):
     (dfam_dir / "cache" / "homo_sapiens.lib").write_text("earlier run\n")
     env = dict(os.environ, PATH=f"{os.path.dirname(sys.executable)}:{os.environ['PATH']}")
 
-    target = out_dir / "data" / "Hsapiens" / "output" / "ensembl" / "repeat_masker" / f"{cdna.name}.out"
+    target = out_dir / "steps" / "repeat_masker" / f"{cdna.name}.out"
     cmd = [SNAKEMAKE, "--snakefile", os.path.join(ISOANNOT_DIR, "config", "generic", "Snakefile_ensembl.smk"),
            "--configfile", os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml"),
            "--config", f"outputdir={out_dir}", "species=hsapiens", f"scratch={scratch_dir}",
            "--directory", str(tmp_path), "--cores", "1", "--nolock", str(target)]
     result = subprocess.run(cmd, capture_output=True, text=True, env=env)
-    log = out_dir / "logs" / "Hsapiens" / "ensembl" / "run_repeatmasker.log"
+    log = out_dir / "logs" / "run_repeatmasker.log"
     assert result.returncode == 0, result.stderr + (log.read_text() if log.exists() else "")
 
     rows = [line.split() for line in target.read_text().splitlines()[3:]]

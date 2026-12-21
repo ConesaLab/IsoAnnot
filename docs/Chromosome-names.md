@@ -23,11 +23,11 @@ mito	MT
 - Your table is joined with NCBI's: a row that shares a name with it gets its other names too.
 - A name can only be in one row. The run stops on a table that gives one name to two chromosomes.
 
-The table of the run is written to `data/<Prefix>/config/chromosome_names.tsv`, with the name of the genome in the first column. The log `logs/<Prefix>/chromosome_names.log` lists the chromosomes of the tables that the genome does not have. The run stops when no name of the tables is in the genome, and a step stops when more than half of the chromosome names of its input are unknown. In both cases the message asks for the table.
+The table of the run is written to `steps/references/chromosome_names.tsv`, with the name of the genome in the first column. The log `logs/chromosome_names.log` lists the chromosomes of the tables that the genome does not have. The run stops when no name of the tables is in the genome, and a step stops when more than half of the chromosome names of its input are unknown. In both cases the message asks for the table.
 
-**Isoforms given as a GTF.** Before SQANTI3 reads them, IsoAnnot writes them with the names of the genome (`data/<Prefix>/config/isoforms_genome_names.gtf`). A gzipped GTF (`.gtf.gz`) is accepted.
+**Isoforms given as a GTF.** Before SQANTI3 reads them, IsoAnnot writes them with the names of the genome (`steps/references/isoforms_genome_names.gtf`). A gzipped GTF (`.gtf.gz`) is accepted.
 
-- Transcripts on sequences that the genome does not have, such as spike-ins (SIRV, ERCC) or scaffolds with the names of another source (`chrUn_GL000195v1`), are left out of the run. The log `logs/<Prefix>/check_chromosomes.log` has one warning with their number, and they are listed in `data/<Prefix>/config/isoforms_not_in_genome.tsv`.
+- Transcripts on sequences that the genome does not have, such as spike-ins (SIRV, ERCC) or scaffolds with the names of another source (`chrUn_GL000195v1`), are left out of the run. The log `logs/check_chromosomes.log` has one warning with their number, and they are listed in `steps/references/isoforms_not_in_genome.tsv`.
 - The run stops when more than half of the transcripts are on such sequences: the GTF was then made on another genome, or it needs the table.
 
 In the GFF3, the `Chr=` value is the name of the genome with `chr` in front (`chr1` for `1`). A name that already starts with `chr`, or that is an accession (`NC_000022.11`, `CM000684.2`), is written as it is.

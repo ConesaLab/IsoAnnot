@@ -53,13 +53,13 @@ def select_downloaded_gtfs(wildcards):
                               "refseq": rules.get_refseq_gtf.output})
 
 def select_sqanti_classification(wildcards):
-    return expand(rules.run_refsqanti.output.classification, db=wildcards['db'])
+    return expand(rules.run_refsqanti.output.classification, db=db)
 
 def select_sqanti_output(wildcards):
     return rules.run_refsqanti.output
 
 def select_nmd_file(wildcards):
-    return expand(rules.run_refsqanti.output.NMD, db=wildcards['db'])
+    return expand(rules.run_refsqanti.output.NMD, db=db)
 
 def select_prot_assoc(wildcards):
     return []

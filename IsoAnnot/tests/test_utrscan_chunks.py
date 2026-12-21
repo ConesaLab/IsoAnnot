@@ -49,7 +49,7 @@ def test_split_fasta_fewer_records_than_chunks(run_script, tmp_path):
 
 def test_run_utrscan_joins_the_chunks_in_order(run_rule, tmp_path):
     """utrscan.txt has the output of every chunk in the order of the transcripts, and an empty chunk adds nothing."""
-    output_dir = tmp_path / "data" / "Hsapiens" / "output" / "ensembl"
+    output_dir = tmp_path / "steps"
     (output_dir / "utrscan").mkdir(parents=True)
     for n, text in enumerate(["T1 100 : uORF [5,20] : ATG TGA\n", "", "T2 80 : PAS [60,80] : AATAAA\n"]):
         (output_dir / "utrscan" / f"utrscan_chunk_{n}.txt").write_text(text)
@@ -60,7 +60,7 @@ def test_run_utrscan_joins_the_chunks_in_order(run_rule, tmp_path):
 
 def test_run_utrscan_chunk_empty(run_rule, tmp_path):
     """An empty chunk gets an empty output without starting UtrScan."""
-    chunk_dir = tmp_path / "data" / "Hsapiens" / "output" / "ensembl" / "utrscan"
+    chunk_dir = tmp_path / "steps" / "utrscan"
     chunk_dir.mkdir(parents=True)
     (chunk_dir / "chunk_0.fa").write_text("")
     result = run_rule("run_utrscan_chunk", [chunk_dir / "utrscan_chunk_0.txt"], "utrscan_chunks=1")

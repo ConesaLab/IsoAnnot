@@ -553,7 +553,7 @@ def test_named_options_plan_a_run_with_no_database(tmp_path):
     commands = " ".join(result.stdout.split())
     assert f"custom_gene_models.py --custom_annotation {work_dir}/ensembl.gtf {work_dir}/m6A.gff3 --genome_fasta {work_dir}/genome.fa " in commands
     assert f"layer_custom_features.py --custom_annotation {work_dir}/ensembl.gtf {work_dir}/m6A.gff3 " in commands
-    assert f"{work_dir}/out/data/Mybug/mybug_tappas_mytranscripts_annotation_file.gff3" in commands
+    assert f"{work_dir}/out/mybug_tappas_mytranscripts_annotation_file.gff3" in commands
     # The scientific name reaches RepeatMasker as one value
     assert '-species "Danio rerio" ' in commands
 

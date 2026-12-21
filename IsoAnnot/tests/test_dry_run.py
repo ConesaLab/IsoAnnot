@@ -98,8 +98,8 @@ def test_dry_run_plain_urls(dry_run, tmp_path, database):
     assert jobs["get_ensembl_proteins"] == 1
     assert jobs["prepare_refseq_gtf"] == 1
     planned = " ".join(result.stdout.split())
-    ensembl_dir = tmp_path / "data" / "Hsapiens" / "config" / "ensembl"
-    refseq_dir = tmp_path / "data" / "Hsapiens" / "config" / "refseq"
+    ensembl_dir = tmp_path / "steps" / "references" / "ensembl"
+    refseq_dir = tmp_path / "steps" / "references" / "refseq"
     assert f"TMP=$(mktemp -d {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa.XXXXXX)" in planned
     assert f'mv "$TMP.fa" {ensembl_dir}/ensembl_proteins.fa mv "$TMP"/* {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa' in planned
     assert f"zcat -f {refseq_dir}/GCF_1_genomic.gtf | grep -v -F 'partial=true' | awk " in planned
@@ -113,7 +113,7 @@ def test_dry_run_plain_uniprot_urls(dry_run, tmp_path, synthetic_dir):
     # mytranscripts, because parse_protein_databases only runs in that mode
     result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl_cdna.fa'}", configfile=str(configfile))
     assert result.returncode == 0, result.stdout + result.stderr
-    uniprot_dir = tmp_path / "data" / "Hsapiens" / "config" / "uniprot"
+    uniprot_dir = tmp_path / "steps" / "references" / "uniprot"
     assert f"--uniprot_files {uniprot_dir}/UP1_9606.dat --output " in planned_command(result.stdout, "uniprot_parse.py")
     assert f"--uniprot_fasta {uniprot_dir}/UP1_9606.fasta --ensembl_fasta " in planned_command(result.stdout, "parse_protein_databases.py")
     assert f"--uniprot_fasta {uniprot_dir}/UP1_9606.fasta --refseq_fasta " in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
@@ -156,7 +156,7 @@ def test_dry_run_uniprot_files_from_disk_and_addresses(dry_run, tmp_path):
     result = dry_run("ensembl", configfile=str(configfile))
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["get_uniprot_data"] == 1
-    uniprot_dir = tmp_path / "data" / "Hsapiens" / "config" / "uniprot"
+    uniprot_dir = tmp_path / "steps" / "references" / "uniprot"
     download = next(job for rule, job in planned_jobs(result.stdout) if rule == "get_uniprot_data")
     assert re.search(rf"output: {uniprot_dir}/UP1_9606.dat.gz, {uniprot_dir}/UP1_9606.fasta.gz\n", download)
     assert str(tmp_path / "my_proteome") not in download
@@ -180,7 +180,7 @@ def test_dry_run_uniprot_anchor(dry_run, tmp_path, config, anchor):
     """
     result = dry_run("ensembl", *config)
     assert result.returncode == 0, result.stdout + result.stderr
-    match_table = f"{tmp_path}/data/Hsapiens/config/uniprot/uniprot_protein_match.tsv"
+    match_table = f"{tmp_path}/steps/references/uniprot/uniprot_protein_match.tsv"
     assert f" --anchor {anchor} --output_match {match_table} &> " in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     by_position = f" --protein_match {match_table} " in planned_command(result.stdout, "uniprotPhosphosite_annotation.py")
     assert by_position == (anchor == UNIPROT_ANCHOR_DEFAULT)
@@ -209,7 +209,7 @@ def test_dry_run_reference_protein_ids(dry_run, database, tmp_path):
     jobs = job_counts(result.stdout)
     assert jobs["reference_protein_assoc"] == 1
     assert jobs["parse_protein_databases"] == 1
-    assoc = tmp_path / "data" / "Hsapiens" / "output" / database / "reference_protein_assoc_data.txt"
+    assoc = tmp_path / "steps" / "reference_protein_assoc_data.txt"
     assert f"--protein_association {assoc}" in planned_command(result.stdout, "t2goAnnotationFile.py")
     assert f"--database {database} --output {assoc}" in planned_command(result.stdout, "reference_protein_assoc.py")
 
@@ -222,7 +222,7 @@ def test_dry_run_tappas_annotation_keeps_line_order(dry_run, tmp_path):
     result = dry_run("ensembl")
     assert result.returncode == 0, result.stdout + result.stderr
     command = planned_command(result.stdout, "t2goAnnotationFile.py")
-    gff3 = tmp_path / "data" / "Hsapiens" / "output" / "ensembl" / "annotation_without_postype.gff3"
+    gff3 = tmp_path / "steps" / "annotation_without_postype.gff3"
     assert command.endswith(f"mv {gff3}.tmp {gff3}")
     assert "sort" not in command
 
@@ -241,7 +241,7 @@ def test_dry_run_mytranscripts_fasta(dry_run, synthetic_dir, tmp_path):
     assert f"--isoforms {cdna}" in result.stdout
     # Protein IDs come from transcript2reference.py, not reference_protein_assoc
     assert "reference_protein_assoc" not in jobs
-    assoc = tmp_path / "data" / "Hsapiens" / "output" / "mytranscripts" / "protein_assoc_data.txt"
+    assoc = tmp_path / "steps" / "protein_assoc_data.txt"
     assert f"--protein_association {assoc}" in planned_command(result.stdout, "t2goAnnotationFile.py")
 
 
@@ -344,16 +344,16 @@ def test_dry_run_repeatmasker_dfam(dry_run, tmp_path, config, dfam_files, uncura
     jobs = job_counts(result.stdout)
     assert jobs["get_dfam"] == len(dfam_files)
     for dfam_file in dfam_files:
-        assert f"{tmp_path}/data/global/dfam/{dfam_file}" in result.stdout
+        assert f"{tmp_path}/steps/global/dfam/{dfam_file}" in result.stdout
     # The command is split over two lines in the rule
     lines = result.stdout.splitlines()
-    n = next(i for i, line in enumerate(lines) if line.strip().startswith(f"{tmp_path}/data/global/repeatmasker/RepeatMasker "))
+    n = next(i for i, line in enumerate(lines) if line.strip().startswith(f"{tmp_path}/steps/global/repeatmasker/RepeatMasker "))
     repeatmasker_command = lines[n] + lines[n + 1]
     assert ("-uncurated" in repeatmasker_command) == uncurated
-    assert f"-famdb_data_dir {tmp_path}/data/global/dfam " in repeatmasker_command
+    assert f"-famdb_data_dir {tmp_path}/steps/global/dfam " in repeatmasker_command
     # The libraries are cached in the scratch folder while RepeatMasker runs, and copied to the output folder after
     assert "-cache_dir cache " in repeatmasker_command
-    assert f"kept={tmp_path}/data/global/dfam/cache/$library" in result.stdout
+    assert f"kept={tmp_path}/steps/global/dfam/cache/$library" in result.stdout
     assert "-pa 2" in repeatmasker_command  # 8 cores in the dry run, 4 per RMBlast job
 
 
@@ -374,7 +374,7 @@ def test_dry_run_refseq_transcripts_from_genome(dry_run, tmp_path):
     jobs = job_counts(result.stdout)
     assert jobs["prepare_refseq_transcripts"] == 1
     assert "get_refseq_cdna" not in jobs
-    transcripts = tmp_path / "data" / "Hsapiens" / "config" / "refseq" / "refseq_transcripts.fa"
+    transcripts = tmp_path / "steps" / "references" / "refseq" / "refseq_transcripts.fa"
     assert f"--fasta {transcripts} " in planned_command(result.stdout, "split_fasta.py")
     assert f"shorten --fasta {transcripts} " in planned_command(result.stdout, "repeatmasker_ids.py")
     assert f"--isoform_fasta {transcripts} " in planned_command(result.stdout, "get_mirna_bs_annotation.py")
@@ -390,16 +390,16 @@ def test_dry_run_ensembl_transcripts_from_genome(dry_run, tmp_path):
     jobs = job_counts(result.stdout)
     assert jobs["prepare_ensembl_transcripts"] == 1
     assert "cdna.all" not in result.stdout
-    ensembl_dir = tmp_path / "data" / "Hsapiens" / "config" / "ensembl"
+    ensembl_dir = tmp_path / "steps" / "references" / "ensembl"
     transcripts = ensembl_dir / "ensembl_transcripts.fa"
     # The Ensembl GTF has the chromosome names of the genome, so no chr2acc
     assert planned_command(result.stdout, "transcripts_from_genome.py").endswith(
         f"--gtf {ensembl_dir}/Homo_sapiens.GRCh38.115.chr.gtf --genome {ensembl_dir}/Homo_sapiens.GRCh38.dna.primary_assembly.fa "
-        f"--output {transcripts} &> {tmp_path}/logs/Hsapiens/prepare_ensembl_transcripts.log")
+        f"--output {transcripts} &> {tmp_path}/logs/prepare_ensembl_transcripts.log")
     assert f"--fasta {transcripts} " in planned_command(result.stdout, "split_fasta.py")
     assert f"shorten --fasta {transcripts} " in planned_command(result.stdout, "repeatmasker_ids.py")
     assert f"--isoform_fasta {transcripts} " in planned_command(result.stdout, "get_mirna_bs_annotation.py")
-    assert f"--repeatmasker_file {tmp_path}/data/Hsapiens/output/ensembl/repeat_masker/ensembl_transcripts.fa.out " in \
+    assert f"--repeatmasker_file {tmp_path}/steps/repeat_masker/ensembl_transcripts.fa.out " in \
         planned_command(result.stdout, "layer_repeatmasker.py")
 
 
@@ -475,9 +475,9 @@ def test_dry_run_mirna_regions(dry_run, tmp_path):
     result = dry_run("ensembl")
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["get_mirwalk"] == 1
-    assert os.path.join(tmp_path, "data", "Hsapiens", "config", "mirna", "3UTR.zip") in result.stdout
+    assert os.path.join(tmp_path, "steps", "references", "mirna", "3UTR.zip") in result.stdout
     command = planned_command(result.stdout, "get_mirna_bs_annotation.py")
-    classification = tmp_path / "data" / "Hsapiens" / "config" / "ensembl" / "sqanti_classification.txt"
+    classification = tmp_path / "steps" / "references" / "ensembl" / "sqanti_classification.txt"
     assert f"--classification {classification} " in command
     assert "--regions 3UTR noncoding --output " in command
 
@@ -522,7 +522,7 @@ def test_dry_run_downloads_the_biomart_table_once(dry_run, tmp_path, synthetic_d
     result = dry_run(database, *config)
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["get_biomart_table"] == 1
-    table = tmp_path / "data" / "Hsapiens" / "config" / "biomart" / "hsapiens_gene_ensembl_biomart.tsv"
+    table = tmp_path / "steps" / "references" / "biomart" / "hsapiens_gene_ensembl_biomart.tsv"
     command = planned_command(result.stdout, "save_biomart_tables.py")
     assert f"--biomart_host e115.ensembl.org --biomart_dataset hsapiens_gene_ensembl --output {table}.$(hostname).$$.tmp --ensembl_gtf_url https://ftp.ensembl.org/pub/release-115/gtf/" in command
     assert f"--biomart_table {table} " in planned_command(result.stdout, "layer_go.py")
@@ -618,11 +618,11 @@ def test_dry_run_mytranscripts_needs_the_isoforms(dry_run, tmp_path, config):
 
 
 @pytest.mark.parametrize("config, cache_option", [
-    ([], "--cache_dir {}/data/global/nucimport_cache "),
+    ([], "--cache_dir {}/steps/global/nucimport_cache "),
     (["nls_cache=False"], "--no_cache "),
 ])
 def test_dry_run_nls_cache_toggle(dry_run, tmp_path, config, cache_option):
-    """The NucImport cache is on by default and kept in data/global; nls_cache=False sends every protein to NucImport."""
+    """The NucImport cache is on by default and kept in steps/global; nls_cache=False sends every protein to NucImport."""
     result = dry_run("ensembl", *config)
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
@@ -682,7 +682,7 @@ def test_dry_run_downloads_go_to_the_shared_folder(dry_run, tmp_path):
             f"""'https://ftp.ensembl.org/pub/release-115/gtf/homo_sapiens/Homo_sapiens.GRCh38.115.chr.gtf.gz' "$(date +%F)" """
             f""">> "$(dirname {species}/ensembl-115/Homo_sapiens.GRCh38.115.chr.gtf.gz)/downloaded_from.tsv\"""") in planned
     # Computed by IsoAnnot: they stay in the run folder
-    run_config = f"{tmp_path}/data/Hsapiens/config"
+    run_config = f"{tmp_path}/steps/references"
     assert f"> {run_config}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf" in planned
     assert f"--output {run_config}/uniprot/uniprot_parsed.txt" in planned
 
@@ -730,11 +730,11 @@ def test_dry_run_sources_of_each_mode(dry_run, tmp_path, synthetic_dir, database
     config = [f"isoforms={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
     result = dry_run(database, *config)
     assert result.returncode == 0, result.stdout + result.stderr
-    ensembl_dir = re.escape(str(tmp_path / "data" / "Hsapiens" / "config" / "ensembl"))
-    refseq_dir = re.escape(str(tmp_path / "data" / "Hsapiens" / "config" / "refseq"))
+    ensembl_dir = re.escape(str(tmp_path / "steps" / "references" / "ensembl"))
+    refseq_dir = re.escape(str(tmp_path / "steps" / "references" / "refseq"))
     genome = rf"{ensembl_dir}/\S+\.dna\.primary_assembly\.fa"
     # One table for the run: NCBI's chr2acc with the names of the genome first (chromosome_names.py)
-    chr2acc = re.escape(str(tmp_path / "data" / "Hsapiens" / "config" / "chromosome_names.tsv"))
+    chr2acc = re.escape(str(tmp_path / "steps" / "references" / "chromosome_names.tsv"))
     assert re.search(rf"--genome {genome} --ncbi_table {refseq_dir}/chr2acc --user_table --output {chr2acc} ",
                      planned_command(result.stdout, "chromosome_names.py"))
 
@@ -816,14 +816,14 @@ def test_dry_run_custom_annotation(dry_run, tmp_path, database):
     result = dry_run(database, *config, f"annotation={custom}")
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["layer_custom_features"] == 1
-    layers = f"{tmp_path}/data/Hsapiens/output/{database}/layers"
+    layers = f"{tmp_path}/steps/layers"
     commands = " ".join(result.stdout.split())
     assert (f"layer_custom_features.py --custom_annotation {custom} --genepred_file "
-            f"{tmp_path}/data/Hsapiens/config/{database}/genePrediction.txt") in commands
+            f"{tmp_path}/steps/references/{database}/genePrediction.txt") in commands
     assert (f"--output_transcript {layers}/layer_custom_transcript.gtf --output_protein {layers}/layer_custom_protein.gtf "
             f"--output_left_out {layers}/layer_custom_left_out.tsv") in commands
     # The annotations of both databases, for the features given on their transcripts
-    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    config_dir = f"{tmp_path}/steps/references"
     assert (f"--database_gtfs {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf "
             f"{config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf &> ") in planned_command(result.stdout, "layer_custom_features.py")
     merge = commands[commands.index("t2goAnnotationFile.py"):]
@@ -860,7 +860,7 @@ def test_dry_run_isoform_gtf_gets_the_names_of_the_genome(dry_run, tmp_path, syn
     Isoforms given as a GTF: the chromosome check writes them with the names of the genome and SQANTI3 reads
     that file. Isoforms given as a FASTA have no chromosome names, so SQANTI3 reads the file of the user.
     """
-    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    config_dir = f"{tmp_path}/steps/references"
     user_gtf = synthetic_dir / "ensembl.gtf"
     result = dry_run("mytranscripts", f"isoforms={user_gtf}")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -936,7 +936,7 @@ def test_dry_run_custom_annotation_on_top_of_the_databases(dry_run, tmp_path, sy
     assert result.returncode == 0, result.stdout + result.stderr
     jobs = job_counts(result.stdout)
     assert jobs["prepare_custom_annotation"] == 1 and jobs["merge_reference_gtfs"] == 1
-    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    config_dir = f"{tmp_path}/steps/references"
     genome = f"{config_dir}/ensembl/Homo_sapiens.GRCh38.dna.primary_assembly.fa"
     custom_gtf, custom_proteins = f"{config_dir}/custom/custom_gene_models.gtf", f"{config_dir}/custom/custom_proteins.faa"
     assert (f"custom_gene_models.py --custom_annotation {custom} --genome_fasta {genome} --chr_ref {config_dir}/chromosome_names.tsv "
@@ -947,7 +947,7 @@ def test_dry_run_custom_annotation_on_top_of_the_databases(dry_run, tmp_path, sy
     assert f"--refGTF {config_dir}/custom/reference_annotation.gtf --refFasta {genome} " in commands
     assert f"--ref_gtf {config_dir}/custom/reference_annotation.gtf " in planned_command(result.stdout, "check_chromosomes.py")
     assert f" --custom_fasta {custom_proteins} --output " in planned_command(result.stdout, "parse_protein_databases.py")
-    output = f"{tmp_path}/data/Hsapiens/output/mytranscripts"
+    output = f"{tmp_path}/steps"
     assert (f" --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {config_dir}/uniprot/uniprot_protein_match.tsv --extra_fasta {custom_proteins} "
             f"{output}/sqanti_corrected.faa --extra_gtf {custom_gtf} {output}/sqanti_corrected.cds.gff3 &> "
             in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py"))
@@ -963,8 +963,8 @@ def test_dry_run_long_read_orfs_go_to_the_uniprot_step(dry_run, tmp_path, synthe
     """
     result = dry_run("mytranscripts", f"isoforms={synthetic_dir / 'ensembl.gtf'}", f"uniprot_match={anchor}")
     assert result.returncode == 0, result.stdout + result.stderr
-    output = f"{tmp_path}/data/Hsapiens/output/mytranscripts"
-    match_table = f"{tmp_path}/data/Hsapiens/config/uniprot/uniprot_protein_match.tsv"
+    output = f"{tmp_path}/steps"
+    match_table = f"{tmp_path}/steps/references/uniprot/uniprot_protein_match.tsv"
     orfs = "" if anchor == "links" else f" --extra_fasta {output}/sqanti_corrected.faa --extra_gtf {output}/sqanti_corrected.cds.gff3"
     assert (f" --anchor {anchor} --output_match {match_table}{orfs} &> "
             in planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py"))
@@ -1006,17 +1006,17 @@ def test_dry_run_no_database(dry_run_no_database, tmp_path, synthetic_dir):
     assert "layer_custom_features" not in jobs
 
     genome, annotation = synthetic_dir / "genome.fa", synthetic_dir / "ensembl.gtf"
-    custom_dir = f"{tmp_path}/data/Mybug/config/custom"
+    custom_dir = f"{tmp_path}/steps/references/custom"
     commands = " ".join(result.stdout.split())
-    assert (f"custom_gene_models.py --custom_annotation {annotation} --genome_fasta {genome} --chr_ref {tmp_path}/data/Mybug/config/chromosome_names.tsv --require_gene_models "
+    assert (f"custom_gene_models.py --custom_annotation {annotation} --genome_fasta {genome} --chr_ref {tmp_path}/steps/references/chromosome_names.tsv --require_gene_models "
             f"--output_gtf {custom_dir}/custom_gene_models.gtf ") in commands
     assert f"--refGTF {custom_dir}/custom_gene_models.gtf --refFasta {genome} " in commands
     # With the genome of the user the table has every sequence of the genome, and no table of NCBI
     assert (f"chromosome_names.py --genome {genome} --ncbi_table --user_table --all_sequences "
-            f"--output {tmp_path}/data/Mybug/config/chromosome_names.tsv ") in commands
+            f"--output {tmp_path}/steps/references/chromosome_names.tsv ") in commands
     assert (f"parse_protein_databases.py --uniprot_fasta --ensembl_fasta --refseq_fasta --ensembl_gtf --refseq_gtf "
             f"--custom_fasta {custom_dir}/custom_proteins.faa --output ") in commands
-    assert f"{tmp_path}/data/Mybug/mybug_tappas_mytranscripts_annotation_file.gff3" in result.stdout
+    assert f"{tmp_path}/mybug_tappas_mytranscripts_annotation_file.gff3" in result.stdout
 
     warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
     assert warnings == [
@@ -1041,8 +1041,8 @@ def test_dry_run_no_database_with_features(dry_run_no_database, tmp_path, synthe
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["layer_custom_features"] == 1
     layer = planned_command(result.stdout, "layer_custom_features.py")
-    assert (f"--chr_ref {tmp_path}/data/Custom/config/chromosome_names.tsv --genome_fasta {synthetic_dir / 'genome.fa'} --gene_models "
-            f"{tmp_path}/data/Custom/config/custom/custom_gene_models.gtf ") in layer
+    assert (f"--chr_ref {tmp_path}/steps/references/chromosome_names.tsv --genome_fasta {synthetic_dir / 'genome.fa'} --gene_models "
+            f"{tmp_path}/steps/references/custom/custom_gene_models.gtf ") in layer
     assert "layer_custom_left_out.tsv --database_gtfs &> " in layer
 
 
@@ -1051,8 +1051,8 @@ def test_dry_run_no_database_fasta_input(dry_run_no_database, tmp_path, syntheti
     result = dry_run_no_database(f"isoforms={synthetic_dir / 'ensembl_cdna.fa'}", files=("genome", "annotation"))
     assert result.returncode == 0, result.stdout + result.stderr
     commands = " ".join(result.stdout.split())
-    assert f"gmap_build -D {tmp_path}/data/Custom/config/genome -d gmap_index {synthetic_dir / 'genome.fa'} " in commands
-    assert f"-x {tmp_path}/data/Custom/config/genome/gmap_index/gmap_index --fasta " in commands
+    assert f"gmap_build -D {tmp_path}/steps/references/genome -d gmap_index {synthetic_dir / 'genome.fa'} " in commands
+    assert f"-x {tmp_path}/steps/references/genome/gmap_index/gmap_index --fasta " in commands
 
 
 def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, tmp_path, synthetic_dir):
@@ -1073,11 +1073,11 @@ def test_dry_run_no_database_with_uniprot_and_layers_asked(dry_run_no_database, 
     assert jobs["layer_uniprot"] == 1 and jobs["get_uniprot_data"] == 1 and jobs["layer_repeatmasker"] == 1
     for rule in ("layer_go", "layer_reactome", "get_reactome", "layer_mirna_bs", "get_biomart_table", "get_mirwalk"):
         assert rule not in jobs, rule
-    custom_dir, output = f"{tmp_path}/data/Custom/config/custom", f"{tmp_path}/data/Custom/output/mytranscripts"
+    custom_dir, output = f"{tmp_path}/steps/references/custom", f"{tmp_path}/steps"
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert "--refseq_fasta --ensembl_fasta --uniprot_parsed " in coordinates
     assert "--refseq_gtf --ensembl_gtf --output_protein " in coordinates
-    assert (f"--chr_ref {tmp_path}/data/Custom/config/chromosome_names.tsv --biomart_host --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/data/Custom/config/uniprot/uniprot_protein_match.tsv --extra_fasta {custom_dir}/custom_proteins.faa {output}/sqanti_corrected.faa "
+    assert (f"--chr_ref {tmp_path}/steps/references/chromosome_names.tsv --biomart_host --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/steps/references/uniprot/uniprot_protein_match.tsv --extra_fasta {custom_dir}/custom_proteins.faa {output}/sqanti_corrected.faa "
             f"--extra_gtf {custom_dir}/custom_gene_models.gtf {output}/sqanti_corrected.cds.gff3 &> ") in coordinates
     assert "-species \"Danio rerio\" " in result.stdout
     warnings = [line.split(":")[1].strip() for line in result.stderr.splitlines() if line.startswith("WARNING")]
@@ -1124,13 +1124,13 @@ def test_dry_run_only_ensembl(dry_run, tmp_path, synthetic_dir, keys):
     jobs = job_counts(result.stdout)
     assert not [rule for rule in jobs if "refseq" in rule or "mirwalk" in rule or "mirna" in rule]
     assert jobs["layer_go"] == 1 and jobs["layer_reactome"] == 1 and jobs["layer_uniprot"] == 1
-    ensembl_dir, output = f"{tmp_path}/data/Hsapiens/config/ensembl", f"{tmp_path}/data/Hsapiens/output/mytranscripts"
+    ensembl_dir, output = f"{tmp_path}/steps/references/ensembl", f"{tmp_path}/steps"
     commands = " ".join(result.stdout.split())
     assert f"--refGTF {ensembl_dir}/Homo_sapiens.GRCh38.115.chr.gtf --refFasta {ensembl_dir}/Homo_sapiens.GRCh38.dna.primary_assembly.fa " in commands
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert f"--refseq_fasta --ensembl_fasta {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa " in coordinates
     assert f"--refseq_gtf --ensembl_gtf {ensembl_dir}/Homo_sapiens.GRCh38.115.chr.gtf " in coordinates
-    assert (f"--chr_ref --biomart_host e115.ensembl.org --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/data/Hsapiens/config/uniprot/uniprot_protein_match.tsv --extra_fasta {output}/sqanti_corrected.faa "
+    assert (f"--chr_ref --biomart_host e115.ensembl.org --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {tmp_path}/steps/references/uniprot/uniprot_protein_match.tsv --extra_fasta {output}/sqanti_corrected.faa "
             f"--extra_gtf {output}/sqanti_corrected.cds.gff3 &> ") in coordinates
     assert f"--ensembl_fasta {ensembl_dir}/Homo_sapiens.GRCh38.pep.all.fa --refseq_fasta --ensembl_gtf " in planned_command(result.stdout, "parse_protein_databases.py")
     assert [line for line in result.stderr.splitlines() if line.startswith("WARNING")] == [
@@ -1151,7 +1151,7 @@ def test_dry_run_only_ensembl_keeps_the_mirna_layer(dry_run, tmp_path, synthetic
     assert [rule for rule in jobs if "refseq" in rule] == ["get_refseq_acc"]
     for rule in ("layer_mirna_bs", "get_mirna_bs_annotation", "run_mirwalk2gen", "get_mirwalk", "get_gtf_mirwalk", "chromosome_names"):
         assert jobs[rule] == 1, rule
-    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    config_dir = f"{tmp_path}/steps/references"
     assert (f"--genome {config_dir}/ensembl/Homo_sapiens.GRCh38.dna.primary_assembly.fa --ncbi_table {config_dir}/refseq/chr2acc --user_table "
             f"--output {config_dir}/chromosome_names.tsv ") in planned_command(result.stdout, "chromosome_names.py")
     assert f"--chr_ref {config_dir}/chromosome_names.tsv " in planned_command(result.stdout, "mirna_bs_genomic_coord.py")
@@ -1180,7 +1180,7 @@ def test_dry_run_only_refseq(dry_run, tmp_path, synthetic_dir, keys):
     assert " --db mytranscripts --gene_column name --biomart_table " in planned_command(result.stdout, "layer_reactome.py")
     # No Ensembl GTF, so no release to compare with the one of BioMart
     assert "--ensembl_gtf_url" not in planned_command(result.stdout, "save_biomart_tables.py")
-    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    config_dir = f"{tmp_path}/steps/references"
     assert (f"--gtfs {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf --chr_ref {config_dir}/chromosome_names.tsv "
             f"--output {config_dir}/custom/reference_annotation.gtf ") in planned_command(result.stdout, "merge_reference_gtfs.py")
     assert f"--refGTF {config_dir}/custom/reference_annotation.gtf --refFasta {genome} " in " ".join(result.stdout.split())
@@ -1254,7 +1254,7 @@ def test_dry_run_table_of_chromosome_names_of_the_user(dry_run, tmp_path, synthe
     config = [f"isoforms={synthetic_dir / 'ensembl.gtf'}"] if database == "mytranscripts" else []
     result = dry_run(database, f"chromosome_names={table}", *config)
     assert result.returncode == 0, result.stdout + result.stderr
-    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    config_dir = f"{tmp_path}/steps/references"
     assert (f"--ncbi_table {config_dir}/refseq/chr2acc --user_table {table} --output {config_dir}/chromosome_names.tsv "
             in planned_command(result.stdout, "chromosome_names.py"))
 
@@ -1267,10 +1267,10 @@ def test_dry_run_only_refseq_fasta_input(dry_run, tmp_path, synthetic_dir):
                      snakefile=snakefile, configfile=configfile)
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["run_gmap_index"] == 1
-    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    config_dir = f"{tmp_path}/steps/references"
     commands = " ".join(result.stdout.split())
     assert f"gmap_build -D {config_dir}/genome -d gmap_index {genome} " in commands
-    assert (f"--refGTF {config_dir}/custom/reference_annotation.gtf --refFasta {genome} -d {tmp_path}/data/Hsapiens/output/mytranscripts "
+    assert (f"--refGTF {config_dir}/custom/reference_annotation.gtf --refFasta {genome} -d {tmp_path}/steps "
             f"-o sqanti --include_ORF -x {config_dir}/genome/gmap_index/gmap_index --fasta ") in commands
 
 
@@ -1383,13 +1383,13 @@ def test_dry_run_ensembl_mode_without_refseq(dry_run, tmp_path, keys, names_tabl
                  "layer_interproscan", "layer_utrscan", "reference_protein_assoc", "renameFeatures"):
         assert jobs[rule] == 1, rule
     assert ("layer_mirna_bs" in jobs, "chromosome_names" in jobs) == (names_table, names_table)
-    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    config_dir = f"{tmp_path}/steps/references"
     chr_ref = f"--chr_ref {config_dir}/chromosome_names.tsv " if names_table else "--chr_ref "
     assert f"{chr_ref}--database ensembl " in planned_command(result.stdout, "referenceSQANTI.py")
     coordinates = planned_command(result.stdout, "uniprotPhosphosite_genomicCoordinates.py")
     assert f"--refseq_fasta --ensembl_fasta {config_dir}/ensembl/Homo_sapiens.GRCh38.pep.all.fa " in coordinates
     assert f"--refseq_gtf --ensembl_gtf {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf " in coordinates
-    assert coordinates.endswith(f"{chr_ref}--biomart_host e115.ensembl.org --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {config_dir}/uniprot/uniprot_protein_match.tsv &> {tmp_path}/logs/Hsapiens/get_genomic_coordinates.log")
+    assert coordinates.endswith(f"{chr_ref}--biomart_host e115.ensembl.org --anchor {UNIPROT_ANCHOR_DEFAULT} --output_match {config_dir}/uniprot/uniprot_protein_match.tsv &> {tmp_path}/logs/get_genomic_coordinates.log")
     assert "--refseq_fasta --ensembl_gtf " in planned_command(result.stdout, "parse_protein_databases.py")
     assert " --db ensembl --biomart_table " in planned_command(result.stdout, "layer_go.py")
     warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING")]
@@ -1412,7 +1412,7 @@ def test_dry_run_refseq_mode_without_ensembl(dry_run, tmp_path, synthetic_dir):
     for rule in ("run_refsqanti", "prepare_refseq_transcripts", "layer_go", "layer_reactome", "get_biomart_table", "layer_uniprot",
                  "layer_mirna_bs", "layer_repeatmasker", "layer_nls", "layer_interproscan", "layer_utrscan", "renameFeatures"):
         assert jobs[rule] == 1, rule
-    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    config_dir = f"{tmp_path}/steps/references"
     names = f"{config_dir}/chromosome_names.tsv"
     gtf = f"{config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf"
     assert (f"--genome {genome} --ncbi_table {config_dir}/refseq/chr2acc --user_table --all_sequences --output {names} "
@@ -1502,7 +1502,7 @@ def test_run_without_isoforms_annotates_the_first_database(dry_run_of_a_run, tmp
     result = dry_run_of_a_run(f"databases={databases}")
     assert result.returncode == 0, result.stdout + result.stderr
     assert job_counts(result.stdout)["run_refsqanti"] == 1
-    assert f"{tmp_path}/data/Hsapiens/hsapiens_tappas_{mode}_annotation_file.gff3" in result.stdout
+    assert f"{tmp_path}/hsapiens_tappas_{mode}_annotation_file.gff3" in result.stdout
     assert f"IsoAnnot annotates the transcripts of {mode}. Databases: {mode} (main), {other}" in result.stderr
 
 
@@ -1526,7 +1526,7 @@ def test_isoforms_use_the_databases_of_the_species(dry_run_of_a_run, tmp_path, s
     """With isoforms and no --databases, the run uses the databases of the species, and Ensembl is the main one."""
     result = dry_run_of_a_run(f"isoforms={synthetic_dir / 'ensembl.gtf'}")
     assert result.returncode == 0, result.stdout + result.stderr
-    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    config_dir = f"{tmp_path}/steps/references"
     assert f"--refGTF {config_dir}/ensembl/Homo_sapiens.GRCh38.115.chr.gtf " in " ".join(result.stdout.split())
     assert "merge_reference_gtfs" not in job_counts(result.stdout)
     assert "IsoAnnot annotates your isoforms. Databases: ensembl (main), refseq" in result.stderr
@@ -1540,7 +1540,7 @@ def test_refseq_first_is_the_reference_of_the_isoforms(dry_run_of_a_run, tmp_pat
     """
     result = dry_run_of_a_run(f"isoforms={synthetic_dir / 'ensembl.gtf'}", "databases=refseq,ensembl")
     assert result.returncode == 0, result.stdout + result.stderr
-    config_dir = f"{tmp_path}/data/Hsapiens/config"
+    config_dir = f"{tmp_path}/steps/references"
     genome = f"{config_dir}/ensembl/Homo_sapiens.GRCh38.dna.primary_assembly.fa"
     assert (f"--gtfs {config_dir}/refseq/GCF_000001405.40_GRCh38.p14_genomic_nopartial_nc.gtf --chr_ref {config_dir}/chromosome_names.tsv "
             f"--output {config_dir}/custom/reference_annotation.gtf ") in planned_command(result.stdout, "merge_reference_gtfs.py")

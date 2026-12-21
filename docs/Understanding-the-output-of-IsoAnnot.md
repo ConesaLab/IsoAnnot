@@ -22,34 +22,30 @@ ______________________________________________________________________
 
 ### Output structure
 
-IsoAnnot writes everything a run makes in the folder given with `--outputdir`. The structure of the `<output_dir>/data/` folder is as follows:
+IsoAnnot writes everything a run makes in the folder given with `--outputdir`. The final annotation is at the top of that folder, and the files of the steps are in `steps/`:
 
 ```
-<output_dir>/data/
-└── <Prefix>/                                    # e.g., Hsapiens/
-    ├── <species>_tappas_<db>_annotation_file.gff3   # Final annotation (main output)
-    ├── config/                                  # Files IsoAnnot computes from the references
+<output_dir>/
+├── <species>_tappas_<db>_annotation_file.gff3   # Final annotation (main output)
+├── isoannot_run.yaml                            # Record of the run: settings, reference files and state
+├── logs/                                        # One log per step (<step>.log)
+└── steps/                                       # Files of the steps of the run
+    ├── references/                              # Files IsoAnnot computes from the references
+    │   ├── chromosome_names.tsv                 # Chromosome names of the run
     │   ├── ensembl/
     │   ├── refseq/
     │   └── uniprot/                             # uniprot_protein_match.tsv: how each protein was matched to UniProt
-    ├── output/
-    │   └── <db>/                               # Database-specific outputs
-    │       ├── annotation_without_postype.gff3 # Last step before the final annotation
-    │       ├── layers/                         # Annotation layers
-    │       │   ├── go.gtf
-    │       │   ├── interpro.gtf
-    │       │   ├── reactome.gtf
-    │       │   └── ...
-    │       ├── transcripts/                    # Transcript files
-    │       ├── proteins/                       # Protein sequences
-    │       └── ...
-    └── tmp/                                    # Temporary processing files
+    ├── layers/                                  # One file per annotation layer (layer_go.gtf, layer_uniprot.gtf...)
+    ├── interproscan/                            # InterProScan results
+    ├── nls/                                     # NucImport results
+    ├── repeat_masker/                           # RepeatMasker results
+    ├── utrscan/                                 # UtrScan results
+    └── ...                                      # Tables of the steps (SQANTI3 files in a run of your isoforms)
 ```
 
 **Directory naming**:
 
 - `<species>`: The species given with `--species` (e.g., `hsapiens`, `mmusculus`, `stuberosum`)
-- `<Prefix>`: The same name with a capital letter (e.g., `Hsapiens`, `Mmusculus`, `Stuberosum`)
 - `<db>`: What the run annotated: `ensembl` or `refseq` for the transcripts of that database (the first one of `--databases`), and `mytranscripts` for your isoforms (`--isoforms`). This page calls them `ensembl`, `refseq` and `mytranscripts` runs
 
 <a name="main"></a>
@@ -66,7 +62,7 @@ This is the main output file, with the annotation of every isoform. It is the fi
 
 **Example**: `hsapiens_tappas_ensembl_annotation_file.gff3`
 
-**Location**: `<output_dir>/data/<Prefix>/`
+**Location**: `<output_dir>/`, the folder given with `--outputdir`
 
 **Content**: GFF3-formatted annotation with:
 
@@ -129,7 +125,7 @@ UniProt gives the features of a protein (modified residues, binding sites, regio
 The residue numbers of a feature taken by position come from counting the codons of the coding region of the transcript, so two things are checked first:
 
 * **A coding region that starts inside a codon** (an incomplete 5' end: `cds_start_NF` in Ensembl, phase 1 or 2 in the first CDS line of the GTF). The codons are counted from the first complete one. Ensembl, UniProt and the proteins that IsoAnnot translates from your own annotation write the incomplete codon as an `X` at the start of the protein, so the first complete codon is residue 2.
-* **A protein that does not have one residue per codon** (for example a RefSeq protein that is longer than its coding region on the genome). The count cannot be trusted, so the transcript takes no features by position. The features through its own match are not affected. The log has one warning with the number of transcripts, and `data/<Prefix>/output/<db>/uniprot_position_skipped.tsv` lists them (transcript, protein, residues of the protein, bases of the coding region and phase of the first codon). A residue more is accepted for an incomplete last codon, and a residue less when the coding region includes the stop codon.
+* **A protein that does not have one residue per codon** (for example a RefSeq protein that is longer than its coding region on the genome). The count cannot be trusted, so the transcript takes no features by position. The features through its own match are not affected. The log has one warning with the number of transcripts, and `steps/uniprot_position_skipped.tsv` lists them (transcript, protein, residues of the protein, bases of the coding region and phase of the first codon). A residue more is accepted for an incomplete last codon, and a residue less when the coding region includes the stop codon.
 
 A match of tiers 1 to 3 has priority when it gives features. A protein that gets no feature at all through its match (the entry has none, the isoform has no canonical protein, or no feature lies inside the piece) is treated as a protein without a match: it gets features by position, as in tier 4 and with the same note, in every kind of run. A protein that gets one feature through its match takes nothing by position.
 
@@ -147,7 +143,7 @@ XM_900008.1	UniProtKB/Swiss-Prot_Phosphosite	PTM	37	37	.	.	.	ID=Phosphoserine; N
 * `(by position)`: the protein of the transcript has no match (tier 4), or its match gives it no features, and the feature comes from another protein at the same codons.
 * A partial match does not change the protein ID of the transcript: the `CDS` and `protein` lines keep the ID described above, and never get the UniProt ID of the protein they are a piece of.
 
-`data/<Prefix>/config/uniprot/uniprot_protein_match.tsv` lists every protein of the run (Ensembl, RefSeq, your own annotation and, in `mytranscripts` runs, the ORFs of your isoforms) with its match:
+`steps/references/uniprot/uniprot_protein_match.tsv` lists every protein of the run (Ensembl, RefSeq, your own annotation and, in `mytranscripts` runs, the ORFs of your isoforms) with its match:
 
 | Column | Content |
 |---|---|
@@ -156,7 +152,7 @@ XM_900008.1	UniProtKB/Swiss-Prot_Phosphosite	PTM	37	37	.	.	.	ID=Phosphoserine; N
 | `uniprot` | The UniProt ID or IDs, or `NA` |
 | `uniprot_residues` | For a piece, the residues of the UniProt protein that it has (`35-150`) |
 
-The proteins with `none` and `several_fragments` are the ones left without a match. In the `ensembl` and `refseq` runs they get features by position when another protein of the run has them at the same codons, and no UniProt features otherwise. The proteins with `id`, `id_isoform`, `sequence` and `fragment` get features by position in every kind of run, but only when they have none through their match: the table still says how they were matched, and the note `(by position)` on their lines says where the features come from. The log of the run (`logs/<Prefix>/get_genomic_coordinates.log`) has the number of proteins of each tier.
+The proteins with `none` and `several_fragments` are the ones left without a match. In the `ensembl` and `refseq` runs they get features by position when another protein of the run has them at the same codons, and no UniProt features otherwise. The proteins with `id`, `id_isoform`, `sequence` and `fragment` get features by position in every kind of run, but only when they have none through their match: the table still says how they were matched, and the note `(by position)` on their lines says where the features come from. The log of the run (`logs/get_genomic_coordinates.log`) has the number of proteins of each tier.
 
 `uniprot_match: links` turns the tiers 2 to 4 off and gives the UniProt and PhosphoSitePlus lines of v0.9.3. The matches by sequence and by position add lines, mostly in `refseq` runs, where many predicted proteins (`XP_`) have no cross-reference in UniProt.
 
