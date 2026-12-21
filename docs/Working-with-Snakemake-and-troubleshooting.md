@@ -117,7 +117,7 @@ Add these to the last line of `isoannot.sh` after the existing parameters:
 
 - **Solution**: Run `./InterproScan_install.sh` (see [InterProScan](Dependencies-and-installation.md#interproscan)) or verify `interproscan_path` in `config/generic/config.yaml`. A run that is not a dry run checks it before any job. To run without InterProScan, leave its layer out with `--skip interproscan`. `./InterproScan_install.sh --check` lists what is missing from an install
 
-**Problem**: "No match of MOBIDB_LITE in ... proteins" (or of another analysis) in `logs/<Prefix>/<db>/parse_interproscan.log`
+**Problem**: "No match of MOBIDB_LITE in ... proteins" (or of another analysis) in `logs/parse_interproscan.log`
 
 - **Solution**: InterProScan ended without error, but one of its analyses gave no result at all. With 1000 proteins or more IsoAnnot takes it as a failed analysis and stops; with fewer it is a warning, because a few proteins may really have no match. Look for errors in `run_interproscan.log`, check the install with `./InterproScan_install.sh --check`, and run InterProScan on a few proteins on the same computer
 
@@ -125,7 +125,7 @@ Add these to the last line of `isoannot.sh` after the existing parameters:
 
 - **Solution**: SignalP or TMHMM are not installed inside InterProScan. Install InterProScan again with the installation script, which adds them
 
-**Problem**: "CHROMOSOME CONSISTENCY ERROR" in `logs/<Prefix>/check_chromosomes.log`
+**Problem**: "CHROMOSOME CONSISTENCY ERROR" in `logs/check_chromosomes.log`
 
 - **Solution**: More than half of the transcripts of your GTF are on sequences that the genome of the run does not have. If the GTF names the chromosomes in a way of its own, give the table of names with `--chromosome_names` (see [Chromosome names](Chromosome-names.md)). Otherwise, build the isoforms on the genome of the run
 

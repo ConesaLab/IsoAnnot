@@ -26,7 +26,7 @@ def test_prepare_refseq_gtf_keeps_chromosomes_listed_in_chr2acc(tmp_path):
     """
     if not SNAKEMAKE or not os.path.isfile(SNAKEMAKE):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
-    refseq_dir = tmp_path / "data" / "Hsapiens" / "config" / "refseq"
+    refseq_dir = tmp_path / "steps" / "references" / "refseq"
     refseq_dir.mkdir(parents=True)
     with gzip.open(refseq_dir / "GCF_000001405.40_GRCh38.p14_genomic.gtf.gz", "wt") as handle:
         handle.write("#gtf-version 2.2\n" + "\n".join(GTF_LINES) + "\n")

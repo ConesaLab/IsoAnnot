@@ -75,12 +75,12 @@ def test_check_chromosome_consistency_log(tmp_path):
     """The check writes its messages to a log, like the other rules, instead of only to the Snakemake output."""
     if not SNAKEMAKE or not os.path.isfile(SNAKEMAKE):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
-    ref_dir = tmp_path / "data" / "Hsapiens" / "config" / "ensembl"
+    ref_dir = tmp_path / "steps" / "references" / "ensembl"
     ref_dir.mkdir(parents=True)
     (ref_dir / "ref.gtf").write_text(exon_line("ENST1", 101, 200))
     (ref_dir / "genome.fa").write_text(">1\nACGT\n>2\nACGT\n")
-    (tmp_path / "data" / "Hsapiens" / "config" / "refseq").mkdir()
-    (tmp_path / "data" / "Hsapiens" / "config" / "refseq" / "chr2acc").write_text("#Chromosome\tAccession.version\n1\tNC_000001.11\n")
+    (tmp_path / "steps" / "references" / "refseq").mkdir()
+    (tmp_path / "steps" / "references" / "refseq" / "chr2acc").write_text("#Chromosome\tAccession.version\n1\tNC_000001.11\n")
     user_gtf = tmp_path / "isoforms.gtf"
     user_gtf.write_text(exon_line("PB.1.1", 101, 200, chrom="NC_000001.11") + exon_line("PB.2.1", 101, 200, chrom="chr2")
                         + exon_line("PB.3.1", 101, 200, chrom="SIRV1"))
@@ -89,13 +89,13 @@ def test_check_chromosome_consistency_log(tmp_path):
            "--config", f"outputdir={tmp_path}", "species=hsapiens", f"isoforms={user_gtf}",
            "ensembl_gtf=https://host/p/ref.gtf.gz", "ensembl_genome=https://host/p/genome.fa.gz",
            "--directory", str(tmp_path), "--cores", "1", "--allowed-rules", "check_chromosome_consistency", "chromosome_names",
-           "--nolock", "--drop-metadata", str(tmp_path / "data" / "Hsapiens" / "config" / "check_chromosomes.done")]
+           "--nolock", "--drop-metadata", str(tmp_path / "steps" / "references" / "check_chromosomes.done")]
     result = subprocess.run(cmd, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    log = (tmp_path / "logs" / "Hsapiens" / "check_chromosomes.log").read_text()
+    log = (tmp_path / "logs" / "check_chromosomes.log").read_text()
     assert "WARNING: Only 50.00% of your transcriptome IDs are in the reference GTF." in log
     # The rule also writes the isoforms with the chromosome names of the genome, which is what SQANTI3 gets
-    config_dir = tmp_path / "data" / "Hsapiens" / "config"
+    config_dir = tmp_path / "steps" / "references"
     assert (config_dir / "isoforms_genome_names.gtf").read_text() == exon_line("PB.1.1", 101, 200) + exon_line("PB.2.1", 101, 200, chrom="2")
     assert (config_dir / "isoforms_not_in_genome.tsv").read_text() == "transcript_id\tsequence\nPB.3.1\tSIRV1\n"
     assert (f"WARNING: 1 of the 3 transcripts of {user_gtf} were left out, because they are on 1 sequences that the genome "

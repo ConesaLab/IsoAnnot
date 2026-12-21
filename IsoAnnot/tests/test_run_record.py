@@ -70,7 +70,7 @@ def run_gunzip_rule(tmp_path, gz_content):
     """Runs the rule that decompresses the Ensembl GTF in tmp_path. Returns the Snakemake result and the record."""
     with open(os.path.join(ISOANNOT_DIR, "config", "species", "hsapiens.yaml")) as handle:
         species_config = yaml.safe_load(handle)
-    ensembl_dir = tmp_path / "data" / "Hsapiens" / "config" / "ensembl"
+    ensembl_dir = tmp_path / "steps" / "references" / "ensembl"
     ensembl_dir.mkdir(parents=True)
     gtf_gz = ensembl_dir / os.path.basename(species_config["ensembl_gtf"])
     gtf_gz.write_bytes(gz_content)

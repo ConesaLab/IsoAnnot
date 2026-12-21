@@ -21,7 +21,7 @@ NUCIMPORT_STARS = "*" * 93
 @pytest.fixture
 def nls_dir(tmp_path):
     """nls folder of the ensembl hsapiens run whose path_output is tmp_path."""
-    return tmp_path / "data" / "Hsapiens" / "output" / "ensembl" / "nls"
+    return tmp_path / "steps" / "nls"
 
 
 @pytest.fixture
@@ -172,7 +172,7 @@ def test_run_nucimport_empty_chunk(run_rule, tmp_path, nls_dir):
     result = run_rule("run_nucimport", [output], "nls_chunks=1")
     assert result.returncode == 0, result.stdout + result.stderr
     assert output.read_text() == ""
-    log = tmp_path / "logs" / "Hsapiens" / "ensembl" / "run_nucimport" / "run_nucimport_chunk_0.log"
+    log = tmp_path / "logs" / "run_nucimport" / "run_nucimport_chunk_0.log"
     assert log.read_text() == "Empty chunk: NucImport not run\n"
     assert not (nls_dir / "tmp" / "nucimport_chunk_0").exists()
 
@@ -198,7 +198,7 @@ def test_expand_nls_writes_log(run_rule, tmp_path, nls_dir):
     (nls_dir / "nucimport_missing.txt").write_text("")
     result = run_rule("expand_nls", [nls_dir / "nls_final_expanded.tsv"])
     assert result.returncode == 0, result.stdout + result.stderr
-    log = tmp_path / "logs" / "Hsapiens" / "ensembl" / "expand_nls.log"
+    log = tmp_path / "logs" / "expand_nls.log"
     assert log.read_text().splitlines()[-1] == "INFO: Expansion complete. Total annotations generated: 2"
 
 
@@ -211,7 +211,7 @@ def test_parse_nls_no_results(run_rule, tmp_path, nls_dir, merged_text):
     result = run_rule("parse_nls", [parsed])
     assert result.returncode == 0, result.stdout + result.stderr
     assert parsed.read_text() == "ID\tImpProb\tcNLSProb\tSeq\tClass\tPos\n"
-    log = (tmp_path / "logs" / "Hsapiens" / "ensembl" / "parse_nls.log").read_text()
+    log = (tmp_path / "logs" / "parse_nls.log").read_text()
     assert "WARNING: NucImport returned no results, so the NLS layer will be empty." in log
 
 

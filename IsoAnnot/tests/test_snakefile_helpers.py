@@ -58,7 +58,7 @@ class TestOutputLayerDb:
     def test_path_of_the_layer(self):
         """The file of a layer does not depend on the configuration: tappas_annotation decides which layers it takes."""
         helpers = load_helpers("_output_layer_db", config={}, prefix="Hsapiens", db="ensembl", path_output="/out")
-        assert helpers["_output_layer_db"]("layer_go") == "/out/data/Hsapiens/output/{db}/layers/layer_go.gtf"
+        assert helpers["_output_layer_db"]("layer_go") == "/out/steps/layers/layer_go.gtf"
 
 
 class TestGatherInterproscan:

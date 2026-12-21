@@ -88,7 +88,7 @@ def test_prepare_ensembl_transcripts_rule(synthetic_dir, tmp_path):
     """The rule of ensembl mode builds the transcript FASTA from the Ensembl GTF and genome, without chr2acc."""
     if not SNAKEMAKE or not os.path.isfile(SNAKEMAKE):
         pytest.skip("Snakemake not found (set ISOANNOT_SNAKEMAKE or put snakemake on PATH)")
-    ensembl_dir = tmp_path / "data" / "Hsapiens" / "config" / "ensembl"
+    ensembl_dir = tmp_path / "steps" / "references" / "ensembl"
     ensembl_dir.mkdir(parents=True)
     for name, source in [("Homo_sapiens.GRCh38.115.chr.gtf.gz", "ensembl.gtf"),
                          ("Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz", "genome.fa")]:
@@ -102,4 +102,4 @@ def test_prepare_ensembl_transcripts_rule(synthetic_dir, tmp_path):
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     assert sorted(read_fasta(target)) == [f"ENST0000000000{n}" for n in range(1, 7)]
-    assert not (tmp_path / "data" / "Hsapiens" / "config" / "refseq").exists()
+    assert not (tmp_path / "steps" / "references" / "refseq").exists()

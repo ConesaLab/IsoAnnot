@@ -103,7 +103,7 @@ cd IsoAnnot
     --outputdir isoannot_results
 ```
 
-**Output location**: `isoannot_results/data/Hsapiens/hsapiens_tappas_ensembl_annotation_file.gff3`
+**Output location**: `isoannot_results/hsapiens_tappas_ensembl_annotation_file.gff3`
 
 <a name="example_mytranscripts"></a>
 
@@ -121,7 +121,7 @@ cd IsoAnnot
 
 This example annotates mouse isoforms with the Ensembl and RefSeq databases of the mouse configuration. `--isoforms isoforms.gtf` is the same as `--config isoforms=/path/to/my/isoforms.gtf`.
 
-**Output location**: `isoannot_results/data/Mmusculus/mmusculus_tappas_mytranscripts_annotation_file.gff3`
+**Output location**: `isoannot_results/mmusculus_tappas_mytranscripts_annotation_file.gff3`
 
 <a name="skip"></a>
 
